@@ -149,3 +149,15 @@ test("both shops remember the \"Mine\" tab across a reload", () => {
   // A remembered "Mine" with nothing behind it shows the catalog, without forgetting the choice.
   assert.match(buyer, /const mine = mineChosen && mineEnabled;/);
 });
+
+test("the listing picker shows each Client in two lines: flag, name and state; then IP and facts", () => {
+  const dialog = readFileSync(new URL("./client-listing-add-dialog.tsx", import.meta.url), "utf8");
+  const shop = readFileSync(new URL("./online-shop.tsx", import.meta.url), "utf8");
+  assert.match(dialog, /content: <ClientPickRow client=\{c\} \{\.\.\.probedFacts\.get\(c\.installation\.id\)\} \/>/);
+  // The specs and uptime live in the row now, not under the picker.
+  assert.doesNotMatch(dialog, /<ClientSpecs|<ClientReliability/);
+  const row = shop.slice(shop.indexOf("export function ClientPickRow"));
+  // Flag, then the subdomain, then the state dot.
+  assert.match(row, /<CountryFlag[\s\S]*?\{name\}<\/span>\s*<span\s+role="img"\s+aria-label=\{stateLabel\}/);
+  assert.match(row, /const ip = client\.installation\.publicIp;/);
+});

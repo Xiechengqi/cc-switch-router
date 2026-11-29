@@ -20,7 +20,7 @@ import {
 } from "@/lib/online-client-market";
 import type { DashboardClient } from "@/lib/types";
 import { ROUTER_OPEN_LOGIN_EVENT } from "./host-utils";
-import { ClientReliability, ClientSpecs } from "./online-shop";
+import { ClientPickRow } from "./online-shop";
 import { EMPTY_LISTING_TERMS, ListingTermsFields, listingTermsFrom, type ListingTermsDraft } from "./client-listing-terms";
 
 type Issue =
@@ -91,6 +91,11 @@ function errorIssue(error: unknown, fallback: Issue): Issue {
 function deviceName(client: DashboardClient) {
   return client.clientTunnel?.subdomain || client.installation.id;
 }
+
+type ProbedFacts = { country?: string | null; hardware?: ListingPreflight["resource"] };
+/** Egress country and hardware from earlier checks, so every picker row can
+ * show them; a check is a live round trip, so only the chosen Client runs one. */
+const probedFacts = new Map<string, ProbedFacts>();
 
 type Probe = { id: string; revision: number; data?: ListingPreflight; failure?: Issue };
 
@@ -168,6 +173,9 @@ export function ClientListingAddDialog({
       ctl.signal,
     )
       .then((data) => {
+        if (data?.resource || data?.countryCode) {
+          probedFacts.set(selectedId, { country: data.countryCode, hardware: data.resource });
+        }
         if (current) setProbe({ id: selectedId, revision, data });
       })
       .catch((err) => {
@@ -426,21 +434,24 @@ export function ClientListingAddDialog({
               <>
                 <div className="grid min-w-0 gap-2">
                   {clients.length === 1 && selected ? (
-                    <strong className="break-all font-mono text-base">{deviceName(selected)}</strong>
+                    <div className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 shadow-sm">
+                      <ClientPickRow client={selected} {...probedFacts.get(selected.installation.id)} />
+                    </div>
                   ) : (
                     <CompactSelect
                       ariaLabel={t("clientMarket.shop.dialog.select")}
                       value={id ?? ""}
                       disabled={busy}
                       className="w-full"
-                      triggerClassName="h-9 w-full"
+                      triggerClassName="h-auto min-h-12 w-full py-1.5"
                       onChange={select}
                       options={[
                         ...(selected ? [] : [{ value: "", label: t("clientMarket.listing.choose") }]),
                         ...clients.map((c) => ({
                           value: c.installation.id,
                           label: deviceName(c),
-                          content: <span className="block truncate font-mono text-xs font-semibold">{deviceName(c)}</span>,
+                          description: c.installation.publicIp,
+                          content: <ClientPickRow client={c} {...probedFacts.get(c.installation.id)} />,
                         })),
                       ]}
                     />
@@ -449,24 +460,6 @@ export function ClientListingAddDialog({
                     <p className="text-sm text-muted-foreground">
                       {t("clientMarket.listing.unavailableSelection")}
                     </p>
-                  )}
-                  {selected && showPricing && (
-                    <>
-                      {check?.resource && (
-                        <ClientSpecs
-                          listing={{ country: check.countryCode ?? null, hardware: check.resource }}
-                        />
-                      )}
-                      <ClientReliability
-                        inline
-                        listing={{
-                          registeredAt: selected.installation.createdAt,
-                          onlineRate24h: selected.onlineRate24h ?? null,
-                          observedMinutes24h: selected.observedMinutes24h ?? 0,
-                          observationCoverage24h: selected.observationCoverage24h ?? 0,
-                        }}
-                      />
-                    </>
                   )}
                 </div>
                 {showPricing && (

@@ -3,11 +3,13 @@
 import * as React from "react";
 import { Button } from "@heroui/react";
 import { CircleDot, Globe2, Plus, Search, X } from "lucide-react";
+import { clientOperationalSummary, operationalStateLabel } from "@/components/dashboard/operational-status";
 import { formatAgeDaysOrHours } from "@/components/dashboard/share-dashboard-utils";
 import { CountryFlag } from "@/components/common/country-flag";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import { formatUsdMoney } from "@/lib/market-money";
 import { clientDisplayName, type OnlineListing } from "@/lib/online-client-market";
+import type { DashboardClient, OperationalState } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import {
   onlineListingAvailability,
@@ -224,21 +226,88 @@ export function ClientEgressLine({
   );
 }
 
-/** Hardware facts. Kept for the listing dialog, where the egress is shown alongside. */
-export function ClientSpecs({ listing }: { listing: Pick<OnlineListing, "country" | "hardware"> }) {
+/** The state dot's fill. Same tones as `OperationalStatusPill`. */
+const CLIENT_STATE_DOT: Partial<Record<OperationalState, string>> = {
+  online: "bg-emerald-500",
+  available: "bg-emerald-500",
+  reconnecting: "bg-sky-500",
+  degraded: "bg-amber-500",
+  offline: "bg-rose-500",
+  maintenance: "bg-blue-500",
+};
+
+/**
+ * One Client in the seller's "List a Client" picker, in two lines:
+ * flag, subdomain and state dot; then IP, hardware, 24h uptime and running
+ * time. Only the owner sees this picker, so the IP is the full address.
+ * Hardware is known only once the Client has been checked for listing.
+ */
+export function ClientPickRow({
+  client,
+  country,
+  hardware,
+}: {
+  client: DashboardClient;
+  /** The verified egress country when known, else the Client's reported one. */
+  country?: string | null;
+  hardware?: OnlineListing["hardware"];
+}) {
   const { locale, t } = useLocaleText();
   const regionName = useRegionName();
-  const code = listing.country?.toUpperCase();
-  const name = code && /^[A-Z]{2}$/.test(code) ? regionName(code) : "";
+  const code = (country || client.installation.countryCode || "").toUpperCase();
+  const known = /^[A-Z]{2}$/.test(code);
+  const name = client.clientTunnel?.subdomain || client.installation.id;
+  const state = clientOperationalSummary(client).state;
+  const stateLabel = operationalStateLabel(state, t);
+  const observed = client.observedMinutes24h ?? 0;
+  const rate = observed > 0 && client.onlineRate24h != null
+    ? new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 1 }).format(client.onlineRate24h / 100)
+    : null;
+  const ip = client.installation.publicIp;
+  const facts = [
+    hardwareLine(hardware, locale, t),
+    rate == null
+      ? t("clientMarket.listing.rowNoSamples")
+      : (client.observationCoverage24h ?? 0) < 50
+        ? t("clientMarket.listing.rowOnlineThin", { rate, count: observed })
+        : t("clientMarket.listing.rowOnline", { rate }),
+    client.installation.createdAt
+      ? t("clientMarket.listing.rowRunning", { age: formatAgeDaysOrHours(client.installation.createdAt, locale) })
+      : "",
+  ].filter(Boolean);
   return (
-    <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-5 text-muted-foreground">
-      {name ? (
-        <CountryFlag code={code} title={name} />
-      ) : (
-        <Globe2 role="img" aria-label={t("clientMarket.shop.unknownRegion")} className="size-3.5 text-muted-foreground" />
-      )}
-      <span>{hardwareLine(listing.hardware, locale, t) || t("clientMarket.shop.noSpecs")}</span>
-    </p>
+    <span className="grid min-w-0 gap-0.5 py-0.5 text-left">
+      <span className="flex min-w-0 items-center gap-1.5">
+        {known ? (
+          <CountryFlag code={code} size="compact" title={regionName(code)} className="shrink-0" />
+        ) : (
+          <Globe2 role="img" aria-label={t("clientMarket.shop.unknownRegion")} className="size-3.5 shrink-0 text-muted-foreground" />
+        )}
+        <span className="min-w-0 truncate font-mono text-xs font-semibold text-foreground">{name}</span>
+        <span
+          role="img"
+          aria-label={stateLabel}
+          title={stateLabel}
+          className={cn("size-1.5 shrink-0 rounded-full", CLIENT_STATE_DOT[state] ?? "bg-slate-300")}
+        />
+        {client.installation.marketListed ? (
+          <span className="ml-auto shrink-0 rounded bg-slate-100 px-1.5 text-[10px] font-medium leading-4 text-slate-500">
+            {t("clientMarket.listing.rowListed")}
+          </span>
+        ) : null}
+      </span>
+      <span className="block min-w-0 truncate text-[11px] leading-4 tabular-nums text-muted-foreground">
+        {ip ? (
+          <span className="font-mono text-slate-600" title={t("clientMarket.listing.rowIp")}>{ip}</span>
+        ) : null}
+        {facts.map((fact, index) => (
+          <React.Fragment key={index}>
+            {ip || index ? <span aria-hidden className="px-1 text-slate-300">·</span> : null}
+            {fact}
+          </React.Fragment>
+        ))}
+      </span>
+    </span>
   );
 }
 

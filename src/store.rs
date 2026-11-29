@@ -800,6 +800,14 @@ fn dashboard_installation_ip(
     self_reported.or(router_observed).map(str::to_string)
 }
 
+/// The signed-in viewer is the Client's verified owner.
+fn viewer_owns_installation(viewer_email: Option<&str>, verified_owner_email: Option<&str>) -> bool {
+    match (viewer_email.map(str::trim), verified_owner_email.map(str::trim)) {
+        (Some(viewer), Some(owner)) => !viewer.is_empty() && viewer.eq_ignore_ascii_case(owner),
+        _ => false,
+    }
+}
+
 pub(crate) fn visible_host_ip(ip: Option<String>, reveal: bool) -> Option<String> {
     if reveal {
         return ip;
@@ -13057,6 +13065,10 @@ impl AppStore {
                     owner_email: verified_owner_email.clone(),
                 });
             }
+            // The owner already knows their own machine's address and needs it
+            // to tell Clients apart (e.g. when listing one).
+            let reveal_ip = viewer_sees_full_client_ip
+                || viewer_owns_installation(viewer_email, verified_owner_email.as_deref());
             installation_views.push(InstallationView {
                 market_lease_v1: market_capable
                     .get(&installation.id)
@@ -13075,7 +13087,7 @@ impl AppStore {
                         installation.public_ip.as_deref(),
                         installation.last_seen_ip.as_deref(),
                     ),
-                    viewer_sees_full_client_ip,
+                    reveal_ip,
                 ),
                 created_at: installation.created_at,
                 last_seen_at: installation.last_seen_at,
@@ -30711,6 +30723,16 @@ pub(crate) mod tests {
         InstallationUpgradeLogEntry, ShareEditAckEnvelope, ShareEditAckPayload, ShareSyncOperation,
     };
     use crate::proxy::ProxyRegistry;
+
+    #[test]
+    fn only_the_verified_owner_sees_their_client_ip_in_full() {
+        assert!(viewer_owns_installation(Some(" Owner@Example.com "), Some("owner@example.com")));
+        assert!(!viewer_owns_installation(Some("other@example.com"), Some("owner@example.com")));
+        assert!(!viewer_owns_installation(None, Some("owner@example.com")));
+        assert!(!viewer_owns_installation(Some("owner@example.com"), None));
+        assert!(!viewer_owns_installation(Some(""), Some("")));
+        assert_eq!(visible_host_ip(Some("203.0.113.7".into()), false).as_deref(), Some("203.0.113.xx"));
+    }
     use axum::Router;
     use axum::extract::State;
     use axum::http::StatusCode;
