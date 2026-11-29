@@ -19,7 +19,9 @@ mod db;
 mod dynamic_settings;
 mod embed_usage;
 mod error;
+mod fd;
 mod geo;
+mod http_listener;
 mod ingress_context;
 mod ip_blacklist_stats;
 mod market_access;
@@ -159,6 +161,10 @@ async fn main() -> Result<()> {
 
     let config = Config::from_env();
     validate_runtime_config(&config)?;
+    let http_connection_limit = http_listener::connection_budget(
+        fd::configure_process_limit(),
+        config.http_max_connections,
+    );
     if crate::config::legacy_request_body_timeout_in_use() {
         tracing::warn!(
             effective_hard_timeout_secs = config.proxy_stream.request_body_timeout_secs,
@@ -169,6 +175,7 @@ async fn main() -> Result<()> {
     let server_geo = resolve_server_geo().await;
     info!(
         api_addr = %config.api_addr,
+        http_connection_limit,
         ssh_addr = %config.ssh_addr,
         tunnel_domain = %config.tunnel_domain,
         router_owner_email = config.official_provider_email().unwrap_or("-"),
@@ -939,12 +946,14 @@ async fn main() -> Result<()> {
             .await
     });
     let mut http_task = tokio::spawn(async move {
-        axum::serve(
+        http_listener::serve(
             http_listener,
-            api::router(state).into_make_service_with_connect_info::<std::net::SocketAddr>(),
+            api::router(state),
+            http_connection_limit,
+            metrics,
+            http_shutdown_rx,
         )
-        .with_graceful_shutdown(wait_for_shutdown(http_shutdown_rx))
-        .await?;
+        .await;
         Ok::<_, anyhow::Error>(())
     });
 
@@ -1606,6 +1615,9 @@ async fn try_handle_cli() -> Result<bool> {
 
 fn validate_runtime_config(config: &Config) -> Result<()> {
     config
+        .validate_http_connection_config()
+        .map_err(anyhow::Error::msg)?;
+    config
         .validate_database_config()
         .map_err(anyhow::Error::msg)?;
     config
@@ -1645,6 +1657,7 @@ Usage:
 
 Environment:
   CC_SWITCH_ROUTER_API_ADDR              HTTP listen address, default 0.0.0.0:80
+  CC_SWITCH_ROUTER_HTTP_MAX_CONNECTIONS  Inbound TCP connections, default 8192, capped at half the process FD limit
   CC_SWITCH_ROUTER_SSH_ADDR              SSH listen address, default 0.0.0.0:2222
   CC_SWITCH_ROUTER_TUNNEL_DOMAIN         Public tunnel domain, required
   CC_SWITCH_ROUTER_SSH_PUBLIC_ADDR       SSH address sent to clients, required

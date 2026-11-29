@@ -122,6 +122,8 @@ pub struct RouterMetricsStatus {
     pub ssh_forward_bind_errors_total: u64,
     pub ssh_forward_accept_errors_total: u64,
     pub ssh_forward_emfile_errors_total: u64,
+    pub listener_fd_errors: crate::fd::ListenerFdErrors,
+    pub http_connections: crate::http_listener::HttpConnectionStatus,
     pub ssh_pending_channel_opens: u64,
     pub ssh_channel_open_started_total: u64,
     pub ssh_channel_open_succeeded_total: u64,
@@ -259,6 +261,8 @@ pub struct HostMetricsPoint {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RouterMetricsPoint {
+    pub http_connections: Option<crate::http_listener::HttpConnectionStatus>,
+    pub listener_fd_errors: Option<crate::fd::ListenerFdErrors>,
     pub timestamp: i64,
     pub active_routes: u64,
     pub forward_listeners: u64,

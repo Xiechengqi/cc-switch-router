@@ -31578,6 +31578,7 @@ pub(crate) mod tests {
             tunnel_domain: "127.0.0.1:8787".into(),
             ssh_public_addr: String::new(),
             ssh_transport: crate::config::SshTransportConfig::default(),
+            http_max_connections: crate::config::DEFAULT_HTTP_MAX_CONNECTIONS,
             proxy_stream: crate::config::ProxyStreamConfig::default(),
             use_localhost: true,
             lease_ttl_secs: 60,

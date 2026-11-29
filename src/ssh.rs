@@ -27,6 +27,7 @@ use tracing::{debug, error, info, warn};
 use uuid::Uuid;
 
 use crate::config::SshTransportConfig;
+use crate::fd::{AcceptBackoff, ListenerOperation};
 use crate::metrics::{
     ForwardBridgeMetricOutcome, ForwardChannelOpenMetricOutcome, MetricsRegistry,
 };
@@ -374,6 +375,7 @@ impl SshServer {
         let (session_shutdown_tx, session_shutdown_rx) = watch::channel(false);
         let mut sessions = JoinSet::new();
         let mut listener_error = None;
+        let mut backoff = AcceptBackoff::default();
         info!("ssh listening on {}", listener.local_addr()?);
         loop {
             let accepted = tokio::select! {
@@ -393,15 +395,24 @@ impl SshServer {
                     }
                     continue;
                 }
-                accepted = listener.accept() => accepted,
+                accepted = backoff.accept(&listener) => accepted,
             };
             let (socket, peer) = match accepted {
                 Ok(accepted) => accepted,
                 Err(error) => {
+                    let location = ListenerOperation::SshAccept;
+                    if backoff.retry(
+                        location,
+                        &error,
+                        self.metrics.listener_error(location, &error),
+                    ) {
+                        continue;
+                    }
                     listener_error = Some(anyhow::Error::from(error));
                     break;
                 }
             };
+            backoff.reset();
             let config = config.clone();
             let handler = ClientHandler {
                 store: self.store.clone(),
@@ -558,12 +569,24 @@ impl server::Handler for ClientHandler {
         }
 
         let host = normalize_backend_host(address);
-        let listener = match TcpListener::bind((host, *port as u16)).await {
-            Ok(listener) => listener,
-            Err(err) => {
-                error!("failed to bind forwarded port {}:{}: {}", host, *port, err);
-                self.metrics.forward_bind_error(&err.to_string());
-                return Ok(false);
+        // A bind request has no listener yet. Briefly retry resource pressure
+        // within this request, then let the client retry its forward normally.
+        let mut bind_delays_ms = [100, 200, 400].into_iter();
+        let listener = loop {
+            match TcpListener::bind((host, *port as u16)).await {
+                Ok(listener) => break listener,
+                Err(err) => {
+                    if self
+                        .metrics
+                        .listener_error(ListenerOperation::ForwardBind, &err)
+                        && let Some(delay) = bind_delays_ms.next()
+                    {
+                        tokio::time::sleep(Duration::from_millis(delay)).await;
+                        continue;
+                    }
+                    error!("failed to bind forwarded port {}:{}: {}", host, *port, err);
+                    return Ok(false);
+                }
             }
         };
         let bound_port = listener.local_addr()?.port();
@@ -933,6 +956,7 @@ async fn serve_forward_listener(context: ForwardListenerContext) -> Result<()> {
     let mut bridges = JoinSet::new();
     let mut consecutive_channel_failures = 0_u32;
     let mut terminal_error = None;
+    let mut backoff = AcceptBackoff::default();
 
     'serve: loop {
         tokio::select! {
@@ -1006,15 +1030,19 @@ async fn serve_forward_listener(context: ForwardListenerContext) -> Result<()> {
                     );
                 }
             }
-            accepted = listener.accept() => {
+            accepted = backoff.accept(&listener) => {
                 let (stream, peer) = match accepted {
                     Ok(accepted) => accepted,
                     Err(error) => {
-                        metrics.forward_accept_error(&error.to_string());
+                        let location = ListenerOperation::ForwardAccept;
+                        if backoff.retry(location, &error, metrics.listener_error(location, &error)) {
+                            continue 'serve;
+                        }
                         terminal_error = Some(anyhow::Error::from(error));
                         break 'serve;
                     }
                 };
+                backoff.reset();
                 let permits = match try_acquire_forward_capacity(
                     &global_forward_capacity,
                     &tunnel_forward_capacity,

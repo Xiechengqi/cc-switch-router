@@ -634,6 +634,9 @@ function RouterTab({
   const { t } = useLocaleText();
   const router = snapshot?.router;
   const routerPts = series?.router || [];
+  const mainListener = router?.listenerFdErrors?.sshAccept;
+  const sshFdTotal = router && router.sshForwardEmfileErrorsTotal + (mainListener?.emfile ?? 0) + (mainListener?.enfile ?? 0);
+  const sshFdAlert = snapshot?.incidents?.some((incident) => incident.kind === "ssh_emfile" && !incident.resolvedAt);
   return (
     <div className="grid animate-fade-in-up gap-5">
       <KpiGrid>
@@ -660,10 +663,10 @@ function RouterTab({
         />
         <MetricKpiCard
           label={t("metrics.kpi.emfile")}
-          value={formatNumber(router?.sshForwardEmfileErrorsTotal)}
+          value={formatNumber(sshFdTotal)}
           detail={t("metrics.detail.tooManyFiles")}
           icon={<ServerCrash />}
-          tone={(router?.sshForwardEmfileErrorsTotal || 0) > 0 ? "critical" : "default"}
+          tone={sshFdAlert ? "critical" : "default"}
         />
       </KpiGrid>
       <div className="grid gap-5 xl:grid-cols-2">
@@ -690,6 +693,18 @@ function RouterTab({
           timestamps={series?.router.map((p) => p.timestamp) || []}
         />
       </div>
+      <ResourceTrendChart
+        title={t("metrics.chart.httpConnections")}
+        maxMode="auto"
+        state={state}
+        zeroIsData
+        timestamps={routerPts.map((p) => p.timestamp)}
+        series={[
+          { label: t("metrics.counter.httpActive"), color: "#10B981", values: routerPts.map((p) => p.httpConnections?.active) },
+          { label: t("metrics.counter.httpIdle"), color: "#64748B", values: routerPts.map((p) => p.httpConnections?.idle) },
+          { label: t("metrics.counter.httpUpgraded"), color: "#8B5CF6", values: routerPts.map((p) => p.httpConnections?.upgraded) },
+        ]}
+      />
       <ShareControlPanel page={shareControl} busy={shareControlBusy} onRequeue={onRequeueShareControl} onLoadMore={onLoadMoreShareControl} />
       <CountersTable router={router} />
     </div>

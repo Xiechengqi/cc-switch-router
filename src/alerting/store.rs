@@ -68,6 +68,12 @@ struct StoredIncident {
 impl From<StoredIncident> for AlertIncident {
     fn from(value: StoredIncident) -> Self {
         Self {
+            copy: crate::notification_compose::alert_copy(
+                &value.kind,
+                &value.title,
+                &value.status,
+                &value.details,
+            ),
             id: value.id,
             fingerprint: value.fingerprint,
             scope: value.scope,
@@ -156,23 +162,30 @@ impl AlertStore {
                             THEN 'client:client_recovered:' || SUBSTR(t.source_event_id, LENGTH('client_presence:recovered:') + 1)
                         WHEN t.source_event_id LIKE 'client_presence:removed:%'
                             THEN 'client:client_removed:' || SUBSTR(t.source_event_id, LENGTH('client_presence:removed:') + 1)
-                    END
+                    END, t.rowid
                  FROM alert_transitions t INNER JOIN alert_incidents i ON i.id = t.incident_id
-                 WHERE t.in_app_synced_at IS NULL AND t.transition IN ('firing', 'escalated', 'resolved')
-                 ORDER BY t.occurred_at, t.id LIMIT 100"
+                 WHERE t.in_app_synced_at IS NULL AND t.transition IN ('firing', 'escalated', 'resolved', 'reopened')
+                 ORDER BY t.rowid LIMIT 100"
             ).map_err(|error| AppError::Internal(format!("prepare in-app alerts failed: {error}")))?;
-            statement.query_map([], |row| {
+            let rows = statement.query_map([], |row| {
                 let raw_details: String = row.get(7)?;
                 Ok(super::models::InAppAlertEvent {
-                id: row.get(0)?, incident_id: row.get(1)?, transition: row.get(2)?,
-                severity: row.get(3)?, title: row.get(4)?, occurred_at: row.get(5)?,
-                kind: row.get(6)?,
-                details: serde_json::from_str(&raw_details)
-                    .unwrap_or_else(|_| serde_json::json!({})),
-                related_user_event_id: row.get(8)?,
-            })}).map_err(|error| AppError::Internal(format!("query in-app alerts failed: {error}")))?
-                .collect::<Result<Vec<_>, _>>().map_err(|error| AppError::Internal(format!("read in-app alerts failed: {error}")))
-        }).await.map_err(|error| AppError::Internal(format!("in-app alerts task failed: {error}")))?
+                    id: row.get(0)?,
+                    incident_id: row.get(1)?,
+                    transition: row.get(2)?,
+                    severity: row.get(3)?,
+                    title: row.get(4)?,
+                    occurred_at: row.get(5)?,
+                    kind: row.get(6)?,
+                    details: serde_json::from_str(&raw_details).unwrap_or_else(|_| serde_json::json!({})),
+                    related_user_event_id: row.get(8)?,
+                    sequence: row.get(9)?,
+                })
+            }).map_err(|error| AppError::Internal(format!("query in-app alerts failed: {error}")))?;
+            collect_rows(rows, "in-app alerts")
+        })
+        .await
+        .map_err(|error| AppError::Internal(format!("in-app alerts task failed: {error}")))?
     }
 
     pub async fn complete_in_app_events(&self, ids: Vec<String>, now: i64) -> Result<(), AppError> {
@@ -211,6 +224,26 @@ impl AlertStore {
         repeat_interval_secs: i64,
         delivery_policy: AlertDeliveryPolicy,
     ) -> Result<Vec<AlertTransition>, AppError> {
+        self.reconcile_samples(
+            scope,
+            conditions,
+            now,
+            repeat_interval_secs,
+            delivery_policy,
+            None,
+        )
+        .await
+    }
+
+    pub(super) async fn reconcile_samples(
+        &self,
+        scope: String,
+        conditions: Vec<AlertCondition>,
+        now: i64,
+        repeat_interval_secs: i64,
+        delivery_policy: AlertDeliveryPolicy,
+        service: Option<super::models::MetricsSample>,
+    ) -> Result<Vec<AlertTransition>, AppError> {
         let store = self.clone();
         spawn_blocking(move || {
             let mut conn = store.open()?;
@@ -240,19 +273,27 @@ impl AlertStore {
                 }
             }
 
-            tx.execute(
-                "DELETE FROM alert_condition_candidates
-                 WHERE scope = ?1 AND last_seen_at < ?2",
-                params![scope, now],
-            )
-            .map_err(|error| {
-                AppError::Internal(format!("prune stale alert candidates failed: {error}"))
-            })?;
-
             let unresolved = load_active_incidents_for_scope_tx(&tx, &scope)?;
             for incident in unresolved {
                 if observed.contains(&incident.fingerprint) {
                     continue;
+                }
+                if let Some(sample) = &service {
+                    if incident.kind == "fd_pressure" && sample.fd_usage_percent.is_none() {
+                        continue;
+                    }
+                    if incident.kind == "ssh_emfile"
+                        && !(sample.fd_headroom_restored(&incident.details)
+                            && sustained(
+                                &tx,
+                                "ssh_fd_recovery",
+                                now,
+                                CONDITION_RECOVERY_GRACE_SECS,
+                                sample.max_gap_secs(),
+                            )?)
+                    {
+                        continue;
+                    }
                 }
                 if now.saturating_sub(incident.last_seen_at) < CONDITION_RECOVERY_GRACE_SECS {
                     continue;
@@ -269,6 +310,15 @@ impl AlertStore {
                     transitions.push(transition);
                 }
             }
+            tx.execute(
+                "DELETE FROM alert_condition_candidates
+                 WHERE scope = ?1 AND last_seen_at < ?2",
+                params![scope, now],
+            )
+            .map_err(|error| {
+                AppError::Internal(format!("prune stale alert candidates failed: {error}"))
+            })?;
+
             tx.commit().map_err(|error| {
                 AppError::Internal(format!("commit alert reconcile failed: {error}"))
             })?;
@@ -402,6 +452,28 @@ impl AlertStore {
         })
         .await
         .map_err(|error| AppError::Internal(format!("silence expiry task failed: {error}")))?
+    }
+
+    #[cfg(test)]
+    pub async fn incident(&self, id: String) -> Result<Option<AlertIncident>, AppError> {
+        let store = self.clone();
+        spawn_blocking(move || {
+            let conn = store.open()?;
+            let stored = load_incident_by_id_tx(&conn, &id)?;
+            Ok(with_trigger_evidence(&conn, stored.into_iter().collect())?.pop())
+        })
+        .await
+        .map_err(|e| AppError::Internal(format!("load focused incident: {e}")))?
+    }
+
+    pub async fn alert_trigger_evidence(
+        &self,
+        cutoffs: HashMap<String, i64>,
+    ) -> Result<HashMap<String, serde_json::Value>, AppError> {
+        let store = self.clone();
+        spawn_blocking(move || trigger_evidence(&store.open()?, &cutoffs))
+            .await
+            .map_err(|e| AppError::Internal(format!("load historical alerts: {e}")))?
     }
 
     pub async fn list_incidents(
@@ -1309,9 +1381,10 @@ fn init_alert_db(conn: &Connection) -> Result<(), AppError> {
         ensure_alert_column(conn, table, column, definition)?;
     }
     conn.execute_batch(
-        "CREATE INDEX IF NOT EXISTS idx_alert_transitions_in_app
-        ON alert_transitions(occurred_at, id) WHERE in_app_synced_at IS NULL
-        AND transition IN ('firing', 'escalated', 'resolved');",
+        "CREATE INDEX IF NOT EXISTS idx_alert_transitions_in_app_v2
+        ON alert_transitions(in_app_synced_at) WHERE in_app_synced_at IS NULL
+        AND transition IN ('firing', 'escalated', 'resolved', 'reopened');
+        DROP INDEX IF EXISTS idx_alert_transitions_in_app;",
     )
     .map_err(|error| AppError::Internal(format!("index in-app alerts failed: {error}")))?;
     Ok(())
@@ -1359,6 +1432,28 @@ fn ensure_alert_column(
     Ok(())
 }
 
+/// Non-observed candidates are deleted by the surrounding metrics transaction.
+/// Checking the sample gap also breaks continuity across process downtime.
+fn sustained(
+    tx: &Transaction<'_>,
+    key: &str,
+    now: i64,
+    duration: i64,
+    max_gap: i64,
+) -> Result<bool, AppError> {
+    let first: i64 = tx
+        .query_row(
+            "INSERT INTO alert_condition_candidates(fingerprint,scope,first_seen_at,last_seen_at)
+         VALUES (?1,'metrics',?2,?2) ON CONFLICT(fingerprint) DO UPDATE SET
+         first_seen_at=CASE WHEN ?2-last_seen_at BETWEEN 0 AND ?3 THEN first_seen_at ELSE ?2 END,
+         last_seen_at=?2 RETURNING first_seen_at",
+            params![key, now, max_gap],
+            |r| r.get(0),
+        )
+        .map_err(|e| AppError::Internal(format!("observe metrics condition duration: {e}")))?;
+    Ok(now.saturating_sub(first) >= duration)
+}
+
 fn observe_condition_tx(
     tx: &Transaction<'_>,
     condition: &AlertCondition,
@@ -1369,7 +1464,7 @@ fn observe_condition_tx(
     // One severity source of truth: the registry level, not whatever string a
     // producer happened to pass.
     let condition_severity = crate::notification_kinds::severity_for_level(
-        crate::notification_kinds::level_for(&condition.kind),
+        crate::notification_kinds::alert_level(&condition.kind, &condition.severity),
     );
     let Some(mut incident) = load_active_incident_by_fingerprint_tx(tx, &condition.fingerprint)?
     else {
@@ -1421,7 +1516,7 @@ fn observe_condition_tx(
         if flap_window > 0 {
             let recent: Option<(String, i64)> = tx
                 .query_row(
-                    "SELECT id, last_resolved_at FROM alert_incidents
+                    "SELECT id, COALESCE(last_resolved_at, resolved_at) FROM alert_incidents
                      WHERE fingerprint = ?1 AND resolved_at IS NOT NULL
                      ORDER BY resolved_at DESC LIMIT 1",
                     params![condition.fingerprint],
@@ -1435,7 +1530,7 @@ fn observe_condition_tx(
                 && now.saturating_sub(last_resolved_at) < flap_window
             {
                 let registry_severity = crate::notification_kinds::severity_for_level(
-                    crate::notification_kinds::level_for(&condition.kind),
+                    crate::notification_kinds::alert_level(&condition.kind, &condition.severity),
                 );
                 tx.execute(
                     "UPDATE alert_incidents
@@ -1644,7 +1739,7 @@ fn create_incident_tx(
         // Severity follows the registered kind's level so a producer cannot
         // pair an attention kind with a critical page.
         severity: crate::notification_kinds::severity_for_level(
-            crate::notification_kinds::level_for(&condition.kind),
+            crate::notification_kinds::alert_level(&condition.kind, &condition.severity),
         )
         .into(),
         status: "firing".into(),
@@ -1705,12 +1800,21 @@ fn resolve_incident_tx(
     incident: &StoredIncident,
     source_event_id: Option<&str>,
     message: &str,
-    details: serde_json::Value,
+    mut details: serde_json::Value,
     now: i64,
     policy: &AlertDeliveryPolicy,
 ) -> Result<Option<AlertTransition>, AppError> {
     if incident.resolved_at.is_some() {
         return Ok(None);
+    }
+    if incident.kind == "ssh_emfile" {
+        let mut evidence = trigger_evidence(tx, &HashMap::from([(incident.id.clone(), now)]))?;
+        if let Some(trigger) = evidence.remove(&incident.id) {
+            details["trigger"] = trigger;
+        } else {
+            details["lastFailureSample"] = incident.details.clone();
+        }
+        details["ruleVersion"] = 2.into();
     }
     let updated = tx
         .execute(
@@ -1786,7 +1890,7 @@ fn insert_transition_tx(
         ],
     )
     .map_err(|error| AppError::Internal(format!("insert alert transition failed: {error}")))?;
-    if notify || matches!(transition, "acknowledged" | "silenced") {
+    if notify || matches!(transition, "acknowledged" | "silenced" | "reopened") {
         supersede_stale_deliveries_tx(tx, incident, &record, now)?;
     }
     if notify && policy.enabled {
@@ -1819,7 +1923,8 @@ fn enqueue_deliveries_tx(
                     ))
                 })?
                 != 0;
-        let transition_level = crate::notification_kinds::level_for(&incident.kind);
+        let transition_level =
+            crate::notification_kinds::alert_level(&incident.kind, &transition.severity);
         if !transition_level.meets(crate::notification_kinds::NoticeLevel::parse(
             &channel.min_severity,
         )) && !recovery_for_previously_targeted_channel
@@ -1884,7 +1989,7 @@ fn render_delivery_payload(
             policy.dashboard_url.trim_end_matches('/')
         )
     };
-    crate::notification_compose::ComposedNotice::for_alert(
+    let mut notice = crate::notification_compose::ComposedNotice::for_alert(
         &incident.kind,
         &incident.title,
         &transition.transition,
@@ -1897,8 +2002,9 @@ fn render_delivery_payload(
             .trim_start_matches("https://")
             .trim_start_matches("http://")
             .to_string(),
-    )
-    .bark_body_with_header()
+    );
+    notice.level = crate::notification_kinds::alert_level(&incident.kind, &transition.severity);
+    notice.bark_body_with_header()
 }
 
 fn latest_notification_transition_at_tx(
@@ -1932,7 +2038,7 @@ fn load_active_incident_by_fingerprint_tx(
 }
 
 fn load_incident_by_id_tx(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     incident_id: &str,
 ) -> Result<Option<StoredIncident>, AppError> {
     tx.query_row(
@@ -1998,10 +2104,55 @@ fn load_incidents(
     let rows = statement
         .query_map(params![limit as i64], map_incident_row)
         .map_err(|error| AppError::Internal(format!("query alert incidents failed: {error}")))?;
-    Ok(collect_rows(rows, "alert incidents")?
+    with_trigger_evidence(conn, collect_rows(rows, "alert incidents")?)
+}
+
+fn trigger_evidence(
+    conn: &Connection,
+    cutoffs: &HashMap<String, i64>,
+) -> Result<HashMap<String, serde_json::Value>, AppError> {
+    if cutoffs.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let mut stmt = conn.prepare("SELECT t.incident_id, t.details_json FROM json_each(?1) AS selected
+        JOIN alert_incidents i ON i.id = selected.key
+        JOIN alert_transitions t ON t.rowid = (
+            SELECT rowid FROM alert_transitions WHERE incident_id = i.id AND occurred_at <= selected.value
+            AND transition IN ('firing','reopened','escalated') ORDER BY occurred_at DESC, rowid DESC LIMIT 1)
+        WHERE i.kind = 'ssh_emfile'")
+        .map_err(|e| AppError::Internal(format!("prepare trigger evidence: {e}")))?;
+    let rows = stmt
+        .query_map([serde_json::json!(cutoffs).to_string()], |r| {
+            let facts: String = r.get(1)?;
+            Ok((
+                r.get::<_, String>(0)?,
+                serde_json::from_str(&facts).unwrap_or_default(),
+            ))
+        })
+        .map_err(|e| AppError::Internal(format!("read trigger evidence: {e}")))?;
+    Ok(collect_rows(rows, "trigger evidence")?
         .into_iter()
-        .map(AlertIncident::from)
         .collect())
+}
+
+fn with_trigger_evidence(
+    conn: &Connection,
+    mut rows: Vec<StoredIncident>,
+) -> Result<Vec<AlertIncident>, AppError> {
+    let cutoffs = rows
+        .iter()
+        .filter(|i| {
+            i.resolved_at.is_some() && i.kind == "ssh_emfile" && !i.details["trigger"].is_object()
+        })
+        .map(|i| (i.id.clone(), i.last_transition_at))
+        .collect();
+    let mut evidence = trigger_evidence(conn, &cutoffs)?;
+    for row in &mut rows {
+        if let Some(trigger) = evidence.remove(&row.id) {
+            row.details["trigger"] = trigger;
+        }
+    }
+    Ok(rows.into_iter().map(AlertIncident::from).collect())
 }
 
 fn load_deliveries(conn: &Connection, limit: usize) -> Result<Vec<AlertDelivery>, AppError> {
@@ -2359,6 +2510,56 @@ mod tests {
             region: String::new(),
             channels: Vec::new(),
         }
+    }
+
+    #[tokio::test]
+    async fn ssh_fd_recovery_requires_continuous_headroom_and_preserves_legacy_trigger() {
+        let store = test_store("ssh-fd");
+        let mut failure = condition();
+        failure.kind = "ssh_emfile".into();
+        failure.fingerprint = "ssh_emfile:router:router".into();
+        failure.details = serde_json::json!({"newErrors":3});
+        let event = store
+            .reconcile_conditions("metrics".into(), vec![failure], 100, 300, no_delivery())
+            .await
+            .unwrap()
+            .remove(0);
+        let sample = |now, percent, previous| {
+            store.reconcile_samples(
+                "metrics".into(),
+                vec![],
+                now,
+                300,
+                no_delivery(),
+                Some(crate::alerting::models::MetricsSample {
+                    interval: 10,
+                    fd_usage_percent: percent,
+                    has_previous_process_sample: previous,
+                    system_file_slots_available: Some(true),
+                }),
+            )
+        };
+        for (now, percent, previous) in [
+            (200, Some(20.0), false),
+            (210, None, true),
+            (220, Some(98.0), true),
+            (230, Some(20.0), true),
+            (300, Some(20.0), true),
+            (310, Some(20.0), true),
+            (320, Some(20.0), true),
+            (330, Some(20.0), true),
+            (340, Some(20.0), true),
+            (350, Some(20.0), true),
+        ] {
+            assert!(sample(now, percent, previous).await.unwrap().is_empty());
+        }
+        let resolved = sample(360, Some(20.0), true).await.unwrap().remove(0);
+        assert_eq!(resolved.details["trigger"]["newErrors"], 3);
+        let db = store.open().unwrap();
+        db.execute("UPDATE alert_incidents SET details_json = '{\"reason\":\"condition_cleared\"}' WHERE id = ?1", [&event.incident_id]).unwrap();
+        let historic = store.incident(event.incident_id).await.unwrap().unwrap();
+        assert!(historic.copy.summary_zh.contains("3 次"));
+        assert!(!historic.copy.summary_zh.contains("转发监听接入"));
     }
 
     #[tokio::test]

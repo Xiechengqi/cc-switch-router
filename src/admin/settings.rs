@@ -1955,6 +1955,19 @@ pub const SETTINGS_FIELDS: &[SettingsField] = &[
     },
     // ── Capacity (Connectivity) ──
     SettingsField {
+        key: "CC_SWITCH_ROUTER_HTTP_MAX_CONNECTIONS",
+        label: "HTTP connection limit",
+        group: "Capacity",
+        field_type: FieldType::Int,
+        required: false,
+        restart_required: true,
+        default: Some("8192"),
+        description: "Maximum open inbound HTTP sockets, including idle and upgraded connections. The effective limit is capped at half the process file descriptor limit.",
+        placeholder: Some("8192"),
+        dynamic_group: None,
+        tier: SettingsTier::Advanced,
+    },
+    SettingsField {
         key: "CC_SWITCH_ROUTER_SSH_MAX_FORWARD_CONNECTIONS",
         label: "Global forward connection limit",
         group: "Capacity",
@@ -2532,7 +2545,8 @@ fn constraints_for_field(key: &str) -> FieldConstraints {
         "CC_SWITCH_ROUTER_SSH_KEEPALIVE_INTERVAL_SECS" => Some((5.0, 300.0)),
         "CC_SWITCH_ROUTER_SSH_KEEPALIVE_MAX" => Some((1.0, 10.0)),
         "CC_SWITCH_ROUTER_SSH_CHANNEL_OPEN_TIMEOUT_SECS" => Some((1.0, 120.0)),
-        "CC_SWITCH_ROUTER_SSH_MAX_FORWARD_CONNECTIONS" => Some((1.0, 65_536.0)),
+        "CC_SWITCH_ROUTER_SSH_MAX_FORWARD_CONNECTIONS"
+        | "CC_SWITCH_ROUTER_HTTP_MAX_CONNECTIONS" => Some((1.0, 65_536.0)),
         "CC_SWITCH_ROUTER_SSH_MAX_FORWARD_CONNECTIONS_PER_TUNNEL" => Some((1.0, 4_096.0)),
         "CC_SWITCH_ROUTER_PROXY_REQUEST_BODY_TIMEOUT_SECS"
         | "CC_SWITCH_ROUTER_PROXY_REQUEST_BODY_FIRST_BYTE_TIMEOUT_SECS"
@@ -5990,8 +6004,8 @@ mod tests {
     #[test]
     fn settings_contract_places_every_field_in_one_section() {
         let schema = schema_response();
-        assert_eq!(SETTINGS_FIELDS.len(), 134);
-        assert_eq!(schema.fields.len(), 134);
+        assert_eq!(SETTINGS_FIELDS.len(), 135);
+        assert_eq!(schema.fields.len(), 135);
         assert_eq!(schema.categories.len(), SettingsCategory::ALL.len());
         assert!(
             SETTINGS_FIELDS
@@ -6506,6 +6520,7 @@ mod tests {
             tunnel_domain: "router.example.com".into(),
             ssh_public_addr: String::new(),
             ssh_transport: crate::config::SshTransportConfig::default(),
+            http_max_connections: crate::config::DEFAULT_HTTP_MAX_CONNECTIONS,
             proxy_stream: crate::config::ProxyStreamConfig::default(),
             use_localhost: true,
             lease_ttl_secs: 60,

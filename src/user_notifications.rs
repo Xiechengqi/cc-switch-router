@@ -67,6 +67,8 @@ struct NotificationView {
     payload: Value,
     read_at: Option<String>,
     created_at: String,
+    #[serde(skip)]
+    occurred_at: i64,
 }
 
 #[derive(Serialize)]
@@ -160,6 +162,7 @@ fn feed_tx(
                     created_at: DateTime::from_timestamp_millis(millis)
                         .unwrap_or_default()
                         .to_rfc3339(),
+                    occurred_at: millis.div_euclid(1000),
                 })
             },
         )
@@ -280,13 +283,62 @@ async fn list_feed(
         email: &session.email,
         owner: crate::api::is_finance_owner(&state.config, &session.email),
     };
-    let conn = state.store.conn.lock().await;
-    let tx = conn
-        .transaction_with_behavior(TransactionBehavior::Deferred)
-        .map_err(db_error("begin notification feed snapshot"))?;
-    let page = feed_tx(&tx, &viewer, query.cursor.as_deref())?;
-    tx.commit()
-        .map_err(db_error("complete notification feed snapshot"))?;
+    let mut page = {
+        let conn = state.store.conn.lock().await;
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Deferred)
+            .map_err(db_error("begin notification feed snapshot"))?;
+        let page = feed_tx(&tx, &viewer, query.cursor.as_deref())?;
+        tx.commit()
+            .map_err(db_error("complete notification feed snapshot"))?;
+        page
+    };
+    let legacy = |item: &NotificationView| {
+        item.category == "system"
+            && item.payload["ruleVersion"] != 2
+            && item.payload["kind"] == "ssh_emfile"
+    };
+    let cutoffs = page
+        .items
+        .iter()
+        .filter(|i| legacy(i))
+        .map(|i| (i.object_id.clone(), i.occurred_at))
+        .collect::<std::collections::HashMap<_, _>>();
+    if !cutoffs.is_empty() {
+        // Retention of the two databases is independent. Preserve the user's feed
+        // even if the original transitions are unavailable.
+        let mut evidence = state
+            .alerting
+            .store()
+            .alert_trigger_evidence(cutoffs)
+            .await
+            .unwrap_or_default();
+        for item in page.items.iter_mut().filter(|i| legacy(i)) {
+            let trigger = evidence.remove(&item.object_id);
+            let available = trigger.is_some();
+            let facts = serde_json::json!({"trigger":trigger, "reason":item.payload["reason"]});
+            let kind = item.payload["kind"].as_str().unwrap_or_default();
+            let state = if item.event_kind == "operator_alert_resolved" {
+                "resolved"
+            } else {
+                "firing"
+            };
+            let copy = crate::notification_compose::alert_copy(kind, "", state, &facts);
+            item.payload["titleZh"] = copy.title_zh.into();
+            item.payload["title"] = copy.title_en.into();
+            for (key, summary) in [
+                ("summaryZh", copy.summary_zh),
+                ("summaryEn", copy.summary_en),
+            ] {
+                let has_retained_count = item.payload[key]
+                    .as_str()
+                    .is_some_and(|s| s.bytes().any(|b| b.is_ascii_digit()));
+                if available || !has_retained_count {
+                    item.payload[key] = summary.into();
+                }
+            }
+        }
+    }
     Ok((NO_STORE, Json(page)))
 }
 
@@ -359,20 +411,18 @@ pub(crate) async fn store_owner_alerts(
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(db_error("begin Owner notification batch"))?;
     for alert in alerts {
-        let level = crate::notification_kinds::level_for(&alert.kind);
-        let registered = crate::notification_kinds::describe(&alert.kind);
-        let summary_zh = registered
-            .map(|entry| crate::notification_kinds::fill(entry.copy.summary_zh, &alert.details))
-            .unwrap_or_default();
+        let level = crate::notification_kinds::alert_level(&alert.kind, &alert.severity);
+        let copy = crate::notification_compose::alert_copy(
+            &alert.kind,
+            &alert.title,
+            &alert.transition,
+            &alert.details,
+        );
         let payload = json!({
-            "title": alert.title.chars().take(200).collect::<String>(),
-            "titleZh": registered.map(|entry| entry.copy.title_zh),
-            "severity": alert.severity,
-            "level": level.as_str(),
-            "kind": alert.kind,
-            "state": alert.transition,
-            "summaryZh": summary_zh,
-            "clientEventId": alert.related_user_event_id,
+            "title": copy.title_en, "titleZh":copy.title_zh, "summaryZh":copy.summary_zh, "summaryEn":copy.summary_en,
+            "severity":alert.severity, "level": level.as_str(), "kind":alert.kind,
+            "state":alert.transition, "reason":alert.details["reason"], "ruleVersion":alert.details["ruleVersion"], "sequence":alert.sequence,
+            "clientEventId":alert.related_user_event_id,
         })
         .to_string();
         // One row per incident: a resolve updates the firing row instead of
@@ -390,7 +440,10 @@ pub(crate) async fn store_owner_alerts(
             ON CONFLICT(id) DO UPDATE SET
                 event_kind = excluded.event_kind,
                 payload_json = excluded.payload_json,
-                created_at_ms = excluded.created_at_ms",
+                created_at_ms = excluded.created_at_ms
+             WHERE CASE WHEN json_extract(user_notification_events.payload_json,'$.sequence') IS NULL
+                 THEN excluded.created_at_ms >= user_notification_events.created_at_ms
+                 ELSE json_extract(excluded.payload_json,'$.sequence') > json_extract(user_notification_events.payload_json,'$.sequence') END",
             params![
                 row_id,
                 event_kind,
@@ -467,6 +520,7 @@ mod tests {
     {
         let store = crate::store::AppStore::new_in_memory_for_tests().unwrap();
         let alert = crate::alerting::models::InAppAlertEvent {
+            sequence: 1,
             id: "one".into(),
             incident_id: "incident".into(),
             transition: "firing".into(),
@@ -530,6 +584,7 @@ mod tests {
                 WHEN NEW.id = 'alert-incident:incident-two' BEGIN SELECT RAISE(ABORT, 'test batch failure'); END;").unwrap();
         }
         let first = crate::alerting::models::InAppAlertEvent {
+            sequence: 1,
             id: "first".into(),
             incident_id: "incident".into(),
             transition: "firing".into(),
@@ -543,6 +598,7 @@ mod tests {
         let alerts = [
             first.clone(),
             crate::alerting::models::InAppAlertEvent {
+                sequence: 1,
                 id: "second".into(),
                 incident_id: "incident-two".into(),
                 ..first
@@ -565,6 +621,7 @@ mod tests {
     async fn owner_alert_resolves_fold_into_one_entry_and_flap_refires_refresh_it() {
         let store = crate::store::AppStore::new_in_memory_for_tests().unwrap();
         let firing = crate::alerting::models::InAppAlertEvent {
+            sequence: 1,
             id: "t1".into(),
             incident_id: "incident-x".into(),
             transition: "firing".into(),
@@ -579,6 +636,7 @@ mod tests {
             .await
             .unwrap();
         let resolved = crate::alerting::models::InAppAlertEvent {
+            sequence: 2,
             id: "t2".into(),
             transition: "resolved".into(),
             occurred_at: 1793145660,

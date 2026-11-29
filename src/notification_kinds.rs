@@ -231,12 +231,14 @@ pub const KINDS: &[NoticeKind] = &[
     action(
         "ssh_emfile",
         METRIC_FLAP_SECS,
-        "SSH listener file descriptor exhaustion",
-        "SSH 监听 FD 耗尽",
-        "The SSH tunnel listener ran out of file descriptors ({total} accept failures).",
-        "SSH 隧道监听器 FD 耗尽（{total} 次 accept 失败）。",
-        Some("New Client tunnels cannot connect until FDs are freed."),
-        Some("释放 FD 前新的 Client 隧道无法接入。"),
+        "File descriptor exhaustion on SSH listeners",
+        "SSH 监听缺少可用文件描述符",
+        "{newErrors} SSH listener operations failed due to file descriptor exhaustion in the sample.",
+        "本次采样中，SSH 监听因文件描述符不足失败 {newErrors} 次。",
+        Some(
+            "Check the Router process file limit, incoming HTTP connections and system file usage.",
+        ),
+        Some("请查看 Router 进程的 FD 上限、入站 HTTP 连接数和系统文件表用量。"),
     ),
     record(
         "ssh_bridge_write_stall",
@@ -652,6 +654,16 @@ pub fn level_for(kind: &str) -> NoticeLevel {
     describe(kind)
         .map(|entry| entry.level)
         .unwrap_or(NoticeLevel::Record)
+}
+
+/// FD pressure can escalate within one incident. Other notice kinds
+/// keep their registered delivery level.
+pub fn alert_level(kind: &str, severity: &str) -> NoticeLevel {
+    if kind == "fd_pressure" && severity == "critical" {
+        NoticeLevel::Action
+    } else {
+        level_for(kind)
+    }
 }
 
 pub fn flap_suppress_secs_for(kind: &str) -> i64 {

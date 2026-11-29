@@ -1788,6 +1788,7 @@ export type MetricEvent = {
 };
 
 export type AlertIncident = {
+  copy?: { titleEn: string; titleZh: string; summaryEn: string; summaryZh: string };
   id: string;
   fingerprint: string;
   scope: string;
@@ -1977,7 +1978,24 @@ export type ClockHealthStatus = {
   sources: ClockSourceResult[];
 };
 
+type FdErrors = { emfile: number; enfile: number };
+type ListenerFdErrors = {
+  sshAccept: FdErrors;
+  forwardAccept: FdErrors;
+  forwardBind: FdErrors;
+  httpAccept: FdErrors;
+};
+type HttpConnectionStatus = {
+  limit: number;
+  idle: number;
+  active: number;
+  upgraded: number;
+  idleClosedTotal: number;
+};
+
 export type RouterMetricsStatus = {
+  httpConnections?: HttpConnectionStatus;
+  listenerFdErrors?: ListenerFdErrors;
   proxyRequestBody?: {
     memoryLimitBytes: number;
     memoryUsedBytes: number;
@@ -2119,6 +2137,8 @@ export type HostMetricsPoint = {
 };
 
 export type RouterMetricsPoint = {
+  httpConnections?: HttpConnectionStatus | null;
+  listenerFdErrors?: ListenerFdErrors | null;
   timestamp: number;
   activeRoutes: number;
   forwardListeners: number;

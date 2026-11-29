@@ -387,7 +387,9 @@ function IncidentRow({
   silenceDuration: number;
   onAction: (action: "acknowledge" | "silence" | "resume") => void;
 }) {
-  const { t } = useLocaleText();
+  const { locale, t } = useLocaleText();
+  const zh = locale.startsWith("zh");
+  const summary = zh ? incident.copy?.summaryZh : incident.copy?.summaryEn;
   const isBusy = busy.startsWith(`incident:${incident.id}:`);
   return (
     <div className="grid gap-3 rounded-md border bg-background p-3 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center">
@@ -399,9 +401,9 @@ function IncidentRow({
           <Chip color={incident.status === "firing" ? "danger" : incident.status === "silenced" ? "warning" : "accent"} size="sm" variant="soft">
             {t(`metrics.alerts.status.${incident.status}` as MessageKey)}
           </Chip>
-          <span className="font-medium">{incident.title}</span>
+          <span className="font-medium">{(zh ? incident.copy?.titleZh : incident.copy?.titleEn) || incident.title}</span>
         </div>
-        <p className="mt-1 text-sm">{incident.message}</p>
+        <p className="mt-1 text-sm">{summary || incident.message}</p>
         <p className="mt-1 text-xs text-muted-foreground">
           {incident.entityId ? `${incident.entityKind}: ${incident.entityId} · ` : ""}
           {t("metrics.alerts.started", { time: formatDateTime(incident.startedAt * 1000) })}

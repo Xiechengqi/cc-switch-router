@@ -246,7 +246,7 @@ fn read_process_status() -> ProcessMetricsStatus {
     let open_fds = std::fs::read_dir("/proc/self/fd")
         .ok()
         .map(|entries| entries.count() as u64);
-    let max_fds = read_max_open_files();
+    let max_fds = crate::fd::soft_limit();
     let fd_usage_percent = match (open_fds, max_fds) {
         (Some(open), Some(max)) if max > 0 => Some(open as f64 * 100.0 / max as f64),
         _ => None,
@@ -261,18 +261,6 @@ fn read_process_status() -> ProcessMetricsStatus {
         cpu_percent: None,
         uptime_secs: read_process_uptime_secs(),
     }
-}
-
-fn read_max_open_files() -> Option<u64> {
-    let content = std::fs::read_to_string("/proc/self/limits").ok()?;
-    for line in content.lines() {
-        if line.starts_with("Max open files") {
-            return line
-                .split_whitespace()
-                .find_map(|value| value.parse::<u64>().ok());
-        }
-    }
-    None
 }
 
 fn read_self_status() -> (Option<u64>, Option<u64>) {

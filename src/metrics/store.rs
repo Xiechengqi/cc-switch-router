@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use tokio::task::spawn_blocking;
@@ -19,7 +18,7 @@ use super::models::{
 pub struct MetricsStore {
     path: PathBuf,
     retention_days: u32,
-    initialized: Arc<AtomicBool>,
+    initialized: Arc<std::sync::Mutex<bool>>,
 }
 
 impl MetricsStore {
@@ -27,7 +26,7 @@ impl MetricsStore {
         Self {
             path,
             retention_days,
-            initialized: Arc::new(AtomicBool::new(false)),
+            initialized: Arc::new(std::sync::Mutex::new(false)),
         }
     }
 
@@ -49,9 +48,13 @@ impl MetricsStore {
             .map_err(|err| AppError::Internal(format!("open metrics db failed: {err}")))?;
         conn.busy_timeout(std::time::Duration::from_secs(5))
             .map_err(|err| AppError::Internal(format!("configure metrics db failed: {err}")))?;
-        if !self.initialized.load(Ordering::Acquire) {
+        let mut initialized = self
+            .initialized
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !*initialized {
             init_metrics_db(&conn)?;
-            self.initialized.store(true, Ordering::Release);
+            *initialized = true;
         }
         Ok(conn)
     }
@@ -535,6 +538,26 @@ fn init_metrics_db(conn: &Connection) -> Result<(), AppError> {
         ",
     )
     .map_err(|err| AppError::Internal(format!("init metrics db failed: {err}")))?;
+    for column in ["http_connections_json", "listener_fd_errors_json"] {
+        let exists: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('router_metrics') WHERE name = ?1)",
+                [column],
+                |row| row.get(0),
+            )
+            .map_err(|err| {
+                AppError::Internal(format!("inspect router metrics column {column}: {err}"))
+            })?;
+        if !exists {
+            conn.execute(
+                &format!("ALTER TABLE router_metrics ADD COLUMN {column} TEXT"),
+                [],
+            )
+            .map_err(|err| {
+                AppError::Internal(format!("add router metrics column {column}: {err}"))
+            })?;
+        }
+    }
     // Metrics databases predate the Gateway principal. Add it before the
     // one-time table rebuild so retained direct rows survive old databases.
     let columns = conn
@@ -701,8 +724,9 @@ fn insert_router_metrics(
             ssh_bridge_half_close_idle_total, ssh_bridge_io_errors_total,
             ssh_forward_capacity_rejected_total,
             proxy_inflight, proxy_requests_total, proxy_upstream_errors_total, proxy_5xx_total,
-            health_probe_failures_total, health_probe_cached_failures_total, db_errors_total
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33)",
+            health_probe_failures_total, health_probe_cached_failures_total, db_errors_total,
+            http_connections_json, listener_fd_errors_json
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35)",
         params![
             timestamp,
             router.active_routes as i64,
@@ -737,6 +761,8 @@ fn insert_router_metrics(
             router.health_probe_failures_total as i64,
             router.health_probe_cached_failures_total as i64,
             router.db_errors_total as i64,
+            serde_json::json!(router.http_connections).to_string(),
+            serde_json::json!(router.listener_fd_errors).to_string(),
         ],
     )
     .map_err(|err| AppError::Internal(format!("insert router metrics failed: {err}")))?;
@@ -1070,7 +1096,8 @@ fn load_router_series(
             SELECT bucket_ts, MAX(timestamp) AS latest_ts FROM bucketed GROUP BY bucket_ts
         )
         SELECT b.bucket_ts, b.active_routes, b.ssh_forward_listeners, b.proxy_inflight,
-               b.proxy_upstream_errors_total, b.health_probe_failures_total, b.db_errors_total
+               b.proxy_upstream_errors_total, b.health_probe_failures_total, b.db_errors_total,
+               b.http_connections_json, b.listener_fd_errors_json
           FROM bucketed b
           JOIN latest l ON l.bucket_ts = b.bucket_ts AND l.latest_ts = b.timestamp
          ORDER BY b.bucket_ts ASC",
@@ -1088,6 +1115,8 @@ fn load_router_series(
                 proxy_upstream_errors_total: row.get::<_, i64>(4)? as u64,
                 health_probe_failures_total: row.get::<_, i64>(5)? as u64,
                 db_errors_total: row.get::<_, i64>(6)? as u64,
+                http_connections: read_optional_sample(row, 7)?,
+                listener_fd_errors: read_optional_sample(row, 8)?,
             })
         })
         .map_err(|err| AppError::Internal(format!("query router metrics series failed: {err}")))?;
@@ -1106,8 +1135,27 @@ fn load_router_series(
             proxy_upstream_errors_total: 0,
             health_probe_failures_total: 0,
             db_errors_total: 0,
+            http_connections: None,
+            listener_fd_errors: None,
         },
     ))
+}
+
+fn read_optional_sample<T: serde::de::DeserializeOwned>(
+    row: &rusqlite::Row<'_>,
+    index: usize,
+) -> rusqlite::Result<Option<T>> {
+    row.get::<_, Option<String>>(index)?
+        .map(|raw| {
+            serde_json::from_str(&raw).map_err(|error| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    index,
+                    rusqlite::types::Type::Text,
+                    Box::new(error),
+                )
+            })
+        })
+        .transpose()
 }
 
 fn load_client_series(
@@ -1926,6 +1974,27 @@ mod tests {
             )
             .expect("read active metric");
         assert_eq!(active_rows, 1);
+    }
+
+    #[test]
+    fn connection_samples_round_trip_and_legacy_rows_stay_unknown() {
+        let conn = test_connection();
+        init_metrics_db(&conn).unwrap();
+        let mut router = RouterMetricsStatus::default();
+        router.http_connections.idle = 604;
+        router.listener_fd_errors.forward_accept.emfile = 3;
+        insert_router_metrics(&conn, 900, &router).unwrap();
+        conn.execute("UPDATE router_metrics SET http_connections_json = NULL, listener_fd_errors_json = NULL", []).unwrap();
+        init_metrics_db(&conn).unwrap();
+        insert_router_metrics(&conn, 960, &router).unwrap();
+        let points = load_router_series(&conn, 900, 1020, 60).unwrap();
+        assert!(points[0].http_connections.is_none());
+        assert_eq!(points[1].http_connections.unwrap().idle, 604);
+        assert_eq!(
+            points[1].listener_fd_errors.unwrap().forward_accept.emfile,
+            3
+        );
+        assert!(points[2].listener_fd_errors.is_none());
     }
 
     #[test]

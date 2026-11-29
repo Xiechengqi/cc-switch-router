@@ -13,6 +13,8 @@ use tracing::{debug, warn};
 use crate::clock_health::{ClockHealthService, ClockHealthStatus};
 use crate::config::{Config, MetricsConfig};
 use crate::error::AppError;
+use crate::fd::{ListenerFdErrors, ListenerOperation};
+use crate::http_listener::HttpConnectionMetrics;
 use crate::models::{GatewayRequestObservation, ShareRequestLogEntry};
 use crate::proxy::ProxyRegistry;
 use crate::store::AppStore;
@@ -86,7 +88,10 @@ impl AlertRouterBaselineState {
         if let Some(origin) = &self.origin {
             return Some(origin.clone());
         }
-        self.origin = Some(current.clone());
+        let mut origin = current.clone();
+        // These counters start at zero in this process, including errors before the first sample.
+        origin.listener_fd_errors = ListenerFdErrors::default();
+        self.origin = Some(origin);
         None
     }
 
@@ -129,7 +134,8 @@ pub struct MetricsRegistry {
     ssh_forward_listener_shutdown_total: AtomicU64,
     ssh_forward_bind_errors_total: AtomicU64,
     ssh_forward_accept_errors_total: AtomicU64,
-    ssh_forward_emfile_errors_total: AtomicU64,
+    listener_fd_errors: std::sync::Mutex<ListenerFdErrors>,
+    pub http_connections: Arc<HttpConnectionMetrics>,
     ssh_pending_channel_opens: AtomicU64,
     ssh_channel_open_started_total: AtomicU64,
     ssh_channel_open_succeeded_total: AtomicU64,
@@ -185,7 +191,8 @@ impl MetricsRegistry {
             ssh_forward_listener_shutdown_total: AtomicU64::new(0),
             ssh_forward_bind_errors_total: AtomicU64::new(0),
             ssh_forward_accept_errors_total: AtomicU64::new(0),
-            ssh_forward_emfile_errors_total: AtomicU64::new(0),
+            listener_fd_errors: Default::default(),
+            http_connections: Default::default(),
             ssh_pending_channel_opens: AtomicU64::new(0),
             ssh_channel_open_started_total: AtomicU64::new(0),
             ssh_channel_open_succeeded_total: AtomicU64::new(0),
@@ -240,11 +247,10 @@ impl MetricsRegistry {
         if !self.enabled {
             return Ok(());
         }
-        let previous_router = self
-            .alert_router_baseline
-            .lock()
-            .await
-            .previous_for(&router);
+        let (previous_router, has_previous_process_sample) = {
+            let mut baseline = self.alert_router_baseline.lock().await;
+            (baseline.previous_for(&router), baseline.committed.is_some())
+        };
         let (clients, client_metrics_error) =
             match app_store.client_metrics_snapshot(chrono::Utc::now()).await {
                 Ok(clients) => (clients, None),
@@ -269,7 +275,18 @@ impl MetricsRegistry {
                 self.store
                     .insert_sample(host.clone(), router.clone(), clients)
             },
-            || alerting.reconcile_metrics(conditions, host.timestamp),
+            || {
+                alerting.reconcile_metrics(
+                    conditions,
+                    host.timestamp,
+                    crate::alerting::models::MetricsSample {
+                        interval: config.metrics.sample_interval_secs,
+                        fd_usage_percent: host.process.fd_usage_percent,
+                        has_previous_process_sample,
+                        system_file_slots_available: crate::fd::system_file_slots_available(),
+                    },
+                )
+            },
         )
         .await;
         if reconciliation.is_ok() {
@@ -358,6 +375,10 @@ impl MetricsRegistry {
     pub async fn router_status(&self, proxy: &ProxyRegistry) -> RouterMetricsStatus {
         let counts = proxy.counts().await;
         let share_requests = proxy.share_request_registry_snapshot().await;
+        let listener_fd_errors = *self
+            .listener_fd_errors
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let (failover_total, failover_count) = {
             let mut window = self
                 .model_route_failover_window
@@ -388,9 +409,10 @@ impl MetricsRegistry {
             ssh_forward_accept_errors_total: self
                 .ssh_forward_accept_errors_total
                 .load(Ordering::Relaxed),
-            ssh_forward_emfile_errors_total: self
-                .ssh_forward_emfile_errors_total
-                .load(Ordering::Relaxed),
+            ssh_forward_emfile_errors_total: listener_fd_errors.forward_bind.total()
+                + listener_fd_errors.forward_accept.total(),
+            listener_fd_errors,
+            http_connections: self.http_connections.snapshot(),
             ssh_pending_channel_opens: self.ssh_pending_channel_opens.load(Ordering::Relaxed),
             ssh_channel_open_started_total: self
                 .ssh_channel_open_started_total
@@ -600,22 +622,22 @@ impl MetricsRegistry {
         }
     }
 
-    pub fn forward_bind_error(&self, message: &str) {
-        self.ssh_forward_bind_errors_total
-            .fetch_add(1, Ordering::Relaxed);
-        if message.contains("Too many open files") || message.contains("os error 24") {
-            self.ssh_forward_emfile_errors_total
-                .fetch_add(1, Ordering::Relaxed);
+    pub fn listener_error(&self, operation: ListenerOperation, error: &std::io::Error) -> bool {
+        match operation {
+            ListenerOperation::ForwardBind => {
+                self.ssh_forward_bind_errors_total
+                    .fetch_add(1, Ordering::Relaxed);
+            }
+            ListenerOperation::ForwardAccept => {
+                self.ssh_forward_accept_errors_total
+                    .fetch_add(1, Ordering::Relaxed);
+            }
+            _ => {}
         }
-    }
-
-    pub fn forward_accept_error(&self, message: &str) {
-        self.ssh_forward_accept_errors_total
-            .fetch_add(1, Ordering::Relaxed);
-        if message.contains("Too many open files") || message.contains("os error 24") {
-            self.ssh_forward_emfile_errors_total
-                .fetch_add(1, Ordering::Relaxed);
-        }
+        self.listener_fd_errors
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .record(operation, error)
     }
 
     pub fn forward_channel_open_started(self: &Arc<Self>) -> MetricsChannelOpenGuard {
@@ -1145,6 +1167,23 @@ fn build_alert_conditions(
             serde_json::json!({"count": count, "windowSeconds": 600}),
         );
     }
+    let totals = router.listener_fd_errors;
+    let delta = totals.since(
+        previous_router
+            .map(|r| r.listener_fd_errors)
+            .unwrap_or_default(),
+    );
+    if delta.ssh_total() > 0 {
+        push(
+            "ssh_emfile",
+            "critical",
+            "File descriptor exhaustion on SSH listeners",
+            "SSH listener operations failed due to file descriptor exhaustion",
+            serde_json::json!({ "ruleVersion": 2, "newErrors": delta.ssh_total(), "total": totals.ssh_total(),
+                "byOperation": delta, "processTotals": totals, "openFds": host.process.open_fds,
+                "softLimit": host.process.max_fds, "httpConnections": router.http_connections }),
+        );
+    }
     if let Some(previous) = previous_router {
         let db_errors = router
             .db_errors_total
@@ -1156,18 +1195,6 @@ fn build_alert_conditions(
                 "Router database errors",
                 "Router observed new database errors",
                 serde_json::json!({ "newErrors": db_errors, "total": router.db_errors_total }),
-            );
-        }
-        let emfile_errors = router
-            .ssh_forward_emfile_errors_total
-            .saturating_sub(previous.ssh_forward_emfile_errors_total);
-        if emfile_errors > 0 {
-            push(
-                "ssh_emfile",
-                "critical",
-                "SSH listener file descriptor exhaustion",
-                "SSH forwarding observed too many open files",
-                serde_json::json!({ "newErrors": emfile_errors }),
             );
         }
         let bridge_write_stalls = router

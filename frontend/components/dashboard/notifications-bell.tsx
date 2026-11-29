@@ -28,7 +28,7 @@ function systemAlertCopy(payload: Record<string, unknown>, locale: string) {
     : typeof payload.title === "string" ? payload.title : null;
   const summary = zh && typeof payload.summaryZh === "string" && payload.summaryZh
     ? payload.summaryZh
-    : null;
+    : !zh && typeof payload.summaryEn === "string" ? payload.summaryEn : null;
   return { title, summary };
 }
 

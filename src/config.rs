@@ -24,6 +24,7 @@ pub const DEFAULT_SSH_CHANNEL_OPEN_TIMEOUT_SECS: u64 = 15;
 pub const DEFAULT_SSH_BRIDGE_WRITE_STALL_TIMEOUT_SECS: u64 = 300;
 pub const DEFAULT_SSH_BRIDGE_HALF_CLOSE_IDLE_TIMEOUT_SECS: u64 = 300;
 pub const DEFAULT_SSH_MAX_FORWARD_CONNECTIONS: usize = 2_048;
+pub const DEFAULT_HTTP_MAX_CONNECTIONS: usize = 8_192;
 pub const DEFAULT_SSH_MAX_FORWARD_CONNECTIONS_PER_TUNNEL: usize = 256;
 pub const DEFAULT_PROXY_REQUEST_BODY_MAX_DURATION_SECS: u64 = 300;
 pub const DEFAULT_PROXY_REQUEST_BODY_FIRST_BYTE_TIMEOUT_SECS: u64 = 30;
@@ -829,6 +830,7 @@ impl std::fmt::Debug for ResendWebhookSecret {
 #[derive(Debug, Clone)]
 pub struct Config {
     pub api_addr: SocketAddr,
+    pub http_max_connections: usize,
     pub ssh_addr: SocketAddr,
     pub tunnel_domain: String,
     pub ssh_public_addr: String,
@@ -924,6 +926,10 @@ impl Config {
                 .expect("invalid CC_SWITCH_ROUTER_SSH_ADDR"),
             tunnel_domain: tunnel_domain.clone(),
             ssh_public_addr: env_var("CC_SWITCH_ROUTER_SSH_PUBLIC_ADDR").unwrap_or_default(),
+            http_max_connections: env_usize(
+                "CC_SWITCH_ROUTER_HTTP_MAX_CONNECTIONS",
+                DEFAULT_HTTP_MAX_CONNECTIONS,
+            ),
             ssh_transport: SshTransportConfig {
                 inactivity_timeout_secs: env_u64(
                     "CC_SWITCH_ROUTER_SSH_INACTIVITY_TIMEOUT_SECS",
@@ -1272,6 +1278,12 @@ impl Config {
         self.clock_health.validate()
     }
 
+    pub fn validate_http_connection_config(&self) -> std::result::Result<(), String> {
+        let key = "CC_SWITCH_ROUTER_HTTP_MAX_CONNECTIONS";
+        validate_optional_env_usize(key)?;
+        validate_usize_range(key, self.http_max_connections, 1, 65_536)
+    }
+
     pub fn validate_ssh_transport_config(&self) -> std::result::Result<(), String> {
         for key in [
             "CC_SWITCH_ROUTER_SSH_INACTIVITY_TIMEOUT_SECS",
@@ -1536,6 +1548,7 @@ CC_SWITCH_ROUTER_SSH_CHANNEL_OPEN_TIMEOUT_SECS=15
 CC_SWITCH_ROUTER_SSH_BRIDGE_WRITE_STALL_TIMEOUT_SECS=300
 CC_SWITCH_ROUTER_SSH_BRIDGE_HALF_CLOSE_IDLE_TIMEOUT_SECS=300
 CC_SWITCH_ROUTER_SSH_MAX_FORWARD_CONNECTIONS=2048
+CC_SWITCH_ROUTER_HTTP_MAX_CONNECTIONS=8192
 CC_SWITCH_ROUTER_SSH_MAX_FORWARD_CONNECTIONS_PER_TUNNEL=256
 CC_SWITCH_ROUTER_PROXY_REQUEST_BODY_TIMEOUT_SECS=
 CC_SWITCH_ROUTER_PROXY_REQUEST_BODY_MAX_DURATION_SECS=300
@@ -1899,6 +1912,7 @@ mod tests {
             tunnel_domain: "example.com".into(),
             ssh_public_addr: String::new(),
             ssh_transport: SshTransportConfig::default(),
+            http_max_connections: DEFAULT_HTTP_MAX_CONNECTIONS,
             proxy_stream: ProxyStreamConfig::default(),
             use_localhost: true,
             lease_ttl_secs: 60,

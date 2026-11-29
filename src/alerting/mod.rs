@@ -86,8 +86,20 @@ impl AlertingService {
         &self,
         conditions: Vec<AlertCondition>,
         now: i64,
+        sample: models::MetricsSample,
     ) -> Result<(), AppError> {
-        self.reconcile_scope("metrics", conditions, now).await
+        let settings = self.settings().await;
+        self.store
+            .reconcile_samples(
+                "metrics".into(),
+                conditions,
+                now,
+                settings.repeat_interval_secs,
+                self.delivery_policy(&settings),
+                Some(sample),
+            )
+            .await?;
+        Ok(())
     }
 
     pub async fn reconcile_clock(

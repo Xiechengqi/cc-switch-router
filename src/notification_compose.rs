@@ -36,6 +36,105 @@ pub struct ComposedNotice {
     pub domain: String,
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AlertCopy {
+    pub title_zh: String,
+    pub title_en: String,
+    pub summary_zh: String,
+    pub summary_en: String,
+}
+
+pub fn alert_copy(kind: &str, title: &str, state: &str, facts: &serde_json::Value) -> AlertCopy {
+    let entry = notification_kinds::describe(kind);
+    let mut copy = AlertCopy {
+        title_zh: entry.map_or(title, |e| e.copy.title_zh).into(),
+        title_en: entry.map_or(title, |e| e.copy.title_en).into(),
+        summary_zh: String::new(),
+        summary_en: String::new(),
+    };
+    let resolved = state == "resolved";
+    if kind == "ssh_emfile" {
+        (copy.summary_zh, copy.summary_en) = ssh_fd_summary(facts, resolved);
+    } else if let Some(entry) = entry {
+        let complete = entry
+            .copy
+            .summary_zh
+            .split('{')
+            .skip(1)
+            .filter_map(|part| part.split_once('}'))
+            .all(|(key, _)| facts.get(key).is_some_and(|v| !v.is_null()));
+        if complete {
+            copy.summary_zh = notification_kinds::fill(entry.copy.summary_zh, facts);
+            copy.summary_en = notification_kinds::fill(entry.copy.summary_en, facts);
+        }
+    }
+    if resolved && copy.summary_zh.is_empty() {
+        copy.summary_zh = "告警触发条件已解除。".into();
+        copy.summary_en = "The alert condition cleared.".into();
+    }
+    copy
+}
+
+fn ssh_fd_summary(facts: &serde_json::Value, resolved: bool) -> (String, String) {
+    let (sample, window_zh, window_en) =
+        if let Some(trigger) = facts.get("trigger").filter(|v| v.is_object()) {
+            (trigger, "触发采样", "the triggering sample")
+        } else if let Some(last) = facts.get("lastFailureSample").filter(|v| v.is_object()) {
+            (last, "最后一次失败采样", "the last recorded failure sample")
+        } else {
+            (facts, "本次采样", "this sample")
+        };
+    let Some(count) = sample["newErrors"].as_u64() else {
+        return if resolved {
+            (
+                "SSH 监听的文件描述符告警已恢复。".into(),
+                "The SSH listener file descriptor alert cleared.".into(),
+            )
+        } else {
+            (
+                "SSH 监听因文件描述符不足而失败。".into(),
+                "An SSH listener operation failed due to file descriptor exhaustion.".into(),
+            )
+        };
+    };
+    let mut zh = format!("{window_zh}中，SSH 监听因文件描述符不足失败 {count} 次。");
+    let mut en = format!(
+        "{count} SSH listener operations failed due to file descriptor exhaustion in {window_en}."
+    );
+    if let Ok(ops) =
+        serde_json::from_value::<crate::fd::ListenerFdErrors>(sample["byOperation"].clone())
+    {
+        let mut zh_parts = Vec::new();
+        let mut en_parts = Vec::new();
+        for (errors, zh_label, en_label) in [
+            (ops.ssh_accept, "SSH 主监听接入", "SSH listener accepts"),
+            (
+                ops.forward_accept,
+                "转发监听接入",
+                "forward listener accepts",
+            ),
+            (ops.forward_bind, "转发监听绑定", "forward listener binds"),
+        ] {
+            for (count, errno) in [(errors.emfile, "EMFILE"), (errors.enfile, "ENFILE")] {
+                if count > 0 {
+                    zh_parts.push(format!("{zh_label} {count} 次（{errno}）"));
+                    en_parts.push(format!("{count} {en_label} ({errno})"));
+                }
+            }
+        }
+        if !zh_parts.is_empty() {
+            zh.push_str(&format!("{}。", zh_parts.join("，")));
+            en.push_str(&format!(" {}.", en_parts.join(", ")));
+        }
+    }
+    if let Some(total) = sample["total"].as_u64() {
+        zh.push_str(&format!("采样时该进程累计 {total} 次。"));
+        en.push_str(&format!(" Process total at sampling: {total}."));
+    }
+    (zh, en)
+}
+
 impl ComposedNotice {
     /// Compose an operator alert / Owner signal from its registered kind.
     /// Unregistered kinds fall back to the raw title so a legacy incident
@@ -54,23 +153,18 @@ impl ComposedNotice {
         let level = registered
             .map(|entry| entry.level)
             .unwrap_or(NoticeLevel::Record);
-        let (title_zh, title_en) = match registered {
-            Some(entry) => (
-                entry.copy.title_zh.to_string(),
-                entry.copy.title_en.to_string(),
-            ),
-            None => (raw_title.to_string(), raw_title.to_string()),
-        };
-        let summary_zh = registered
-            .map(|entry| notification_kinds::fill(entry.copy.summary_zh, facts))
-            .unwrap_or_default();
-        let summary_en = registered
-            .map(|entry| notification_kinds::fill(entry.copy.summary_en, facts))
-            .unwrap_or_default();
+        let AlertCopy {
+            title_zh,
+            title_en,
+            summary_zh,
+            summary_en,
+        } = alert_copy(kind, raw_title, state, facts);
         let action_zh = registered
+            .filter(|_| state != "resolved" || kind != "ssh_emfile")
             .and_then(|entry| entry.copy.action_zh)
             .map(str::to_string);
         let action_en = registered
+            .filter(|_| state != "resolved" || kind != "ssh_emfile")
             .and_then(|entry| entry.copy.action_en)
             .map(str::to_string);
         Self {
@@ -440,6 +534,33 @@ mod tests {
         assert!(body.contains("错误率"), "{body}");
         assert!(body.contains("32%"), "{body}");
         assert!(body.contains("查看详情"), "{body}");
+    }
+
+    #[test]
+    fn ssh_fd_copy_preserves_window_source_errno_and_process_total_after_recovery() {
+        let trigger = json!({
+            "newErrors":3,"total":41,"byOperation":{
+                "sshAccept":{"emfile":1,"enfile":0},"forwardBind":{"emfile":0,"enfile":2},
+                "forwardAccept":{"emfile":0,"enfile":0},"httpAccept":{"emfile":5,"enfile":0}
+            }
+        });
+        let copy = alert_copy(
+            "ssh_emfile",
+            "",
+            "resolved",
+            &json!({"trigger":trigger, "reason":"condition_cleared"}),
+        );
+        assert!(copy.summary_zh.contains("SSH 主监听接入 1 次（EMFILE）"));
+        assert!(copy.summary_zh.contains("转发监听绑定 2 次（ENFILE）"));
+        assert!(copy.summary_zh.contains("累计 41 次"));
+        assert!(copy.summary_en.contains("triggering sample"));
+        let unknown = alert_copy(
+            "ssh_emfile",
+            "",
+            "resolved",
+            &json!({"reason":"condition_cleared"}),
+        );
+        assert!(!unknown.summary_zh.contains("次"));
     }
 
     #[test]

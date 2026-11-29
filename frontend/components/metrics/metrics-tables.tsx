@@ -47,6 +47,11 @@ export function SimpleTable({ headers, rows }: { headers: string[]; rows: React.
 export function CountersTable({ router }: { router?: MetricsSnapshot["router"] }) {
   const { t } = useLocaleText();
   const rows: Array<[string, number | undefined]> = [
+    [t("metrics.counter.httpLimit"), router?.httpConnections?.limit],
+    [t("metrics.counter.httpActive"), router?.httpConnections?.active],
+    [t("metrics.counter.httpIdle"), router?.httpConnections?.idle],
+    [t("metrics.counter.httpUpgraded"), router?.httpConnections?.upgraded],
+    [t("metrics.counter.httpIdleClosed"), router?.httpConnections?.idleClosedTotal],
     [t("metrics.counter.listenerCreated"), router?.sshForwardListenerCreatedTotal],
     [t("metrics.counter.listenerShutdown"), router?.sshForwardListenerShutdownTotal],
     [t("metrics.counter.bindErrors"), router?.sshForwardBindErrorsTotal],

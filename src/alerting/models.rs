@@ -1,5 +1,34 @@
 use serde::{Deserialize, Serialize};
 
+pub struct MetricsSample {
+    pub interval: u64,
+    pub fd_usage_percent: Option<f64>,
+    pub has_previous_process_sample: bool,
+    pub system_file_slots_available: Option<bool>,
+}
+
+impl MetricsSample {
+    pub fn fd_headroom_restored(&self, failure: &serde_json::Value) -> bool {
+        let had_system_error = ["sshAccept", "forwardAccept", "forwardBind"]
+            .iter()
+            .any(|op| {
+                failure["processTotals"][*op]["enfile"]
+                    .as_u64()
+                    .unwrap_or(0)
+                    > 0
+            });
+        self.has_previous_process_sample
+            && self.fd_usage_percent.is_some_and(|usage| usage < 85.0)
+            && self
+                .system_file_slots_available
+                .unwrap_or(!had_system_error)
+    }
+
+    pub fn max_gap_secs(&self) -> i64 {
+        i64::try_from(self.interval.saturating_mul(2).saturating_add(1)).unwrap_or(i64::MAX)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct AlertCondition {
     pub fingerprint: String,
@@ -48,6 +77,7 @@ pub struct AlertChannelPolicy {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AlertIncident {
+    pub copy: crate::notification_compose::AlertCopy,
     pub id: String,
     pub fingerprint: String,
     pub scope: String,
@@ -93,6 +123,7 @@ pub struct AlertTransition {
 /// a translated title and summary without re-reading the incident.
 #[derive(Debug, Clone)]
 pub struct InAppAlertEvent {
+    pub sequence: i64,
     pub id: String,
     pub incident_id: String,
     pub transition: String,

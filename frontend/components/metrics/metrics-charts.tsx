@@ -30,6 +30,7 @@ export function ResourceTrendChart({
   series,
   timestamps,
   maxMode = "percent",
+  zeroIsData = false,
   unit,
   state = "ready",
   hint,
@@ -38,6 +39,7 @@ export function ResourceTrendChart({
   series: ChartSeries[];
   timestamps: number[];
   maxMode?: "percent" | "auto";
+  zeroIsData?: boolean;
   unit?: string;
   state?: ChartState;
   hint?: string;
@@ -63,7 +65,7 @@ export function ResourceTrendChart({
       ? hasBuckets
         ? !hasFiniteValues
           ? "no-data"
-          : allZero
+          : allZero && !zeroIsData
             ? "no-traffic"
             : "ready"
         : "no-data"

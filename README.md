@@ -154,6 +154,7 @@ CI 的并行任务、缓存边界、测试数据库模板与耗时排查见 [构
 | 变量 | 默认值 | 说明 |
 |------|--------|------|
 | `CC_SWITCH_ROUTER_API_ADDR` | `0.0.0.0:80` | HTTP 监听地址 |
+| `CC_SWITCH_ROUTER_HTTP_MAX_CONNECTIONS` | `8192` | HTTP 入站 TCP 连接总上限，范围 1–65536。实际配额最多为进程 FD 软上限的一半，覆盖活跃、空闲及已升级协议的连接 |
 | `CC_SWITCH_ROUTER_SSH_ADDR` | `0.0.0.0:2222` | SSH 监听地址 |
 | `CC_SWITCH_ROUTER_TUNNEL_DOMAIN` | `0.0.0.0:8787` | 公共 tunnel 域名；统一模型入口固定使用其中的保留标签 `api` |
 | `CC_SWITCH_ROUTER_SSH_PUBLIC_ADDR` | `{TUNNEL_DOMAIN}:{SSH_PORT}` | 下发给客户端的 SSH 地址(Cloudflare 代理时填源站 IP:端口) |
@@ -462,6 +463,12 @@ cc-switch-router user password set --email user@example.com --env-file /path/to/
 默认通过受限 Unix socket 在线操作；停服救援需显式加 `--offline` 并取得进程锁。密码不接受明文命令行参数，不依赖发信服务。规则、权限、标准输入和超时恢复见 [密码登录与 CLI 管理](docs/password-authentication.md)。
 
 `GET /v1/public/map-points` 返回公开地图所需的点位数据,其中 `clients` 是按国家质心聚合后的地图点数组,每个点包含 `count`;`clientCount` 是符合条件的真实活跃 client 总数,两者可能不相等。
+
+### 文件描述符与 HTTP 连接
+
+Router 二进制启动时将文件描述符软上限提高到 65536，硬上限不足时取硬上限，已继承的软上限更高时沿用原值。直接运行、tmux 启动和在线升级均走同一入口。启动日志记录实际软、硬上限和 HTTP 连接配额。HTTP 连接满额时暂停接入，持续 60 秒没有在途请求的连接开始优雅关闭，流式响应和已经升级的连接按各自协议结束。
+
+运行旧版二进制时，可先通过 `prlimit --pid "$router_pid" --nofile` 核实 Router 进程的限制。若硬上限为 1048576，可执行 `prlimit --pid "$router_pid" --nofile=65536:1048576` 在线调整软上限。再次读取同一进程的限制，并观察后续采样中的 FD 用量和 SSH 监听失败增量。
 
 ### systemd 部署示例
 
