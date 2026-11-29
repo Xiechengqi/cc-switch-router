@@ -433,6 +433,14 @@ pub fn router(state: ServerState) -> Router {
             "/share-api/share/capability-preview",
             post(share_api_capability_preview),
         )
+        .route(
+            "/share-api/share/account-reset-details",
+            get(share_api_account_reset_details),
+        )
+        .route(
+            "/share-api/share/account-reset-preview",
+            post(share_api_account_reset_preview),
+        )
         .route("/share-api/share/request-logs", get(share_api_request_logs))
         .route(
             "/share-api/share/request-metering",
@@ -503,6 +511,10 @@ pub fn router(state: ServerState) -> Router {
         .route(
             "/v1/shares/:share_id/settings",
             patch(update_share_settings),
+        )
+        .route(
+            "/v1/shares/:share_id/account-reset-details",
+            get(share_account_reset_details),
         )
         .route(
             "/v1/shares/:share_id/account-reset-preview",
@@ -6514,6 +6526,23 @@ async fn get_share_settings_edit(
     Ok(Json(response))
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AccountResetDetailsQuery {
+    email: Option<String>,
+    expected_config_revision: u64,
+}
+
+async fn share_account_reset_details(
+    State(state): State<ServerState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(query): Query<AccountResetDetailsQuery>,
+) -> Result<Json<serde_json::Value>, AppError> {
+    require_share_owner(&state, &headers, &id).await?;
+    read_share_account_reset(&state, &id, query.expected_config_revision, None).await
+}
+
 async fn preview_share_account_reset(
     State(state): State<ServerState>,
     headers: HeaderMap,
@@ -6521,6 +6550,14 @@ async fn preview_share_account_reset(
     Json(input): Json<serde_json::Value>,
 ) -> Result<Json<serde_json::Value>, AppError> {
     require_share_owner(&state, &headers, &share_id).await?;
+    preview_account_reset_input(&state, &share_id, input).await
+}
+
+async fn preview_account_reset_input(
+    state: &ServerState,
+    share_id: &str,
+    input: serde_json::Value,
+) -> Result<Json<serde_json::Value>, AppError> {
     let revision = input
         .get("expectedConfigRevision")
         .and_then(serde_json::Value::as_u64)
@@ -6531,9 +6568,58 @@ async fn preview_share_account_reset(
         .transpose()
         .map_err(|error| AppError::BadRequest(error.to_string()))?
         .unwrap_or_default();
+    read_share_account_reset(state, share_id, revision, Some(policies)).await
+}
+
+async fn share_host_quota_owner(
+    state: &ServerState,
+    headers: &HeaderMap,
+    email: Option<&str>,
+) -> Result<String, AppError> {
+    let route = share_route_from_headers(state, headers).await?;
+    let id = route
+        .share_id()
+        .ok_or_else(|| AppError::NotFound("Share route not found".into()))?;
+    let auth = share_api_auth_response(state, headers, id, email).await?;
+    if !auth.can_manage {
+        return Err(AppError::Forbidden(
+            "only the Share owner can read quota details".into(),
+        ));
+    }
+    Ok(id.to_owned())
+}
+
+async fn share_api_account_reset_details(
+    State(state): State<ServerState>,
+    headers: HeaderMap,
+    Query(query): Query<AccountResetDetailsQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    let id = share_host_quota_owner(&state, &headers, query.email.as_deref()).await?;
+    let result =
+        read_share_account_reset(&state, &id, query.expected_config_revision, None).await?;
+    Ok(([(header::CACHE_CONTROL, "private, no-store")], result))
+}
+
+async fn share_api_account_reset_preview(
+    State(state): State<ServerState>,
+    headers: HeaderMap,
+    Query(query): Query<ShareApiAuthQuery>,
+    Json(input): Json<serde_json::Value>,
+) -> Result<impl IntoResponse, AppError> {
+    let id = share_host_quota_owner(&state, &headers, query.email.as_deref()).await?;
+    let result = preview_account_reset_input(&state, &id, input).await?;
+    Ok(([(header::CACHE_CONTROL, "private, no-store")], result))
+}
+
+async fn read_share_account_reset(
+    state: &ServerState,
+    share_id: &str,
+    revision: u64,
+    policies: Option<std::collections::BTreeMap<String, crate::models::ShareUserPolicy>>,
+) -> Result<Json<serde_json::Value>, AppError> {
     let route = state
         .proxy
-        .route_by_share_id(&share_id)
+        .route_by_share_id(share_id)
         .await
         .ok_or_else(|| {
             AppError::ServiceUnavailable(
@@ -6548,20 +6634,43 @@ async fn preview_share_account_reset(
         .installation_control_secret(installation_id)
         .await?
         .ok_or_else(|| AppError::ServiceUnavailable("Share control is unavailable".into()))?;
-    let result = crate::ctl_client::preview_account_reset(
-        route.route_target(),
-        installation_id,
-        &secret,
-        &share_id,
-        revision,
-        &policies,
-    )
-    .await
+    let details_only = policies.is_none();
+    let result = match policies {
+        Some(policies) => {
+            crate::ctl_client::preview_account_reset(
+                route.route_target(),
+                installation_id,
+                &secret,
+                share_id,
+                revision,
+                &policies,
+            )
+            .await
+        }
+        None => {
+            crate::ctl_client::post_control(
+                route.route_target(),
+                installation_id,
+                &secret,
+                "/_ctl/account_reset_details",
+                serde_json::json!({"shareId":share_id,"expectedConfigRevision":revision})
+                    .to_string(),
+            )
+            .await
+        }
+    }
     .map_err(|error| {
         if let Some(conflict) = account_quota_control_conflict(&error) {
             return conflict;
         }
         match error {
+            crate::ctl_client::CtlError::Rejected { status: 404, .. } if details_only => {
+                AppError::coded_conflict(
+                    "ACCOUNT_RESET_DETAILS_UNAVAILABLE",
+                    "This Server predates quota diagnostics",
+                    serde_json::json!({}),
+                )
+            }
             crate::ctl_client::CtlError::Rejected { status: 404, .. } => {
                 AppError::Conflict("ACCOUNT_RESET_UNSUPPORTED: upgrade cc-switch-server".into())
             }

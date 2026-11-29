@@ -109,6 +109,30 @@ export async function updateSharePageSettings(
   return result;
 }
 
+export async function getSharePageAccountResetDetails(shareId: string, expectedConfigRevision: number) {
+  const started = readShareApiCredentials();
+  const query = new URLSearchParams({ email: started.email, expectedConfigRevision: String(expectedConfigRevision) });
+  const result = await parseJson<import("./types").AccountResetPreview>(await fetch(
+    `/share-api/share/account-reset-details?${query}`, { headers: shareAuthHeaders(started.token), cache: "no-store" },
+  ));
+  assertCurrentShareCredentials(started);
+  if (result.shareId !== shareId) throw new Error("Share changed");
+  return result;
+}
+
+export async function previewSharePageAccountReset(shareId: string, expectedConfigRevision: number, policies?: Record<string, import("./types").ShareUserPolicy>) {
+  const started = readShareApiCredentials();
+  const result = await parseJson<import("./types").AccountResetPreview>(await fetch(
+    `/share-api/share/account-reset-preview${shareEmailParam(started.email)}`, {
+      method: "POST", headers: { ...shareAuthHeaders(started.token), "Content-Type": "application/json" },
+      body: JSON.stringify({ expectedConfigRevision, policies }), cache: "no-store",
+    },
+  ));
+  assertCurrentShareCredentials(started);
+  if (result.shareId !== shareId) throw new Error("Share changed");
+  return result;
+}
+
 export async function getSharePageSettingsEdit(editId: string) {
   const { email } = readShareApiCredentials();
   return parseShareJson<ShareEditView>(await fetch(

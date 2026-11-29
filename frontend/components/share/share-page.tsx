@@ -10,7 +10,7 @@ import { KeyRound, Loader2, LogOut, Save } from "lucide-react";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import { useGrantCapabilityConfirm } from "@/lib/grant-capability-confirm";
 import { ShareUserGrantsEditor } from "@/components/dashboard/share-edit/share-user-grants-editor";
-import { getShareApiAuth, getShareContext, getSharePageShare, getSharePageSettingsEdit, updateSharePageSettings, readShareApiCredentials, writeShareApiCredentials, clearShareApiCredentials, ShareApiError } from "@/lib/share-api";
+import { getSharePageAccountResetDetails, previewSharePageAccountReset, getShareApiAuth, getShareContext, getSharePageShare, getSharePageSettingsEdit, updateSharePageSettings, readShareApiCredentials, writeShareApiCredentials, clearShareApiCredentials, ShareApiError } from "@/lib/share-api";
 import type { ShareApiAuthResponse, ShareApiContextResponse, ShareView } from "@/lib/types";
 import {
   buildShareSettingsPatch,
@@ -434,6 +434,7 @@ function ShareSettingsForm({
         users={
           editable ? (
             <ShareUserGrantsEditor grantCapabilities={baseline.grantCapabilityPolicy} shareTokenLimit={effectiveDraft.tokenLimit}
+              accountDetailsRequest={getSharePageAccountResetDetails} accountPreviewRequest={previewSharePageAccountReset}
               grantCapabilityRequest={previewSharePageGrantCapabilities} configRevision={baseline.configRevision}
               value={draft.userGrants}
               ownerEmail={share.ownerEmail || ""}

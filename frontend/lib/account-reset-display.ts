@@ -70,7 +70,16 @@ export function accountCycleEnded(cycle: AccountQuotaCycle | undefined, nowMs: n
   return cycle?.endsAtMs != null && cycle.endsAtMs <= nowMs;
 }
 
-/** The status line is only meaningful once someone is on the account cycle. */
+export function accountPeriodOptions(offered: boolean, capability: ShareUserGrant["accountResetCapability"], alreadyUsed: boolean,
+  cycle: AccountQuotaCycle | undefined, readFailed: boolean, now: number) {
+  return {
+    visible: offered || capability?.support === "supported" || alreadyUsed,
+    selectable: offered && !readFailed && !accountCycleEnded(cycle, now) && (capability?.syncStatus === "ready"
+      || (capability?.syncStatus === "stale" && (!capability.reason || capability.reason === "ACCOUNT_RESET_NOT_READY"))),
+  };
+}
+
+
 export function accountResetInUse(grants: Iterable<ShareUserGrant>): boolean {
   for (const grant of grants) {
     if (grant.active !== false && grant.policy.tokenPeriod === "accountReset") return true;

@@ -10,8 +10,8 @@ import * as React from "react";
 import { ShareUserLimitsTable } from "@/components/dashboard/drawer-panels";
 import type { TFn } from "@/components/dashboard/share-dashboard-utils";
 import { useLocaleText } from "@/components/i18n/locale-provider";
-import { accountCycleEnded, accountResetErrorText, accountResetInUse } from "@/lib/account-reset-display";
-import { getShareUserLimitStatus, previewShareAccountReset, previewShareGrantCapabilities } from "@/lib/api";
+import { accountCycleEnded, accountPeriodOptions, accountResetReasonKey, accountResetErrorCode, accountResetErrorText, accountResetInUse } from "@/lib/account-reset-display";
+import { getShareUserLimitStatus, getShareAccountResetDetails, previewShareAccountReset, previewShareGrantCapabilities } from "@/lib/api";
 import { useShareUserUsageBreakdown } from "@/lib/use-share-user-usage-breakdown";
 import { useValueQuotaReadiness } from "@/lib/use-value-quota-readiness";
 import { useValueQuotaPreview } from "@/lib/use-value-quota-preview";
@@ -308,6 +308,8 @@ export function ShareUserGrantsEditor({
   grantCapabilityRequest = previewShareGrantCapabilities,
   shareId,
   configRevision,
+  accountDetailsRequest = getShareAccountResetDetails,
+  accountPreviewRequest = previewShareAccountReset,
   usageEdits = {},
   onUsageEditsChange,
   valueUsageInitializations = {},
@@ -327,6 +329,8 @@ export function ShareUserGrantsEditor({
   grantCapabilityRequest?: GrantCapabilityRequest;
   shareId?: string;
   configRevision?: number;
+  accountDetailsRequest?: typeof getShareAccountResetDetails;
+  accountPreviewRequest?: typeof previewShareAccountReset;
   usageEdits?: ShareUserUsageEditMap;
   onUsageEditsChange?: (value: ShareUserUsageEditMap) => void;
   valueUsageInitializations?: ShareUserValueUsageInitializationMap;
@@ -338,21 +342,29 @@ export function ShareUserGrantsEditor({
 }) {
   const { locale } = useLocaleText();
   const normalizedOwner = ownerEmail.trim().toLowerCase();
-  const [accountPreview, setAccountPreview] = React.useState<AccountResetPreview>();
+  const [policyPreview, setAccountPreview] = React.useState<AccountResetPreview>();
+  const [details, setDetails] = React.useState<AccountResetPreview>();
+  const [detailsState, setDetailsState] = React.useState<"loading" | "available" | "legacy" | "failed">("loading");
+  const [detailsAttempt, setDetailsAttempt] = React.useState(0);
+  const detailsFailed = detailsState === "failed";
   const { items: valueStatuses, stale: valueStatusesStale } = useShareValueQuotaSnapshot(shareId, true);
   const setValueStatuses = (items: ValueQuotaStatus[]) => publishValueQuotaStatuses(shareId, items);
   const [previewIntent, setPreviewIntent] = React.useState("");
   const [previewBusy, setPreviewBusy] = React.useState(false);
   const [draftCycle, setDraftCycle] = React.useState<ShareUserGrant["accountQuotaCycle"]>();
   const [batchCycle, setBatchCycle] = React.useState<ShareUserGrant["accountQuotaCycle"]>();
+  const scoped = (snapshot: AccountResetPreview | undefined) =>
+    snapshot?.shareId === shareId && snapshot?.configRevision === configRevision ? snapshot : undefined;
+  const accountPreview = scoped(previewIntent ? policyPreview : details);
   const accountCapability = accountPreview?.accountResetCapability ?? Object.values(value).find((grant) => grant.accountResetCapability)?.accountResetCapability;
   const accountCycle = accountPreview?.accountQuotaCycle ?? Object.values(value).find((grant) => grant.accountQuotaCycle)?.accountQuotaCycle;
   const confirmAccountPreview = async (policies: Record<string, ShareUserPolicy>, intent: string) => {
     if (!shareId || configRevision == null) throw new Error(t("dashboard.userLimit.accountReset.saveFirst"));
-    if (previewIntent === intent && accountPreview?.accountResetCapability.syncStatus === "ready") return true;
+    if (detailsFailed) throw new Error(t("dashboard.userLimit.accountReset.readFailed"));
+    if (previewIntent === intent && accountPreview?.accountResetCapability.syncStatus === "ready" && !accountCycleEnded(accountPreview.accountQuotaCycle, Date.now())) return true;
     setPreviewBusy(true);
     try {
-      const preview = await previewShareAccountReset(shareId, configRevision, policies);
+      const preview = await accountPreviewRequest(shareId, configRevision, policies);
       setAccountPreview(preview);
       // A cycle that already ended cannot be applied, even if an older Server
       // still reports it ready.
@@ -390,8 +402,14 @@ export function ShareUserGrantsEditor({
       ? supportedPeriods
       : ["lifetime", "day", "week", "calendarMonth"],
   );
+  const { visible: knownAccountPeriod, selectable: canChooseAccount } = accountPeriodOptions(
+    supported.has("accountReset"), accountCapability, Object.values(value).some(grant => grant.policy.tokenPeriod === "accountReset"),
+    accountCycle, detailsFailed || detailsState === "loading", Date.now(),
+  );
   const periods = ([
-    { key: "accountReset", label: t("dashboard.userLimit.periodAccountReset") },
+    { key: "accountReset", label: !canChooseAccount && accountCapability?.reason
+        ? `${t("dashboard.userLimit.periodAccountReset")} (${t(accountResetReasonKey(accountCapability.reason))})`
+        : t("dashboard.userLimit.periodAccountReset") },
     { key: "lifetime", label: t("dashboard.userLimit.periodLifetime") },
     { key: "day", label: t("dashboard.userLimit.periodDay") },
     { key: "week", label: t("dashboard.userLimit.periodWeek") },
@@ -399,7 +417,7 @@ export function ShareUserGrantsEditor({
     { key: "calendarMonth", label: t("dashboard.userLimit.periodMonth") },
     { key: "thirtyDays", label: t("dashboard.userLimit.periodThirtyDays") },
   ] satisfies Array<{ key: ShareTokenPeriod; label: string }>).filter((period) =>
-    supported.has(period.key) || (period.key === "accountReset" && Object.values(value).some((grant) => grant.policy.tokenPeriod === "accountReset")),
+    supported.has(period.key) || (period.key === "accountReset" && knownAccountPeriod),
   );
   const periodLabel = Object.fromEntries(periods.map((period) => [period.key, period.label]));
   const shareMarketManagedEmails = routerShareMarketManagedEmails(value);
@@ -542,6 +560,21 @@ export function ShareUserGrantsEditor({
   })();
   const batchUsdParallel = !!batchDraft && batchUsesUsd(grants, selectedEditableEmails, batchPatchFor(batchDraft));
   const dialogOpen = !!grantDraft || !!batchDraft;
+  React.useEffect(() => {
+    let active = true;
+    if (shareId && configRevision != null) {
+      setDetailsState("loading");
+      accountDetailsRequest(shareId, configRevision).then(result => {
+        if (active) { setDetails(result); setDetailsState("available"); }
+      }).catch(error => {
+        if (active) {
+          setDetails(undefined);
+          setDetailsState(accountResetErrorCode(error) === "ACCOUNT_RESET_DETAILS_UNAVAILABLE" ? "legacy" : "failed");
+        }
+      });
+    }
+    return () => { active = false; };
+  }, [accountDetailsRequest, shareId, configRevision, dialogOpen, detailsAttempt]);
   const hasUsdGrant = grants.some((grant) => grant.policy.valueQuota || grant.pendingValueQuota);
   // Every grant with a USD limit in force, including one whose next USD limit is scheduled.
   const usdGrants = grants.flatMap((grant) => {
@@ -597,8 +630,7 @@ export function ShareUserGrantsEditor({
     setDraftCycle(accountCycle);
     setEditingEmail(null);
     setError("");
-    setGrantDraft(makeDraft("", { ...defaultPolicy, tokenPeriod: accountCapability?.syncStatus === "ready" && !accountCycleEnded(accountCycle, Date.now())
-      && supported.has("accountReset") ? "accountReset" : defaultPolicy.tokenPeriod }));
+    setGrantDraft(makeDraft("", { ...defaultPolicy, tokenPeriod: accountCapability?.syncStatus === "ready" && canChooseAccount ? "accountReset" : defaultPolicy.tokenPeriod }));
   };
 
   const openEdit = (grant: ShareUserGrant) => {
@@ -644,11 +676,17 @@ export function ShareUserGrantsEditor({
   /** A shown projection waits for a second press, and the button says so. */
   const accountPreviewShown = (intent: string) => !!intent && previewIntent === intent
     && accountPreview?.accountResetCapability.syncStatus === "ready";
-  const accountInUse = accountResetInUse(grants);
+  const showAccountStatus = knownAccountPeriod || (!accountCapability && (detailsState === "legacy" || detailsFailed));
+  const accountInUse = showAccountStatus || accountResetInUse(grants);
   const capacityWarning = accountPreview?.ledgerHealth?.capacityWarning
     ? { count: accountPreview.ledgerHealth.revisionCount, limit: accountPreview.ledgerHealth.admissionLimit }
     : undefined;
-  const accountStatus = <AccountResetStatus t={t} capability={accountCapability} cycle={accountCycle} capacityWarning={capacityWarning} />;
+  const accountStatus = <AccountResetStatus t={t} capability={accountCapability} cycle={accountCycle}
+    capacityWarning={capacityWarning} diagnostics={accountPreview?.diagnostics} readFailed={detailsFailed}
+    legacy={detailsState === "legacy"} onRetry={() => {
+      setPreviewIntent("");
+      setDetailsAttempt(attempt => attempt + 1);
+    }} />;
 
   const save = async () => {
     if (!grantDraft) return;
@@ -1355,11 +1393,11 @@ export function ShareUserGrantsEditor({
                   }}>
                     <Select.Trigger><Select.Value>{periodLabel[grantDraft?.tokenPeriod || "lifetime"]}</Select.Value><Select.Indicator /></Select.Trigger>
                     <Select.Popover className="share-edit-popover light z-[80] !bg-white !text-slate-900">
-                      <ListBox>{periods.map((period) => <ListBox.Item key={period.key} id={period.key}>{period.label}</ListBox.Item>)}</ListBox>
+                      <ListBox>{periods.map((period) => <ListBox.Item key={period.key} id={period.key} isDisabled={period.key === "accountReset" && !canChooseAccount}>{period.label}</ListBox.Item>)}</ListBox>
                     </Select.Popover>
                   </Select>
                 </div>
-                {grantDraft?.tokenPeriod === "accountReset" ? <div className="sm:col-span-2">{accountStatus}</div> : null}
+                {showAccountStatus || grantDraft?.tokenPeriod === "accountReset" ? <div className="sm:col-span-2">{accountStatus}</div> : null}
                 {grantDraft && ANCHORED_PERIODS.has(grantDraft.tokenPeriod) ? (
                   <div className="grid gap-1.5 sm:col-span-2">
                     <span className={FIELD_LABEL_CLASS}>{t("dashboard.userLimit.anchor")}</span>
@@ -1508,7 +1546,7 @@ export function ShareUserGrantsEditor({
                   <Select.Popover className="share-edit-popover light z-[80] !bg-white !text-slate-900">
                     <ListBox>
                       {periods.map((period) => (
-                        <ListBox.Item key={period.key} id={period.key}>{period.label}</ListBox.Item>
+                        <ListBox.Item key={period.key} id={period.key} isDisabled={period.key === "accountReset" && !canChooseAccount}>{period.label}</ListBox.Item>
                       ))}
                     </ListBox>
                   </Select.Popover>
@@ -1562,7 +1600,7 @@ export function ShareUserGrantsEditor({
                   {t("dashboard.userLimit.batchConsumedHint")}
                 </p>
               </div>
-              {batchDraft?.applyTokenLimit && batchDraft.tokenPeriod === "accountReset" ? <div className="sm:col-span-2">{accountStatus}</div> : null}
+              {batchDraft?.applyTokenLimit && (showAccountStatus || batchDraft.tokenPeriod === "accountReset") ? <div className="sm:col-span-2">{accountStatus}</div> : null}
               {batchDraft?.applyTokenLimit && ANCHORED_PERIODS.has(batchDraft.tokenPeriod) ? (
                 <div className="grid gap-1.5 sm:col-span-2">
                   <span className={FIELD_LABEL_CLASS}>

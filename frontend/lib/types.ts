@@ -355,6 +355,7 @@ export type AccountResetCapability = {
   reason?: string | null; minimumContractVersion: number;
 };
 export type AccountResetPreview = {
+  diagnostics?: { coverageFromMs?: number | null; lastObservedAtMs?: number | null; pendingRequests?: number | null; ledgerError: boolean; boundaryNeedsReconcile: boolean; capacityLimited: boolean; readAtMs: number };
   ledgerHealth?: { revisionCount: number; capacityWarning: boolean; admissionLimit: number; retentionPolicy: string };
   shareId: string; configRevision: number; accountQuotaCycle?: AccountQuotaCycle;
   accountResetCapability: AccountResetCapability; complete: boolean; usageWatermark: number;

@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   accountCycleEnded,
+  accountPeriodOptions,
   accountResetBasisKey,
   accountResetBucketKey,
   accountResetErrorCode,
@@ -60,4 +61,15 @@ test("the account cycle is in use only through an active grant on it", () => {
   assert.equal(accountResetInUse([grant("lifetime")]), false);
   assert.equal(accountResetInUse([grant("accountReset", false)]), false);
   assert.equal(accountResetInUse([grant("lifetime"), grant("accountReset")]), true);
+});
+
+test("six advertised periods keep a supported account cycle visible without enabling a new policy", () => {
+  const history = { support: "supported", syncStatus: "initializing", reason: "history_incomplete" } as const;
+  const cycle = { endsAtMs: 2000 } as AccountQuotaCycle;
+  const ready = { ...history, syncStatus: "ready" } as const;
+  assert.deepEqual(accountPeriodOptions(false, { ...history, minimumContractVersion: 8 }, false, cycle, false, 1000), { visible: true, selectable: false });
+  assert.equal(accountPeriodOptions(true, { ...ready, minimumContractVersion: 8 }, false, cycle, true, 1000).selectable, false);
+  assert.equal(accountPeriodOptions(true, { ...ready, minimumContractVersion: 8 }, false, cycle, false, 1000).selectable, true);
+  assert.equal(accountPeriodOptions(true, { ...ready, minimumContractVersion: 8 }, false, cycle, false, 2000).selectable, false);
+  assert.equal(accountPeriodOptions(false, undefined, false, undefined, false, 1000).visible, false);
 });

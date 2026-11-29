@@ -358,6 +358,13 @@ export async function getShareSettingsEdit(shareId: string, editId: string) {
   ));
 }
 
+export async function getShareAccountResetDetails(shareId: string, expectedConfigRevision: number) {
+  return parseJson<import("./types").AccountResetPreview>(await authFetch(
+    `/v1/shares/${encodeURIComponent(shareId)}/account-reset-details?expectedConfigRevision=${expectedConfigRevision}`,
+    { cache: "no-store" },
+  ));
+}
+
 export async function previewShareAccountReset(shareId: string, expectedConfigRevision: number,
   policies?: Record<string, import("./types").ShareUserPolicy>): Promise<import("./types").AccountResetPreview> {
   return parseJson<import("./types").AccountResetPreview>(await authFetch(`/v1/shares/${encodeURIComponent(shareId)}/account-reset-preview`, {

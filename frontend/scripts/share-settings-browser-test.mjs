@@ -275,10 +275,14 @@ try {
   await child.getByRole("button", { name: "Apply", exact: true }).click();
   const countBeforeCapabilities = writes.length;
   const reviewsBeforeCapabilities = reviews;
-  const confirms = [];
   mode = "lost-response";
-  page.once("dialog", async dialog => { confirms.push(dialog.message()); await dialog.accept(); });
   await page.getByRole("button", { name: "Save", exact: true }).click();
+  const confirm = page.getByRole("alertdialog");
+  await confirm.waitFor();
+  const confirmationText = await confirm.innerText();
+  assert.match(confirmationText, /a@example.com/);
+  assert.doesNotMatch(confirmationText, /b@example.com/);
+  await confirm.getByRole("button", { name: "Allow and save", exact: true }).click();
   await page.getByText("Failed to fetch", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await page.waitForFunction(() => window.closedCount === 4);
@@ -290,9 +294,7 @@ try {
   assert.equal(Object.keys(writes.at(-1).patch.grantCapabilityEdits).length, 1);
   assert.equal(writes.at(-1).patch.userGrantEdits, undefined);
   assert.deepEqual(writes.at(-1).patch.capabilityConsent.acceptUncovered, ["gap:a@example.com"]);
-  assert.equal(confirms.length, 1);
-  assert.match(confirms[0], /a@example.com/);
-  assert.doesNotMatch(confirms[0], /b@example.com/);
+  assert.equal(await confirm.count(), 0);
   console.log("PASS Dashboard authorizes only the selected grant and replays after one confirmation");
 
   const standalone = await page.evaluate(() => ({ ...window.shareFixture, grantCapabilityPolicy: true }));
@@ -303,6 +305,9 @@ try {
     const pathname = new URL(request.url()).pathname;
     if (pathname === "/share-api/context") return route.fulfill({ json: { subdomain: standalone.subdomain } });
     if (pathname === "/share-api/share") return route.fulfill({ json: { share: standalone, auth } });
+    if (pathname.endsWith("/requested-model-blocks")) return route.fulfill({ json: {
+      shareId: standalone.shareId, revision: 1, blockedModelsByApp: {},
+    } });
     if (pathname.endsWith("/capability-preview")) {
       const input = request.postDataJSON();
       return route.fulfill({ json: {

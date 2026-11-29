@@ -12,11 +12,12 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const source = `
 import React from "react";
 import { createRoot } from "react-dom/client";
-import { LocaleProvider } from "@/components/i18n/locale-provider";
+import { LocaleProvider, useLocaleText } from "@/components/i18n/locale-provider";
 import { GrantCapabilityFields } from "@/components/dashboard/share-edit/grant-capability-fields";
 import { ShareRequestMetering } from "@/components/dashboard/share-request-metering";
 import { changedShareSettings } from "@/lib/share-settings";
 import { reviewGrantCapabilities } from "@/lib/share-grant-capabilities";
+import { useGrantCapabilityConfirm } from "@/lib/grant-capability-confirm";
 
 const email = "a@example.com";
 const op = "tool.web_search";
@@ -39,6 +40,12 @@ const meter = async (_shareId, requestId) => [
   {requestId, attempt: 2, chargeMode:"debited",settledPicos:"1",meteringStatus:"observed",operations:[op],dimensions:[]},
 ];
 function Harness() {
+  const { t } = useLocaleText();
+  const confirmation = useGrantCapabilityConfirm({
+    title: t("dashboard.grantCapability.confirmTitle"),
+    confirm: t("dashboard.grantCapability.confirmAction"),
+    cancel: t("common.cancel"),
+  });
   const [revision,setRevision] = React.useState(1);
   const [selected,setSelected] = React.useState([]);
   const [reconfirm,setReconfirm] = React.useState([]);
@@ -55,9 +62,10 @@ function Harness() {
     <button type="button" onClick={async () => {
       const draft = {...saved, [email]: {...saved[email], reconfirmOperations: reconfirm,policy:{...saved[email].policy,allowedOperations:selected}}};
       const patch = changedShareSettings({userGrants:draft},{userGrants:saved},{},{},true);
-      const proof = await reviewGrantCapabilities(preview,"share",revision,patch,false);
+      const proof = await reviewGrantCapabilities(preview,"share",revision,patch,false,confirmation.confirm);
       if (proof) window.saved = {...patch,capabilityConsent:proof};
     }}>Save</button>
+    {confirmation.dialog}
     <ShareRequestMetering requestId="one" shareId="share" load={meter} zh={false} />
   </main>;
 }
@@ -117,11 +125,12 @@ try {
   await search.focus();
   await page.keyboard.press("Space");
   assert.equal(await search.isChecked(), true);
-  page.once("dialog", dialog => dialog.dismiss());
+  const confirmation = page.getByRole("alertdialog");
   await page.getByRole("button", { name: "Save", exact: true }).click();
+  await confirmation.getByRole("button", { name: "Cancel", exact: true }).click();
   assert.equal(await page.evaluate(() => window.saved), undefined);
-  page.once("dialog", dialog => dialog.accept());
   await page.getByRole("button", { name: "Save", exact: true }).click();
+  await confirmation.getByRole("button", { name: "Allow and save", exact: true }).click();
   await page.waitForFunction(() => window.saved);
   assert.deepEqual(await page.evaluate(() => window.saved.grantCapabilityEdits), {
     "a@example.com": {expectedRevision:2,operations:["tool.web_search"]},
@@ -139,8 +148,8 @@ try {
   await reconfirm.waitFor();
   await reconfirm.click();
   assert.equal(await reconfirm.count(), 0);
-  page.once("dialog", dialog => dialog.accept());
   await page.getByRole("button", { name: "Save", exact: true }).click();
+  await confirmation.getByRole("button", { name: "Allow and save", exact: true }).click();
   await page.waitForFunction(() => window.saved.grantCapabilityEdits["a@example.com"].reconfirm?.length);
   await page.evaluate(() => window.loadScenario("gone"));
   await page.getByText("Unavailable. You can remove permission.").waitFor();

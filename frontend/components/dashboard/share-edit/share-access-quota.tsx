@@ -13,7 +13,7 @@ import {
   accountResetReasonKey,
   accountResetStatusKey,
 } from "@/lib/account-reset-display";
-import type { AccountQuotaCycle, AccountResetCapability } from "@/lib/types";
+import type { AccountQuotaCycle, AccountResetCapability, AccountResetPreview } from "@/lib/types";
 import { formatDateTime } from "@/lib/utils";
 import { ShareEditSection, ShareEditSubheading } from "./share-edit-section";
 
@@ -115,11 +115,19 @@ export function AccountResetStatus({
   capability,
   cycle,
   capacityWarning,
+  diagnostics,
+  readFailed,
+  legacy,
+  onRetry,
 }: {
   t: TFn;
   capability?: AccountResetCapability;
   cycle?: AccountQuotaCycle;
   capacityWarning?: { count: number; limit: number };
+  diagnostics?: AccountResetPreview["diagnostics"];
+  readFailed?: boolean;
+  legacy?: boolean;
+  onRetry?: () => void;
 }) {
   const { locale } = useLocaleText();
   const [nowMs, setNowMs] = React.useState(() => Date.now());
@@ -138,9 +146,10 @@ export function AccountResetStatus({
   const reason = capability?.reason ?? (ended ? "cycle_expired" : null);
   const ready = status === "ready";
   const basisKey = accountResetBasisKey(cycle?.basis);
+  const observed = diagnostics ? diagnostics.lastObservedAtMs : cycle?.observedAtMs;
   const details = [
     cycle ? t("dashboard.userLimit.accountReset.basis", { basis: basisKey ? t(basisKey) : cycle.basis }) : null,
-    cycle ? `${t("dashboard.userLimit.accountReset.observed")} ${formatDateTime(cycle.observedAtMs, locale)}` : null,
+    observed != null ? `${t("dashboard.userLimit.accountReset.observed")} ${formatDateTime(observed, locale)}` : null,
     capability?.reason ? `(${capability.reason})` : null,
     t("dashboard.userLimit.accountReset.caveat"),
   ].filter(Boolean).join(" · ");
@@ -155,6 +164,18 @@ export function AccountResetStatus({
         <InfoHint label={t("dashboard.userLimit.accountReset.details")}>{details}</InfoHint>
       </div>
       {!ready && reason ? <p className="text-muted-foreground">{t(accountResetReasonKey(reason))}</p> : null}
+      {legacy && <p>{t("dashboard.userLimit.accountReset.legacyDetails")}</p>}
+      {readFailed && <div className="flex flex-wrap items-baseline gap-x-2">
+        <p>{t("dashboard.userLimit.accountReset.readFailed")}
+          {cycle && ` · ${t("dashboard.userLimit.accountReset.snapshotTime", { time: new Date(cycle.observedAtMs).toISOString() })}`}
+        </p>
+        {onRetry && <button type="button" className="font-medium underline" onClick={onRetry}>{t("common.retry")}</button>}
+      </div>}
+      {cycle && diagnostics?.coverageFromMs != null && diagnostics.coverageFromMs > cycle.startsAtMs
+        ? <p>{t("dashboard.userLimit.accountReset.coverageGap", {start:new Date(cycle.startsAtMs).toISOString(), coverage:new Date(diagnostics.coverageFromMs).toISOString()})}</p> : null}
+      {diagnostics?.pendingRequests ? <p>{t("dashboard.userLimit.accountReset.pendingRequests", {count:diagnostics.pendingRequests})}</p> : null}
+      {diagnostics?.boundaryNeedsReconcile ? <p>{t("dashboard.userLimit.accountReset.boundaryPending")}</p> : null}
+      {diagnostics?.ledgerError ? <p>{t("dashboard.userLimit.accountReset.reason.QUOTA_LEDGER_UNAVAILABLE")}</p> : null}
       {cycle ? (
         <p className="tabular-nums text-muted-foreground">
           {t("dashboard.userLimit.accountReset.range", {
