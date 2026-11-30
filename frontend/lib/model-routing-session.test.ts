@@ -579,7 +579,8 @@ test("a failed save keeps the Router error code for translated messages", async 
 test("a background refresh keeps edited layer drafts and their saved baseline", async () => {
   const f = layeredFixture();
   await f.session.load();
-  f.session.command({ kind: "add_exact", clientId: "new:a", appType: "gemini", shareId: "share" }, "agy");
+  // agy also speaks codex, the only App the fixture Share serves.
+  f.session.command({ kind: "add_exact", clientId: "new:a", appType: "codex", shareId: "share" }, "agy");
   f.services.getRouting = async () => ({ ...layeredProfile(2), agentLayers: [] });
   await f.session.refresh();
   const state = f.session.getSnapshot();
