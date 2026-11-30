@@ -1037,9 +1037,6 @@ Router 仅在包含初始化时，为 `editContext` 加入可信 `actor`（实�
 
 Server 金额检查点和幂等身份不依赖 Router 30 天请求日志。托管恢复在覆盖数据库前写独立 restore fence；旧窗口证据不全则拒绝金额模式，不能删安全标记或通过切换单位重置真实用量。新旧二进制降级前必须撤销／切换并确认所有金额策略与在途数据；不允许旧版本忽略字段变成不限额。
 
-### 13.4 v11 资源计量与双价目
-
-纯文本保留 `api-equivalent-v1`。资源授权显式选择 `valueQuota.tariffPolicyId="api-equivalent-v2"`，含 active 或 pending v2 的 descriptor 必须使用 contract v11。Router heartbeat 声明 `resourceValueQuotaV2`（reader ≥11）；Server signed fetch 才可添加 `supportedTariffPolicies:["api-equivalent-v1","api-equivalent-v2"]`。旧请求继续下发 schema 1/v1，协商后下发 schema 2/v2。签名 payload 仍覆盖全部非 envelope 字段；列表最多 8 项。能力按签名时间保存，旧请求不得覆盖较新的声明。v2 ACK/active 要求 `storageSchema>=5` 且 installation 已声明资源能力，未协商不下发新合同。
 #### 同一水位的额度明细和中断减免
 
 登录用户读取自己的 `GET /v1/shares/:share_id/value-quota-breakdown?email=…`。Share 管理者也可读取其授权用户。Router 经安装签名的 `POST /_ctl/value_quota_breakdown` 获取同一事务中的 status 和逐模型 rows，复查 grant、installation、entitlement、真实周期与价目 ACK 后保存快照。响应使用 `private, no-store`。每一行的 `confirmedPicos`、`legacyEstimatePicos`、`conservativePicos`、`partialPicos` 合计归入 `observedPicos`；再加 `manualOffsetPicos` 等于 `usedPicos`。`pendingRiskPicos` 独立列出。数值均为十进制 picoUSD 字符串。
@@ -1048,6 +1045,9 @@ Server 金额检查点和幂等身份不依赖 Router 30 天请求日志。托�
 
 管理者通过 `POST /v1/shares/:share_id/legacy-quota-credit` 提交 `{email}` 可预览当前普通授权窗口内、仍有对应日志的旧版文本取消尝试，每批最多 100 笔。回执提供请求 ID、尝试 ID、原入账、新金额、总差额和 `previewDigest`。显式提交 `{email, previewDigest, reason}` 后，Server 在一个写事务中复核窗口、操作者、原行和冻结价目，并持久化逐笔减免回执。重复提交相同操作可取回原回执，复核时条目发生变化须重新预览。市场合同不参与政策减免。
 
+### 13.4 v11 资源计量与双价目
+
+纯文本保留 `api-equivalent-v1`。资源授权显式选择 `valueQuota.tariffPolicyId="api-equivalent-v2"`，含 active 或 pending v2 的 descriptor 必须使用 contract v11。Router heartbeat 声明 `resourceValueQuotaV2`（reader ≥11）；Server signed fetch 才可添加 `supportedTariffPolicies:["api-equivalent-v1","api-equivalent-v2"]`。旧请求继续下发 schema 1/v1，协商后下发 schema 2/v2。签名 payload 仍覆盖全部非 envelope 字段；列表最多 8 项。能力按签名时间保存，旧请求不得覆盖较新的声明。v2 ACK/active 要求 `storageSchema>=5` 且 installation 已声明资源能力，未协商不下发新合同。
 
 v2 快照沿用不可变 hash 与金额算法，仅给每个模型增加 `resources:{"<dimension>[/qualifier]":"<picos per native unit>"}`；v1 不允许资源价且空映射省略，旧 canonical hash 不变。资源单位包括 image.output（张）、video.output_millisecond、audio.input/output_millisecond、image/audio.input/output_token、context.cached_token 和 tool.web_search/web_fetch/file_search/code_execution/computer/mcp（次）。只允许已声明维度，最多 64 项；quantity 为 u64，rate 为整数十进制字符串（最高 i64::MAX），乘加检查溢出。qualified key 先查精确值，再查管理员明确配置的 base fallback；缺价不等于零价。模型可只有资源价格，此时文本操作仍拒绝缺失文本档位。
 
