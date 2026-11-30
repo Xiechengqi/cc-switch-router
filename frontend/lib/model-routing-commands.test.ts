@@ -131,9 +131,11 @@ test("production transfer events use edit commands and focus targets have DOM an
   assert.match(picker, /onAction\(\{ kind: "move_target", from, to \}\)/);
   assert.match(editor, /onAction=\{onAction\}/);
   // Transfer owns focus after moving rows, including the first default rule.
-  assert.match(panel, /controller\.command\(\{\s*\.\.\.action,\s*clientId:\s*route\.clientId\s*\},\s*\{\s*focus:\s*false\s*\}\)/);
-  assert.match(panel, /controller\.command\(\{\s*\.\.\.action,\s*clientId:\s*activeSlot\.passthrough\.clientId\s*\},\s*\{\s*focus:\s*false\s*\}\)/);
-  assert.match(panel, /controller\.setPassthroughTargets\(activeProtocol,\s*action\.shareIds,\s*\{\s*focus:\s*false\s*\}\)/);
+  // `inLayer` adds the open Agent layer and keeps the caller's focus option.
+  assert.match(panel, /const inLayer = \(options\?: \{ focus\?: boolean \}\)[^\n]*\n\s*layered \? \{ \.\.\.options, layer: activeLayer \} : options;/);
+  assert.match(panel, /controller\.command\(\{\s*\.\.\.action,\s*clientId:\s*route\.clientId\s*\},\s*inLayer\(\{\s*focus:\s*false\s*\}\)\)/);
+  assert.match(panel, /controller\.command\(\{\s*\.\.\.action,\s*clientId:\s*activeSlot\.passthrough\.clientId\s*\},\s*inLayer\(\{\s*focus:\s*false\s*\}\)\)/);
+  assert.match(panel, /controller\.setPassthroughTargets\(activeProtocol,\s*action\.shareIds,\s*inLayer\(\{\s*focus:\s*false\s*\}\)\)/);
   assert.match(picker, /data-model-route-target=\{summary\.shareId\}/);
   assert.match(panel, /node\.dataset\.modelRouteTarget === focus\.shareId/);
   assert.match(panel, /lastFocusRequestRef\.current\.request !== forceExpanded/);

@@ -80,8 +80,9 @@ test("drawer lifecycle resets unavailable diagnostics and translates fixed state
   assert.ok(fallback);
   assert.match(fallback, /session\.invalidate\(\); setMode\("primary"\)/);
   assert.doesNotMatch(fallback, /session\.run/);
-  assert.match(drawer, /\[session, app, model, profile\?\.revision, disabled, open\]/);
+  // Switching the tested Agent invalidates a pending run too.
+  assert.match(drawer, /\[session, app, model, profile\?\.revision, disabled, open, agent\]/);
   assert.match(drawer, /t\(`modelHub\.attempt\.\$\{attempt\.outcome\}`\)/);
   assert.match(drawer, /t\("modelHub\.test\.snapshotMismatch"\)/);
-  assert.match(drawer, /session\.run\(profile, app, model, mode\)\.then\(onComplete\)/);
+  assert.match(drawer, /session\.run\(profile, app, model, mode, agentKey\)\.then\(onComplete\)/);
 });
