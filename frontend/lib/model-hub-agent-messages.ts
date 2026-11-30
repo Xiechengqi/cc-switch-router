@@ -3,24 +3,16 @@
 export const modelHubAgentMessagesEn = {
   "modelHub.agent.layer.tabs": "Rule layer",
   "modelHub.agent.layer.default": "Default",
-  "modelHub.agent.layer.disabled": "Layer off",
   "modelHub.agent.layer.recent": "{count} recent requests identified",
 
   "modelHub.agent.toolbar.heading": "{agent} layer",
-  "modelHub.agent.toolbar.enabled": "Enabled",
-  "modelHub.agent.toolbar.enabledTitle": "When off, {agent} requests use the default rules and this layer's rules are kept but ignored",
-  "modelHub.agent.toolbar.strict": "Only this layer's rules",
-  "modelHub.agent.toolbar.strictTitle": "When on, {agent} requests never fall back to the default rules",
   "modelHub.agent.toolbar.protocols": "{agent} uses the {protocols} protocols",
   "modelHub.agent.toolbar.protocolSeparator": " and ",
-  "modelHub.agent.toolbar.disabledNote": "This layer is off: {agent} requests route by the default rules. Its rules are kept and apply again once you turn it back on.",
-  "modelHub.agent.toolbar.strictNote": "Only this layer's rules: {agent} requests with no matching rule here are rejected instead of falling back to the default rules.",
+  "modelHub.agent.toolbar.ruleNote": "Once a protocol has {agent} rules here, {agent} requests on it use only these rules and never fall back to the default rules. Protocols with no rules here inherit the default rules.",
   "modelHub.agent.detection.observe": "Automatic detection only observes for now and does not choose layers; requests that declare their Agent route by this layer.",
   "modelHub.agent.detection.off": "Automatic detection is off; only requests that declare their Agent (path prefix or header) route by this layer.",
 
   "modelHub.agent.empty.inherit": "No {agent} rules yet. {agent} requests route by the default rules.",
-  "modelHub.agent.empty.strict": "No {agent} rules yet. {agent} requests will be rejected.",
-  "modelHub.agent.empty.strictHint": "“Only this layer's rules” is on. Add a rule, or turn it off to fall back to the default rules.",
 
   "modelHub.agent.inherited.title": "Inherited from Default",
   "modelHub.agent.inherited.hint": "These default rules also apply to {agent}. Select one to edit it in the Default layer.",
@@ -41,10 +33,6 @@ export const modelHubAgentMessagesEn = {
   "modelHub.agent.access.note.httpsOnly": "The gateway URL must use HTTPS unless it points at localhost.",
   "modelHub.agent.access.note.agyGeminiSettings": "Gemini API key mode cannot send custom headers, so the path prefix is the only way to reach this layer.",
 
-  "modelHub.agent.changes.enabledOn": "Turned the layer on",
-  "modelHub.agent.changes.enabledOff": "Turned the layer off",
-  "modelHub.agent.changes.strictOn": "Turned on “Only this layer's rules”",
-  "modelHub.agent.changes.strictOff": "Turned off “Only this layer's rules”",
 
   "modelHub.agent.validation.tooManyTotal": "At most 500 rules are allowed across all layers.",
   "modelHub.agent.validation.inLayer": "{layer} layer: {message}",
@@ -62,8 +50,7 @@ export const modelHubAgentMessagesEn = {
   "modelHub.agent.resolve.unmatched": "No rule matches; the request would be rejected.",
   "modelHub.agent.resolve.wildcard": "the fallback rule (*)",
   "modelHub.agent.resolve.inherited": "Inherited from Default",
-  "modelHub.agent.resolve.layerDisabled": "This Agent's layer is off, so the default rules apply.",
-  "modelHub.agent.resolve.strict": "Only this layer's rules is on; the default rules are not used.",
+  "modelHub.agent.resolve.strict": "This Agent has its own rules for this protocol, so the default rules are not used.",
   "modelHub.agent.resolve.candidates": "Target order",
   "modelHub.agent.resolve.first": "tried first",
   "modelHub.agent.resolve.status.eligible": "Available",
@@ -89,7 +76,7 @@ export const modelHubAgentMessagesEn = {
 
   "modelHub.agent.error.agentUnknownPath": "Unknown Agent in the path prefix. Use one of claude-code, codex, grok, agy, opencode or pi.",
   "modelHub.agent.error.agentUnknownHeader": "Unknown Agent in the x-cc-switch-agent header. Use one of claude-code, codex, grok, agy, opencode or pi.",
-  "modelHub.agent.error.strictNotConfigured": "This Agent only uses its own layer's rules, and none of them match.",
+  "modelHub.agent.error.layerNotConfigured": "This Agent has its own rules for this protocol, but none of them match. The default rules are not used.",
   "modelHub.agent.error.agentInvalid": "The Router does not recognize the Agent “{agent}”. Reload and try again.",
   "modelHub.agent.error.layerLimit": "The {agent} layer can hold at most {limit} rules.",
 } as const;
@@ -97,24 +84,16 @@ export const modelHubAgentMessagesEn = {
 export const modelHubAgentMessagesZh = {
   "modelHub.agent.layer.tabs": "规则层",
   "modelHub.agent.layer.default": "默认通用",
-  "modelHub.agent.layer.disabled": "本层已停用",
   "modelHub.agent.layer.recent": "最近识别到 {count} 次请求",
 
   "modelHub.agent.toolbar.heading": "{agent} 层",
-  "modelHub.agent.toolbar.enabled": "启用",
-  "modelHub.agent.toolbar.enabledTitle": "关闭后，{agent} 请求按默认通用路由，本层规则保留但不生效",
-  "modelHub.agent.toolbar.strict": "只用本层规则",
-  "modelHub.agent.toolbar.strictTitle": "开启后，{agent} 请求不会回落到默认通用规则",
   "modelHub.agent.toolbar.protocols": "{agent} 使用 {protocols} 协议",
   "modelHub.agent.toolbar.protocolSeparator": "与",
-  "modelHub.agent.toolbar.disabledNote": "本层已停用：{agent} 请求按默认通用路由。本层规则会保留，重新启用后生效。",
-  "modelHub.agent.toolbar.strictNote": "只用本层规则：{agent} 请求在本层没有匹配的规则时会被拒绝，不会回落到默认通用。",
+  "modelHub.agent.toolbar.ruleNote": "某个协议在本层配置了规则后，{agent} 在该协议上的请求只用本层规则，不回退到默认通用；本层没有规则的协议继承默认通用。",
   "modelHub.agent.detection.observe": "自动识别目前只观察、不参与选路；用显式声明的请求按本层路由",
   "modelHub.agent.detection.off": "自动识别已关闭；只有显式声明（路径前缀或请求头）的请求按本层路由",
 
   "modelHub.agent.empty.inherit": "未配置 {agent} 规则，{agent} 请求按默认通用路由",
-  "modelHub.agent.empty.strict": "未配置 {agent} 规则，{agent} 请求会被拒绝",
-  "modelHub.agent.empty.strictHint": "已开启“只用本层规则”。请添加规则，或关闭该开关以回落到默认通用。",
 
   "modelHub.agent.inherited.title": "继承自默认通用",
   "modelHub.agent.inherited.hint": "这些默认通用规则对 {agent} 同样生效；点选可跳到默认通用层编辑。",
@@ -135,10 +114,6 @@ export const modelHubAgentMessagesZh = {
   "modelHub.agent.access.note.httpsOnly": "网关地址除 localhost 外必须使用 HTTPS。",
   "modelHub.agent.access.note.agyGeminiSettings": "Gemini API key 模式无法添加自定义请求头，只能用路径前缀进入本层。",
 
-  "modelHub.agent.changes.enabledOn": "启用本层",
-  "modelHub.agent.changes.enabledOff": "停用本层",
-  "modelHub.agent.changes.strictOn": "开启“只用本层规则”",
-  "modelHub.agent.changes.strictOff": "关闭“只用本层规则”",
 
   "modelHub.agent.validation.tooManyTotal": "所有层合计最多 500 条规则。",
   "modelHub.agent.validation.inLayer": "{layer} 层：{message}",
@@ -156,8 +131,7 @@ export const modelHubAgentMessagesZh = {
   "modelHub.agent.resolve.unmatched": "没有匹配的规则，请求会被拒绝。",
   "modelHub.agent.resolve.wildcard": "兜底规则（*）",
   "modelHub.agent.resolve.inherited": "继承自默认通用",
-  "modelHub.agent.resolve.layerDisabled": "该 Agent 的层已停用，按默认通用路由。",
-  "modelHub.agent.resolve.strict": "已开启只用本层规则，不使用默认通用规则。",
+  "modelHub.agent.resolve.strict": "该 Agent 在本层为此协议配置了规则，不使用默认通用规则。",
   "modelHub.agent.resolve.candidates": "目标顺序",
   "modelHub.agent.resolve.first": "首先尝试",
   "modelHub.agent.resolve.status.eligible": "可用",
@@ -183,7 +157,7 @@ export const modelHubAgentMessagesZh = {
 
   "modelHub.agent.error.agentUnknownPath": "路径前缀中的 Agent 无法识别，请使用 claude-code、codex、grok、agy、opencode 或 pi。",
   "modelHub.agent.error.agentUnknownHeader": "x-cc-switch-agent 请求头中的 Agent 无法识别，请使用 claude-code、codex、grok、agy、opencode 或 pi。",
-  "modelHub.agent.error.strictNotConfigured": "该 Agent 已开启只用本层规则，本层没有匹配的规则",
+  "modelHub.agent.error.layerNotConfigured": "该 Agent 在本层为此协议配置了规则，但没有匹配的规则（不会回退到默认通用）",
   "modelHub.agent.error.agentInvalid": "Router 不认识 Agent“{agent}”，请重新加载后再试。",
   "modelHub.agent.error.layerLimit": "{agent} 层最多 {limit} 条规则。",
 } as const satisfies Record<keyof typeof modelHubAgentMessagesEn, string>;

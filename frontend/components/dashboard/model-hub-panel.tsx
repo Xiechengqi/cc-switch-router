@@ -51,7 +51,6 @@ import {
   type DraftAgentLayer,
   type ModelRoutingLayer,
   type ModelRoutingLayerChange,
-  type ModelRoutingLayerSetting,
   defaultModelRoutingProtocol,
   defaultTestModelForProtocol,
   diffModelRoutes,
@@ -100,10 +99,6 @@ const PROTOCOL_STATUS_KEYS: Record<ModelRoutingProtocolMode, MessageKey> = {
   exact: "modelHub.status.exact",
   mixed: "modelHub.status.mixed",
 };
-const SETTING_CHANGE_KEYS: Record<ModelRoutingLayerSetting, { on: MessageKey; off: MessageKey }> = {
-  enabled: { on: "modelHub.agent.changes.enabledOn", off: "modelHub.agent.changes.enabledOff" },
-  strict: { on: "modelHub.agent.changes.strictOn", off: "modelHub.agent.changes.strictOff" },
-};
 const LIST_MODE_KEYS: Record<ModelRoutingProtocolMode, MessageKey> = {
   empty: "modelHub.listMode.empty",
   passthrough: "modelHub.listMode.passthrough",
@@ -142,7 +137,6 @@ export type ModelRoutingController = {
   /** `focus: false` leaves focus with the caller, e.g. the Transfer list that
    * already keeps it on the moved row or its own arrow buttons. */
   command: (command: ModelRouteCommand, options?: ModelRoutingCommandOptions) => ModelRouteCommandResult | undefined;
-  setLayerSetting: (agentKey: AgentKey, setting: ModelRoutingLayerSetting, value: boolean) => void;
 };
 export type ModelRoutingCommandOptions = { focus?: boolean; layer?: ModelRoutingLayer };
 
@@ -260,7 +254,6 @@ export function useModelRoutingController(active: boolean, viewerKey: string): M
     resetToken: session.resetToken,
     addExactRoute, addRouteForShare, setPassthroughTargets, removeRoute,
     command: runCommand,
-    setLayerSetting: session.setLayerSetting,
   };
 }
 
@@ -591,18 +584,12 @@ export function ModelHubPanel({
             <ul className="grid gap-1 pb-2">{changes.map(item => <li key={item.key} className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-t border-primary/10 pt-1">
               <span className="min-w-0 break-words text-muted-foreground [overflow-wrap:anywhere]">
                 {layered ? <>{modelHubLayerName(item.layer, t)} · </> : null}
-                {item.type === "setting" ? <span className="font-medium text-foreground">
-                  {t(SETTING_CHANGE_KEYS[item.setting][item.after ? "on" : "off"])}
-                </span> : <>
-                  <span className="font-medium text-foreground">{t(`modelHub.changes.${item.change.kind}`)}</span> · {protocolLabel((item.change.after || item.change.before)!.appType, t)} · <span className="font-mono">{(item.change.after || item.change.before)?.requestedModel || "—"}</span>
-                </>}
+                <span className="font-medium text-foreground">{t(`modelHub.changes.${item.change.kind}`)}</span> · {protocolLabel((item.change.after || item.change.before)!.appType, t)} · <span className="font-mono">{(item.change.after || item.change.before)?.requestedModel || "—"}</span>
               </span>
               <Button size="sm" variant="ghost" className="min-h-11 whitespace-nowrap" isDisabled={busy || controller.conflict}
-                onClick={() => item.type === "setting"
-                  ? controller.setLayerSetting(item.layer, item.setting, item.before)
-                  : controller.command({ kind: "restore_change", changeId: item.change.changeId, baseRevision: profile!.revision,
-                    draftFingerprint: modelRoutesDraftFingerprint(layerModelRoutes(controller.routes, controller.agentLayers, item.layer)) },
-                  layered ? { layer: item.layer } : undefined)}>{t("modelHub.changes.restore")}</Button>
+                onClick={() => controller.command({ kind: "restore_change", changeId: item.change.changeId, baseRevision: profile!.revision,
+                  draftFingerprint: modelRoutesDraftFingerprint(layerModelRoutes(controller.routes, controller.agentLayers, item.layer)) },
+                layered ? { layer: item.layer } : undefined)}>{t("modelHub.changes.restore")}</Button>
             </li>)}</ul>
           </details> : null}
         </div>
@@ -613,10 +600,9 @@ export function ModelHubPanel({
           {layered ? <div className="grid min-w-0 gap-3">
             <ModelHubLayerTabs value={activeLayer} onChange={setActiveLayer} defaultCount={controller.routes.length}
               layers={controller.agentLayers || []} recent={recentByAgent} t={t} />
-            {agentLayer ? <ModelHubAgentToolbar layer={agentLayer} disabled={busy || !profile}
+            {agentLayer ? <ModelHubAgentToolbar layer={agentLayer}
               protocols={layerProtocols(agentLayer.agentKey).map(app => t(PROTOCOL_TITLE_KEYS[app]))}
-              detectionMode={profile?.agentDetection?.mode || null}
-              onSetting={(setting, value) => controller.setLayerSetting(agentLayer.agentKey, setting, value)} t={t} /> : null}
+              detectionMode={profile?.agentDetection?.mode || null} t={t} /> : null}
           </div> : null}
           <SegmentedControl
             value={activeProtocol}
@@ -651,7 +637,7 @@ export function ModelHubPanel({
           />
 
           {mode === "empty" && agentLayer ? (
-            <ModelHubLayerEmpty agentKey={agentLayer.agentKey} rejects={agentLayer.enabled && agentLayer.strict} t={t} />
+            <ModelHubLayerEmpty agentKey={agentLayer.agentKey} t={t} />
           ) : mode === "empty" ? (
             <p className="rounded-lg border border-dashed border-border px-3 py-2 text-xs text-muted-foreground">{t("modelHub.emptyProtocol")}</p>
           ) : null}

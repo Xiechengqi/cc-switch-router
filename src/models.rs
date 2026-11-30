@@ -475,8 +475,6 @@ pub struct UserModelRoutingResponse {
 #[serde(rename_all = "camelCase")]
 pub struct UserModelRoutingAgentLayerView {
     pub agent_key: crate::agent_detect::AgentKey,
-    pub enabled: bool,
-    pub strict: bool,
     pub routes: Vec<UserModelRouteView>,
 }
 
@@ -567,8 +565,8 @@ pub struct ModelRouteRecentResult {
 pub struct ReplaceUserModelRoutingRequest {
     pub expected_revision: u64,
     pub routes: Vec<UserModelRouteInput>,
-    /// Present: replaces every Agent layer (an omitted Agent becomes enabled,
-    /// non-strict and empty). Absent: only the default layer is replaced.
+    /// Present: replaces every Agent layer (an omitted Agent becomes empty and
+    /// inherits the default layer). Absent: only the default layer is replaced.
     #[serde(default)]
     pub agent_layers: Option<Vec<UserModelRoutingAgentLayerInput>>,
 }
@@ -577,10 +575,6 @@ pub struct ReplaceUserModelRoutingRequest {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UserModelRoutingAgentLayerInput {
     pub agent_key: String,
-    #[serde(default = "default_true")]
-    pub enabled: bool,
-    #[serde(default)]
-    pub strict: bool,
     #[serde(default)]
     pub routes: Vec<UserModelRouteInput>,
 }
@@ -619,7 +613,8 @@ pub struct UserModelRoutingResolveResponse {
     pub app_type: String,
     pub model: String,
     pub revision: u64,
-    pub layer_enabled: bool,
+    /// The Agent layer has its own rules for this protocol, so the default
+    /// layer is not consulted. Always false without an Agent.
     pub strict: bool,
     pub matched: bool,
     pub matched_layer: Option<&'static str>,

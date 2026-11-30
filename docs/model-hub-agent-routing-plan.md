@@ -228,12 +228,12 @@ Owner（`require_admin_session` 认可的管理员）可以在不发版的情况
 | 模式 | 指纹识别 | 指纹结果参与选路 | 显式声明参与选路 |
 |---|---|---|---|
 | `off` | 不运行 | 否 | 是 |
-| `observe`（初始值） | 运行，写入路径视图和统计 | 否 | 是 |
-| `route` | 运行 | 是 | 是 |
+| `observe` | 运行，写入路径视图和统计 | 否 | 是 |
+| `route`（默认值） | 运行 | 是 | 是 |
 
 - 显式声明代表用户的明确意图，三种模式下都生效。
 - 模式存在单行表 `model_hub_agent_policy` 中（6.1 节）。进程启动时读入内存，本进程写入后立即刷新；后台每 10 秒比较一次 `version`，所以多个实例共用一个数据库（例如 Turso 模式）时，最迟 10 秒同步。请求路径不读数据库。
-- 初始值为 `observe`。A2 上线后，Owner 在第 10 节的审计里确认识别率和误判情况，再手动切到 `route`。
+- 0137 的初始值是 `observe`。实际使用中，直接用 `<入口>/v1` 的 Agent（例如 pi）只能靠指纹识别，`observe` 下即使配了本层规则也落到默认层。迁移 0141 把从未被 Owner 修改过的初始行（`version = 1` 且 `updated_by` 为空）改为 `route`；Owner 明确选过的模式保持不变。误判时 Owner 仍可切回 `observe` 或 `off`。
 - 修改模式用 `expectedVersion` 防止并发覆盖。审计记录（操作者、修改前后的值）写进现有的 admin audit 表，并且与模式更新在同一个事务里写入。`record_admin_audit` 现在自己取锁、不在事务内，所以要拆出一个接受事务的内部版本，做法与 `market_trial_policy` 在更新事务内写历史一致。
 - 进程内维护识别计数：按 Agent、来源、冲突和未识别分别累计，内容只有计数。Owner 不必开启采集，也能看到全局识别率。
 
@@ -246,16 +246,16 @@ Owner（`require_admin_session` 认可的管理员）可以在不发版的情况
 
 ### 5.2 选路顺序
 
-识别到 Agent（显式声明，或者 `route` 模式下的指纹），并且该 Agent 层已启用时，按以下顺序找规则：
+识别到 Agent（显式声明，或者 `route` 模式下的指纹）时，先按协议选层，再在层内找规则：
 
 ```text
-Agent 精确  >  Agent `*`  >  默认精确  >  默认 `*`
+该 Agent 层在此协议下有规则 ？ Agent 精确 > Agent `*` ： 默认精确 > 默认 `*`
 ```
 
 1. **一旦命中某条规则，就只在这条规则的候选里切换。** 候选耗尽就 fail closed，不跨到下一条规则，也不跨到默认层。这沿用了原计划 4.1 节第 1 条。
-2. **Agent 层没有匹配规则（该协议下既没有精确规则也没有 `*`）时，继承默认通用层。**
-3. **严格模式（每个 Agent 单独设置，默认关）：** Agent 层没有匹配规则时，不继承默认层，返回 404 `user_model_route_not_configured`，错误详情带 `agentKey` 和 `strict: true`。用户要求“Grok 请求只能走 Grok Share”时开启。
-4. **Agent 层停用：** 识别照常进行并写入路径视图，选路只用默认层。
+2. **Agent 层在该协议下没有任何规则时，继承整个默认通用层。**
+3. **Agent 层在该协议下有规则时，只用本层规则，不回退默认层：** 请求的模型在本层没有精确规则也没有 `*` 时，返回 404 `user_model_route_not_configured`，错误详情带 `agentKey` 和 `strict: true`。
+4. 这是固定规则，没有“启用”“只用本层规则”开关（早期版本的 `user_model_routing_agents` 表不再读取）。想让某 Agent 的某协议走默认层，删除该协议下的本层规则即可。
 5. **识别不出的请求，以及 `observe` / `off` 模式下只有指纹结果的请求，只用默认层。** 行为和现在完全相同。
 
 ### 5.3 其他
@@ -269,38 +269,31 @@ Agent 精确  >  Agent `*`  >  默认精确  >  默认 `*`
 现在的 `resolve_user_model_route_at_revision`（`src/store.rs`）用一条 SQL 同时完成选路和目标 Share 状态检查。它按“规则行是否存在”选出唯一一条规则，再判断目标是否可用。所以“有规则但候选都不可用”天然是 fail closed，分层后保持这个结构。
 
 1. **函数签名：** 增加参数 `agent: Option<AgentKey>`，只传参与选路的 Agent：显式声明，或 `route` 模式下的指纹结果。
-   - 层设置（启用、严格）不在调用方读取，而是作为子查询放进同一条 SQL：层停用时只匹配 `agent_key = ''`，严格时只匹配该 Agent 的行。这样不需要按用户缓存层设置，也不会在全局连接锁下多一次查询。
+   - 选层作为子查询放进同一条 SQL：该 Agent 在此协议下有规则时只匹配它的行，否则只匹配 `agent_key = ''`。这样不需要按用户缓存，也不会在全局连接锁下多一次查询。
 2. **SQL：** 在现有语句上改两处：
 
    ```sql
    WHERE r.user_id = ?1 AND r.app_type = ?2
      AND r.requested_model IN (?3, '*')
-     AND (
-       r.agent_key = ''                                  -- 默认层：Agent 层非严格或停用时可用
-         AND NOT EXISTS (SELECT 1 FROM user_model_routing_agents a
-                         WHERE a.user_id = ?1 AND a.agent_key = ?4
-                           AND a.enabled = 1 AND a.strict = 1)
-       OR r.agent_key = ?4 AND ?4 <> ''                 -- Agent 层：没有设置记录或已启用
-         AND NOT EXISTS (SELECT 1 FROM user_model_routing_agents a
-                         WHERE a.user_id = ?1 AND a.agent_key = ?4 AND a.enabled = 0)
-     )
-   ORDER BY CASE WHEN r.agent_key = '' THEN 1 ELSE 0 END,
-            CASE r.requested_model WHEN '*' THEN 1 ELSE 0 END
+     AND r.agent_key = CASE
+       WHEN ?4 <> '' AND EXISTS (SELECT 1 FROM user_model_routes a
+                                 WHERE a.user_id = ?1 AND a.app_type = ?2 AND a.agent_key = ?4)
+       THEN ?4 ELSE '' END
+   ORDER BY CASE r.requested_model WHEN '*' THEN 1 ELSE 0 END
    LIMIT 1
    ```
 
-   - `?4` 是参与选路的 Agent key，没有时为 `''`。默认层请求的两个子查询都不命中，结果与现在完全一致。
+   - `?4` 是参与选路的 Agent key，没有时为 `''`，结果与分层前完全一致。
    - 新的唯一键 `(user_id, agent_key, app_type, requested_model)` 本身就是这条查询的索引，不需要另建。
 3. **返回值：** `UserModelRouteResolution` 增加 `agent_key`（命中规则所在的层）、`matched_layer`（`agent` 或 `default`）和 `inherited`（请求属于 Agent 层却命中了默认层）。
-4. **找不到规则时：** 返回 `None`，由 proxy 组装 404。请求属于 Agent 层时，错误路径上再查一次层设置，把 `agentKey` 和 `strict` 放进详情。
+4. **找不到规则时：** 返回 `None`，由 proxy 组装 404。请求属于 Agent 层时，错误路径上再查一次该 Agent 在此协议下是否有规则，把 `agentKey` 和 `strict` 放进详情。
 5. **模型列表（`GET /v1/models`）：**
    - 有效规则集按协议计算，并且必须与选路顺序一致：
-     - Agent 层在该协议下有 `*` 时，只有 Agent 层规则。因为 Agent `*` 优先于默认精确规则，默认层的规则都不会被用到；
-     - 否则为 Agent 层精确规则 ∪ 默认层中未被同名 Agent 规则覆盖的精确规则 ∪ 默认 `*`；
-     - 严格模式下只有 Agent 层规则；层停用时只有默认层规则。
+     - Agent 层在该协议下有任意规则时，只有 Agent 层规则；
+     - 否则为整个默认层在该协议下的规则。
    - 前端的 `inheritedRoutes` 用同一套规则。
    - 名称列表取有效规则集里的精确模型名，再合并有效 `*` 规则目标的模型列表，规则与现在相同。
-   - 只有有效规则集恰好是一条单目标 `*` 规则时，才透传该 Share 的列表。`resolve_passthrough_model_list_route` 和 `list_user_model_names` 都增加 `agent` 参数，层设置同样放进 SQL。
+   - 只有有效规则集恰好是一条单目标 `*` 规则时，才透传该 Share 的列表。`resolve_passthrough_model_list_route` 和 `list_user_model_names` 都增加 `agent` 参数，选层同样放进 SQL。
 6. **测试与演练：** `/test` 和 `resolve` 共用同一个分层选路函数，不另写一套逻辑。
 7. **整组替换：**
    - `replace_user_model_routing` 里沿用 route_id 的 `existing_by_key` 改为以 (Agent, 协议, 模型名) 为键，“规则没变”的判断也加上 `agent_key`。
@@ -330,7 +323,7 @@ Agent 精确  >  Agent `*`  >  默认精确  >  默认 `*`
      - 这样可以避免直接 `DROP TABLE user_model_routes` 级联删掉所有候选。迁移测试在外键打开的条件下证明：迁移前后候选的条数、顺序和 route_id 完全一致，两个索引都存在。
    - **新表 `user_model_routing_agents`：**
      - 字段为 `(user_id, agent_key, enabled, strict, created_at, updated_at)`，主键 `(user_id, agent_key)`。`user_id` 为 `REFERENCES users(id) ON DELETE CASCADE`，与 `user_model_routes` 一致；`agent_key` 用与规则表相同的 `CHECK`。
-     - 没有记录的 Agent，等同于“已启用、非严格、没有规则”，也就是完全继承默认层。
+     - 后续取消了“启用”“只用本层规则”开关（5.2 节），这张表不再读写，保留只为不改动迁移历史。
    - **审计：** `user_model_route_events.routes_json` 记录默认层规则和 `agentLayers`。
    - **容量：**
      - 每层最多 100 条规则，与现在的 `MAX_USER_MODEL_ROUTES` 相同；
@@ -341,7 +334,7 @@ Agent 精确  >  Agent `*`  >  默认精确  >  默认 `*`
 
 - **`GET /v1/me/model-routing`：**
   - `routes` 保持现在的含义，只包含默认层规则。不往 `routes` 里放 Agent 规则，因为旧前端（`routingDrafts`、`canonicalModelRoutes`）会丢掉不认识的字段，把 Agent 规则当成默认规则显示和保存；
-  - 增加 `agentLayers: [{ agentKey, enabled, strict, routes }]`，六个 Agent 都列出，没有设置的按默认值返回，`routes` 的结构与顶层 `routes` 相同。前端以这个字段是否存在判断服务端是否支持分层；
+  - 增加 `agentLayers: [{ agentKey, routes }]`，六个 Agent 都列出，没有规则的返回空数组，`routes` 的结构与顶层 `routes` 相同。前端以这个字段是否存在判断服务端是否支持分层；
   - 增加 `agentDetection: { mode, ruleset }`，界面据此说明自动识别是否参与选路；
   - 有覆盖该用户的采集会话时，增加 `agentCapture: { until }`（10.9 节）。
 - **`PUT /v1/me/model-routing`：**
@@ -391,7 +384,7 @@ Agent 精确  >  Agent `*`  >  默认精确  >  默认 `*`
 | 400 | `agent_capture_user_not_found` | 按用户采集时，邮箱没有对应的用户 | — |
 | 400 | `agent_capture_invalid` | 采集参数超出 10.3 节的范围，或没填原因 | `field` |
 
-前端在 `frontend/lib/i18n.ts` 中给每个错误码配中英文案。`not_configured` 在 `strict: true` 时显示“该 Agent 已开启只用本层规则，本层没有匹配的规则”。
+前端在 `frontend/lib/i18n.ts` 中给每个错误码配中英文案。`not_configured` 在 `strict: true` 时显示“该 Agent 在本层为此协议配置了规则，但没有匹配的规则（不会回退到默认通用）”。
 
 ## 7. 界面（模型中枢）
 
@@ -404,11 +397,11 @@ Agent 精确  >  Agent `*`  >  默认精确  >  默认 `*`
   - 每个标签显示该层的规则数，为 0 时不显示；
   - 窄屏下横向滚动，单独占一行；
   - 当前层记在 `cc_switch_router_model_hub_layer_v1`，用法与现有的 `cc_switch_router_model_hub_protocol_v1` 相同。
-- **Agent 层工具栏：** 包含“启用”开关和“只用本层规则”（严格模式）开关，样式照抄 Share 的“只看有空位”开关。旁边用一行 `text-xs text-slate-500` 说明这个 Agent 会用到的协议，例如“Grok 使用 OpenAI 兼容与 Claude 协议”。
+- **Agent 层工具栏：** 标题旁用一行 `text-xs text-slate-500` 说明这个 Agent 会用到的协议，例如“Grok 使用 OpenAI 兼容与 Claude 协议”；下面一行说明固定规则：某协议在本层有规则即只用本层，没有规则则继承默认通用。没有开关。
 - **自动识别状态：** Owner 模式不是 `route` 时，Agent 层顶部显示一行说明：“自动识别目前只观察、不参与选路；用显式声明的请求按本层路由”。
 - **规则编辑器：** 复用 `model-hub-rule-editor.tsx` 和候选穿梭框，按层过滤。草稿以“整个配置”为单位，切换层不丢草稿（原计划 D3）；待保存修改清单和单项还原（原计划 D4）也覆盖全部层。待保存清单每一项都标出所属层。
-- **继承说明：** 非严格模式下，Agent 层的规则列表下方放一块“继承自默认通用”的只读区，列出该协议下实际会被继承的默认规则。点击后跳转到默认层的对应规则。
-- **空状态：** 使用标准虚线框，文案为“未配置 Grok 规则，Grok 请求按默认通用路由”。严格模式下文案改为“未配置 Grok 规则，Grok 请求会被拒绝”，虚线框仍用 slate，下面另加一行 `text-xs text-amber-700` 的提示。
+- **继承说明：** 当前协议在 Agent 层没有规则时，规则列表下方放一块“继承自默认通用”的只读区，列出该协议下实际会被继承的默认规则。点击后跳转到默认层的对应规则。
+- **空状态：** 使用标准虚线框，文案为“未配置 Grok 规则，Grok 请求按默认通用路由”。
 - **接入方式：** 每个 Agent 层给出第 8 节表格中该 CLI 的配置写法，入口地址取响应里现有的 `apiBaseUrl`，并提供复制按钮。优先给带 `/agent/<key>` 前缀的 base URL；CLI 支持自定义请求头时，同时给出 `x-cc-switch-agent` 的写法。
 - **选路演练：** 测试抽屉（`model-hub-test-drawer.tsx`）增加 Agent 选择，默认是当前层，并增加“只演练不发送”。它调用 `resolve`，显示命中的层和规则、是否继承、候选顺序和每个候选被跳过的原因。原来的真实测试仍然调用 `/test`。
 
@@ -640,7 +633,7 @@ Agent 精确  >  Agent `*`  >  默认精确  >  默认 `*`
 | 迁移时级联删除候选 | 按 6.1 节的顺序在外键打开的迁移事务里先移走候选再重建，并用迁移测试证明候选和索引完整保留 |
 | 显式前缀与 Share 原生路径冲突 | 前缀只在统一入口 host 上识别；`/agent/` 不是任何上游协议的路径 |
 | 用户把 base URL 的版本段写错（多一个或少一个 `/v1`） | 第 8 节逐个列出写法；`agent-access.ts` 生成配置片段，用户直接复制；路径视图里的 404 `path_unsupported` 能看出拼错的路径 |
-| 严格模式导致请求 404 | 只有用户主动开启才生效，错误详情带 `agentKey` 和 `strict`，界面上有明确说明 |
+| Agent 层有规则但模型未命中导致 404 | 工具栏说明固定规则；错误详情带 `agentKey` 和 `strict`；删除该协议下的本层规则即恢复继承默认层 |
 
 ## 13. 验证
 
@@ -679,7 +672,7 @@ Agent 精确  >  Agent `*`  >  默认精确  >  默认 `*`
 **分层选路（A2）**
 
 - 四级优先顺序；命中 Agent 规则后候选耗尽 fail closed，不落到默认层；
-- 继承默认层、严格模式、层停用；
+- 协议下无本层规则时继承默认层，有规则时不回退默认层；
 - 默认层请求的结果与改造前完全一致；
 - 模型列表的合并和透传条件，包括 Agent 层有 `*` 时不再列出默认精确规则；
 - 不带 `agentLayers` 的 PUT 保留 Agent 层规则、route_id 和熔断状态；旧格式的请求体（没有 `agentLayers`）往返一次后 Agent 层不变；各种层容量限制；

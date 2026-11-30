@@ -4011,7 +4011,7 @@ async fn resolve_my_model_routing(
     let agent = parse_routing_agent_key(input.agent_key.as_deref())?;
     let app_type = input.app_type.trim().to_ascii_lowercase();
     let model = input.model.trim().to_string();
-    let (resolution, revision, layer_enabled, strict) = state
+    let (resolution, revision, strict) = state
         .store
         .dry_run_agent_model_route(&email, &app_type, &model, agent)
         .await?;
@@ -4020,7 +4020,6 @@ async fn resolve_my_model_routing(
         app_type: app_type.clone(),
         model: model.clone(),
         revision,
-        layer_enabled,
         strict,
         matched: resolution.is_some(),
         matched_layer: resolution.as_ref().map(|r| r.matched_layer()),
@@ -4041,7 +4040,7 @@ async fn resolve_my_model_routing(
         let mut details = serde_json::json!({ "appType": app_type, "requestedModel": model });
         if let Some(agent) = agent {
             details["agentKey"] = serde_json::json!(agent.as_str());
-            details["strict"] = serde_json::json!(layer_enabled && strict);
+            details["strict"] = serde_json::json!(strict);
         }
         response.error = Some(UserModelRoutingResolveError {
             code: "user_model_route_not_configured",

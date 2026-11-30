@@ -3578,9 +3578,9 @@ pub async fn execute_user_model_route_test(
 }
 
 /// 404 `user_model_route_not_configured`. For an Agent layer the details also
-/// carry `agentKey` and `strict` (plan §5.4 item 4), so the UI can say that
-/// strict mode, not a missing default rule, is why nothing matched. The layer
-/// settings are read only here, on the error path.
+/// carry `agentKey` and `strict` (plan §5.4 item 4): `strict` is true when the
+/// layer has its own rules for this protocol, so the UI can say the default
+/// layer was skipped on purpose. Read only here, on the error path.
 pub(crate) async fn model_route_not_configured(
     state: &ServerState,
     user_id: &str,
@@ -3594,8 +3594,12 @@ pub(crate) async fn model_route_not_configured(
     });
     if let Some(agent) = agent {
         details["agentKey"] = serde_json::json!(agent.as_str());
-        match state.store.agent_layer_settings(user_id, agent).await {
-            Ok((enabled, strict)) => details["strict"] = serde_json::json!(enabled && strict),
+        match state
+            .store
+            .agent_layer_owns_app(user_id, agent, app_type)
+            .await
+        {
+            Ok(strict) => details["strict"] = serde_json::json!(strict),
             Err(error) => return error,
         }
     }

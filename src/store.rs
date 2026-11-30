@@ -729,54 +729,23 @@ pub(crate) struct LayerRule {
 }
 
 /// The rules an Agent's requests can reach for one protocol, in the same order
-/// of precedence as the layered resolve SQL: Agent exact, Agent `*`, default
-/// exact, default `*`. The frontend's `inheritedRoutes` mirrors this.
+/// of precedence as the layered resolve SQL (exact before `*`). The
+/// frontend's `inheritedRoutes` mirrors this.
 ///
-/// - No Agent, or the layer is disabled: default rules only.
-/// - Strict: Agent rules only.
-/// - The Agent layer has `*`: Agent rules only. That wildcard outranks every
-///   default rule, so none of them is ever reached.
-/// - Otherwise: Agent exact, default exact not shadowed by a same-name Agent
-///   rule, and the default `*`.
+/// The layer rule is fixed per protocol: an Agent layer that has any rule for
+/// this protocol uses only its own rules and never falls back to the default
+/// layer; a layer with no rule for it inherits the default layer whole. No
+/// Agent: default rules only. `rules` already holds a single protocol.
 pub(crate) fn effective_layer_rules(
     rules: Vec<LayerRule>,
     agent: Option<crate::agent_detect::AgentKey>,
-    enabled: bool,
-    strict: bool,
 ) -> Vec<LayerRule> {
-    let key = match agent {
-        Some(agent) if enabled => agent.as_str(),
-        _ => {
-            return rules
-                .into_iter()
-                .filter(|r| r.agent_key.is_empty())
-                .collect();
-        }
-    };
-    let (agent_rules, default_rules): (Vec<_>, Vec<_>) =
-        rules.into_iter().partition(|rule| rule.agent_key == key);
-    let default_rules: Vec<_> = default_rules
+    let key = agent.map(crate::agent_detect::AgentKey::as_str);
+    let owns = key.is_some_and(|key| rules.iter().any(|rule| rule.agent_key == key));
+    let layer = if owns { key.unwrap_or("") } else { "" };
+    rules
         .into_iter()
-        .filter(|rule| rule.agent_key.is_empty())
-        .collect();
-    if strict
-        || agent_rules
-            .iter()
-            .any(|rule| rule.requested_model == WILDCARD_REQUESTED_MODEL)
-    {
-        return agent_rules;
-    }
-    let shadowed: HashSet<String> = agent_rules
-        .iter()
-        .map(|rule| rule.requested_model.clone())
-        .collect();
-    agent_rules
-        .into_iter()
-        .chain(
-            default_rules
-                .into_iter()
-                .filter(|rule| !shadowed.contains(&rule.requested_model)),
-        )
+        .filter(|rule| rule.agent_key == layer)
         .collect()
 }
 
@@ -8088,38 +8057,22 @@ impl AppStore {
         let replaces_agents = agent_layers.is_some();
         let replaced = |agent_key: &str| agent_key.is_empty() || replaces_agents;
         let existing_all = list_user_model_routes(&tx, &user.id)?;
-        let existing_settings = list_user_model_routing_agents(&tx, &user.id)?;
-        // The full post-save state, as (layer, rule) pairs plus layer settings.
-        // Layers not being replaced carry over unchanged.
+        // The full post-save state of the replaced layers, as (layer, rule)
+        // pairs. Layers not being replaced carry over unchanged.
         let mut next_rules: Vec<(String, UserModelRouteInput)> = routes
             .iter()
             .cloned()
             .map(|route| (String::new(), route))
             .collect();
-        let next_settings: HashMap<String, (bool, bool)> = match &agent_layers {
-            Some(layers) => {
-                for layer in layers {
-                    next_rules.extend(
-                        layer
-                            .routes
-                            .iter()
-                            .cloned()
-                            .map(|route| (layer.agent_key.as_str().to_string(), route)),
-                    );
-                }
-                layers
+        for layer in agent_layers.iter().flatten() {
+            next_rules.extend(
+                layer
+                    .routes
                     .iter()
-                    .filter(|layer| !layer.enabled || layer.strict)
-                    .map(|layer| {
-                        (
-                            layer.agent_key.as_str().to_string(),
-                            (layer.enabled, layer.strict),
-                        )
-                    })
-                    .collect()
-            }
-            None => existing_settings.clone(),
-        };
+                    .cloned()
+                    .map(|route| (layer.agent_key.as_str().to_string(), route)),
+            );
+        }
         let route_input = |route: &UserModelRouteView| UserModelRouteInput {
             app_type: route.app_type.clone(),
             requested_model: route.requested_model.clone(),
@@ -8146,9 +8099,7 @@ impl AppStore {
                 &b.1.requested_model,
             ))
         });
-        // Saved settings only ever hold non-default rows, so map equality is
-        // the same as layer-setting equality.
-        if current_replaced == next_replaced && existing_settings == next_settings {
+        if current_replaced == next_replaced {
             tx.commit().map_err(|e| {
                 AppError::Internal(format!("commit unchanged model routing update failed: {e}"))
             })?;
@@ -8244,24 +8195,6 @@ impl AppStore {
             params![user.id, replaces_agents],
         )
         .map_err(|e| AppError::Internal(format!("replace model routes failed: {e}")))?;
-        if replaces_agents {
-            tx.execute(
-                "DELETE FROM user_model_routing_agents WHERE user_id = ?1",
-                params![user.id],
-            )
-            .map_err(|e| AppError::Internal(format!("replace agent layer settings failed: {e}")))?;
-            for (agent_key, (enabled, strict)) in &next_settings {
-                tx.execute(
-                    "INSERT INTO user_model_routing_agents
-                        (user_id, agent_key, enabled, strict, created_at, updated_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
-                    params![user.id, agent_key, *enabled, *strict, now_text],
-                )
-                .map_err(|e| {
-                    AppError::Internal(format!("insert agent layer settings failed: {e}"))
-                })?;
-            }
-        }
         for (agent_key, route) in &next_rules {
             let existing = existing_by_key.get(&(
                 agent_key.clone(),
@@ -8312,8 +8245,7 @@ impl AppStore {
                 .map_err(|e| AppError::Internal(format!("insert route candidate failed: {e}")))?;
             }
         }
-        let routes_json =
-            model_route_event_json(&routes, carried_rules, &next_rules, &next_settings)?;
+        let routes_json = model_route_event_json(&routes, carried_rules, &next_rules)?;
         tx.execute(
             "INSERT INTO user_model_route_events (id, user_id, revision, action, routes_json, created_at)
              VALUES (?1, ?2, ?3, 'replace', ?4, ?5)",
@@ -8507,25 +8439,26 @@ impl AppStore {
     /// Read-only dry run for `POST /v1/me/model-routing/resolve`: the same
     /// layered selection as a real request, without the fail-closed error,
     /// observation registration or any breaker probe. Returns the resolution
-    /// (when a rule matched), the current revision and the layer settings.
+    /// (when a rule matched), the current revision and whether the Agent layer
+    /// has its own rules for this protocol (so the default layer is skipped).
     pub async fn dry_run_agent_model_route(
         &self,
         user_email: &str,
         app_type: &str,
         requested_model: &str,
         agent: Option<crate::agent_detect::AgentKey>,
-    ) -> Result<(Option<UserModelRouteResolution>, u64, bool, bool), AppError> {
+    ) -> Result<(Option<UserModelRouteResolution>, u64, bool), AppError> {
         let email = normalize_email(user_email)?;
         let app_type = normalize_share_app(app_type)?;
         let requested_model = normalize_requested_model(requested_model)?;
         let conn = self.conn.lock().await;
         let Some(user) = get_user_by_email(&conn, &email)? else {
-            return Ok((None, 0, true, false));
+            return Ok((None, 0, false));
         };
         let revision = read_model_routing_revision(&conn, &user.id)?;
-        let (enabled, strict) = match agent {
-            Some(agent) => read_agent_layer_settings(&conn, &user.id, agent)?,
-            None => (true, false),
+        let strict = match agent {
+            Some(agent) => agent_layer_owns_app(&conn, &user.id, agent, &app_type)?,
+            None => false,
         };
         let resolution = select_layered_model_route(
             &conn,
@@ -8535,18 +8468,20 @@ impl AppStore {
             &requested_model,
             agent,
         )?;
-        Ok((resolution, revision, enabled, strict))
+        Ok((resolution, revision, strict))
     }
 
-    /// `(enabled, strict)` for one Agent layer. No settings row means enabled
-    /// and non-strict. Read only on the 404 path, never on a hit.
-    pub async fn agent_layer_settings(
+    /// Whether this Agent layer has its own rules for `app_type`, which means
+    /// the default layer is not consulted. Read only on the 404 path, never
+    /// on a hit.
+    pub async fn agent_layer_owns_app(
         &self,
         user_id: &str,
         agent: crate::agent_detect::AgentKey,
-    ) -> Result<(bool, bool), AppError> {
+        app_type: &str,
+    ) -> Result<bool, AppError> {
         let conn = self.conn.lock().await;
-        read_agent_layer_settings(&conn, user_id, agent)
+        agent_layer_owns_app(&conn, user_id, agent, app_type)
     }
 
     #[cfg(test)]
@@ -30088,8 +30023,6 @@ const MAX_USER_MODEL_ROUTES_TOTAL: usize = 500;
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct NormalizedAgentLayer {
     agent_key: crate::agent_detect::AgentKey,
-    enabled: bool,
-    strict: bool,
     routes: Vec<UserModelRouteInput>,
 }
 
@@ -30097,8 +30030,8 @@ struct NormalizedAgentLayer {
 /// [`MAX_USER_MODEL_ROUTES`] rules per layer and
 /// [`MAX_USER_MODEL_ROUTES_TOTAL`] together with the default layer. Rules
 /// inside a layer follow the same checks as the default layer, including one
-/// `*` per protocol. An omitted Agent is simply absent: enabled, non-strict,
-/// no rules.
+/// `*` per protocol. An omitted Agent is simply absent: no rules, so every
+/// protocol inherits the default layer.
 fn normalize_agent_layers(
     layers: Vec<crate::models::UserModelRoutingAgentLayerInput>,
     default_rules: usize,
@@ -30142,8 +30075,6 @@ fn normalize_agent_layers(
         }
         normalized.push(NormalizedAgentLayer {
             agent_key,
-            enabled: layer.enabled,
-            strict: layer.strict,
             routes: normalize_user_model_routes(layer.routes)?,
         });
     }
@@ -30191,7 +30122,6 @@ fn model_route_event_json(
     default_routes: &[UserModelRouteInput],
     carried_rules: Vec<(String, UserModelRouteInput)>,
     next_rules: &[(String, UserModelRouteInput)],
-    settings: &HashMap<String, (bool, bool)>,
 ) -> Result<String, AppError> {
     let mut by_agent: HashMap<String, Vec<UserModelRouteInput>> = HashMap::new();
     for (agent_key, route) in carried_rules
@@ -30201,20 +30131,14 @@ fn model_route_event_json(
     {
         by_agent.entry(agent_key).or_default().push(route);
     }
-    let value = if by_agent.is_empty() && settings.is_empty() {
+    let value = if by_agent.is_empty() {
         serde_json::to_value(default_routes)
     } else {
         let layers: Vec<serde_json::Value> = crate::agent_detect::AgentKey::ALL
             .into_iter()
             .map(|agent| {
-                let (enabled, strict) = settings
-                    .get(agent.as_str())
-                    .copied()
-                    .unwrap_or((true, false));
                 serde_json::json!({
                     "agentKey": agent.as_str(),
-                    "enabled": enabled,
-                    "strict": strict,
                     "routes": by_agent.remove(agent.as_str()).unwrap_or_default(),
                 })
             })
@@ -30346,35 +30270,10 @@ fn list_user_model_routes(
     Ok(routes)
 }
 
-/// Saved Agent layer settings keyed by agent key. A missing key means
-/// enabled and non-strict.
-fn list_user_model_routing_agents(
-    conn: &Connection,
-    user_id: &str,
-) -> Result<HashMap<String, (bool, bool)>, AppError> {
-    let mut statement = conn
-        .prepare(
-            "SELECT agent_key, enabled, strict FROM user_model_routing_agents WHERE user_id = ?1",
-        )
-        .map_err(|e| AppError::Internal(format!("prepare agent layer settings failed: {e}")))?;
-    let rows = statement
-        .query_map(params![user_id], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                (row.get::<_, bool>(1)?, row.get::<_, bool>(2)?),
-            ))
-        })
-        .map_err(|e| AppError::Internal(format!("query agent layer settings failed: {e}")))?
-        .collect::<Result<HashMap<_, _>, _>>()
-        .map_err(|e| AppError::Internal(format!("read agent layer settings failed: {e}")))?;
-    Ok(rows)
-}
-
 /// Splits all rules into the default layer and the six Agent layers, always
 /// in `AgentKey::ALL` order.
 fn split_model_routing_layers(
     routes: Vec<UserModelRouteView>,
-    settings: &HashMap<String, (bool, bool)>,
 ) -> (
     Vec<UserModelRouteView>,
     Vec<crate::models::UserModelRoutingAgentLayerView>,
@@ -30393,17 +30292,9 @@ fn split_model_routing_layers(
     }
     let layers = crate::agent_detect::AgentKey::ALL
         .into_iter()
-        .map(|agent| {
-            let (enabled, strict) = settings
-                .get(agent.as_str())
-                .copied()
-                .unwrap_or((true, false));
-            crate::models::UserModelRoutingAgentLayerView {
-                agent_key: agent,
-                enabled,
-                strict,
-                routes: by_agent.remove(agent.as_str()).unwrap_or_default(),
-            }
+        .map(|agent| crate::models::UserModelRoutingAgentLayerView {
+            agent_key: agent,
+            routes: by_agent.remove(agent.as_str()).unwrap_or_default(),
         })
         .collect();
     (default_routes, layers)
@@ -30582,8 +30473,7 @@ fn load_user_model_routing_response(
     let enabled = !all_routes.is_empty();
     // Recent results cover every layer: each rule has its own route_id.
     let route_ids: HashSet<String> = all_routes.iter().map(|route| route.id.clone()).collect();
-    let settings = list_user_model_routing_agents(conn, user_id)?;
-    let (routes, agent_layers) = split_model_routing_layers(all_routes, &settings);
+    let (routes, agent_layers) = split_model_routing_layers(all_routes);
     let now_ms = Utc::now().timestamp_millis();
     let mut eligible_shares = Vec::new();
     for (_, share) in list_shares(conn)? {
@@ -30832,21 +30722,19 @@ fn read_model_routing_revision(conn: &Connection, user_id: &str) -> Result<u64, 
         .unwrap_or(0))
 }
 
-fn read_agent_layer_settings(
+fn agent_layer_owns_app(
     conn: &Connection,
     user_id: &str,
     agent: crate::agent_detect::AgentKey,
-) -> Result<(bool, bool), AppError> {
-    Ok(conn
-        .query_row(
-            "SELECT enabled, strict FROM user_model_routing_agents
-             WHERE user_id = ?1 AND agent_key = ?2",
-            params![user_id, agent.as_str()],
-            |row| Ok((row.get::<_, bool>(0)?, row.get::<_, bool>(1)?)),
-        )
-        .optional()
-        .map_err(|e| AppError::Internal(format!("read agent layer settings failed: {e}")))?
-        .unwrap_or((true, false)))
+    app_type: &str,
+) -> Result<bool, AppError> {
+    conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM user_model_routes
+                        WHERE user_id = ?1 AND agent_key = ?2 AND app_type = ?3)",
+        params![user_id, agent.as_str(), app_type],
+        |row| row.get::<_, bool>(0),
+    )
+    .map_err(|e| AppError::Internal(format!("read agent layer rules failed: {e}")))
 }
 
 /// Selects the one rule a request hits (plan §5.4).
@@ -30858,11 +30746,11 @@ fn read_agent_layer_settings(
 /// requires re-checking existence, app state and ACL against the current
 /// snapshot on every call, so a revoked grant must stop working at once.
 ///
-/// Precedence is fixed: Agent exact, Agent `*`, default exact, default `*`.
-/// The layer settings are subqueries in the same statement: a disabled layer
-/// matches only default rows, a strict layer only its own rows. `?4 = ''`
-/// (no Agent) makes both subqueries miss, so the result is exactly the
-/// pre-layer two-level match. Deterministic selection, not a fallback — the
+/// The layer is fixed per protocol: an Agent layer with any rule for this
+/// app matches only its own rows (exact, then `*`) and never falls back to
+/// the default layer; one with no rule for it matches the default rows. The
+/// ownership check is a subquery in the same statement. `?4 = ''` (no Agent)
+/// makes it miss, so the result is exactly the pre-layer two-level match. Deterministic selection, not a fallback — the
 /// ORDER BY picks the winner up front, so there is never a "try then retry"
 /// step. Nothing matching still fails closed.
 ///
@@ -30905,17 +30793,12 @@ fn select_layered_model_route(
              LEFT JOIN shares s ON s.share_id = r.target_share_id
              WHERE r.user_id = ?1 AND r.app_type = ?2
                AND r.requested_model IN (?3, ?5)
-               AND (
-                 r.agent_key = ''
-                   AND NOT EXISTS (SELECT 1 FROM user_model_routing_agents a
-                                   WHERE a.user_id = ?1 AND a.agent_key = ?4
-                                     AND a.enabled = 1 AND a.strict = 1)
-                 OR r.agent_key = ?4 AND ?4 <> ''
-                   AND NOT EXISTS (SELECT 1 FROM user_model_routing_agents a
-                                   WHERE a.user_id = ?1 AND a.agent_key = ?4 AND a.enabled = 0)
-               )
-             ORDER BY CASE WHEN r.agent_key = '' THEN 1 ELSE 0 END,
-                      CASE r.requested_model WHEN ?5 THEN 1 ELSE 0 END
+               AND r.agent_key = CASE
+                 WHEN ?4 <> '' AND EXISTS (SELECT 1 FROM user_model_routes a
+                                           WHERE a.user_id = ?1 AND a.app_type = ?2
+                                             AND a.agent_key = ?4)
+                 THEN ?4 ELSE '' END
+             ORDER BY CASE r.requested_model WHEN ?5 THEN 1 ELSE 0 END
              LIMIT 1",
             params![user_id, app_type, requested_model, agent_key, WILDCARD_REQUESTED_MODEL],
             |row| {
@@ -30984,8 +30867,7 @@ fn select_layered_model_route(
     }))
 }
 
-/// The effective rule set for one Agent and app (plan §5.4 item 5). The layer
-/// settings ride along as scalar subqueries, so this is one statement.
+/// The effective rule set for one Agent and app (plan §5.4 item 5).
 fn load_effective_layer_rules(
     conn: &Connection,
     user_id: &str,
@@ -30997,42 +30879,25 @@ fn load_effective_layer_rules(
         .unwrap_or("");
     let mut statement = conn
         .prepare(
-            "SELECT r.id, r.agent_key, r.requested_model, r.target_share_id,
-                    COALESCE((SELECT a.enabled FROM user_model_routing_agents a
-                              WHERE a.user_id = ?1 AND a.agent_key = ?3), 1),
-                    COALESCE((SELECT a.strict FROM user_model_routing_agents a
-                              WHERE a.user_id = ?1 AND a.agent_key = ?3), 0)
+            "SELECT r.id, r.agent_key, r.requested_model, r.target_share_id
              FROM user_model_routes r
              WHERE r.user_id = ?1 AND r.app_type = ?2 AND r.agent_key IN ('', ?3)
              ORDER BY r.agent_key DESC, r.requested_model ASC",
         )
         .map_err(|e| AppError::Internal(format!("prepare effective model rules failed: {e}")))?;
-    let mut enabled = true;
-    let mut strict = false;
     let rules = statement
         .query_map(params![user_id, app_type, agent_key], |row| {
-            Ok((
-                LayerRule {
-                    id: row.get(0)?,
-                    agent_key: row.get(1)?,
-                    requested_model: row.get(2)?,
-                    target_share_id: row.get(3)?,
-                },
-                row.get::<_, bool>(4)?,
-                row.get::<_, bool>(5)?,
-            ))
-        })
-        .map_err(|e| AppError::Internal(format!("query effective model rules failed: {e}")))?
-        .map(|row| {
-            row.map(|(rule, row_enabled, row_strict)| {
-                enabled = row_enabled;
-                strict = row_strict;
-                rule
+            Ok(LayerRule {
+                id: row.get(0)?,
+                agent_key: row.get(1)?,
+                requested_model: row.get(2)?,
+                target_share_id: row.get(3)?,
             })
         })
+        .map_err(|e| AppError::Internal(format!("query effective model rules failed: {e}")))?
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| AppError::Internal(format!("read effective model rules failed: {e}")))?;
-    Ok(effective_layer_rules(rules, agent, enabled, strict))
+    Ok(effective_layer_rules(rules, agent))
 }
 
 /// The target-Share block for one route row, by id. `None`: the route row is
@@ -34993,75 +34858,34 @@ pub(crate) mod tests {
             layer_rule("d-wild", "", "*"),
             layer_rule("pi-exact", "pi", "gpt-5.6"),
         ];
-        // No Agent and a disabled layer: default rules only, never another
-        // Agent's.
+        // No Agent: default rules only, never another Agent's.
         assert_eq!(
-            rule_ids(effective_layer_rules(rules.clone(), None, true, false)),
+            rule_ids(effective_layer_rules(rules.clone(), None)),
             vec!["d-exact", "d-other", "d-wild"]
         );
+        // A layer with any rule for this protocol uses only its own rules;
+        // nothing from the default layer fills the gaps.
         assert_eq!(
-            rule_ids(effective_layer_rules(
-                rules.clone(),
-                Some(AgentKey::Codex),
-                false,
-                true
-            )),
-            vec!["d-exact", "d-other", "d-wild"]
-        );
-        // Agent exact shadows the same-name default rule; others inherit.
-        assert_eq!(
-            rule_ids(effective_layer_rules(
-                rules.clone(),
-                Some(AgentKey::Codex),
-                true,
-                false
-            )),
-            vec!["a-exact", "d-other", "d-wild"]
-        );
-        // Strict: the Agent's own rules only.
-        assert_eq!(
-            rule_ids(effective_layer_rules(
-                rules.clone(),
-                Some(AgentKey::Codex),
-                true,
-                true
-            )),
+            rule_ids(effective_layer_rules(rules.clone(), Some(AgentKey::Codex))),
             vec!["a-exact"]
         );
-        // An Agent with no rules inherits the whole default layer.
         assert_eq!(
-            rule_ids(effective_layer_rules(
-                rules.clone(),
-                Some(AgentKey::Grok),
-                true,
-                false
-            )),
-            vec!["d-exact", "d-other", "d-wild"]
+            rule_ids(effective_layer_rules(rules.clone(), Some(AgentKey::Pi))),
+            vec!["pi-exact"]
         );
-        // An Agent `*` outranks every default rule.
-        let mut with_wild = rules;
-        with_wild.push(layer_rule("a-wild", "codex", "*"));
+        // A layer with no rule for it inherits the whole default layer.
         assert_eq!(
-            rule_ids(effective_layer_rules(
-                with_wild,
-                Some(AgentKey::Codex),
-                true,
-                false
-            )),
-            vec!["a-exact", "a-wild"]
+            rule_ids(effective_layer_rules(rules, Some(AgentKey::Grok))),
+            vec!["d-exact", "d-other", "d-wild"]
         );
     }
 
     fn agent_layer(
         agent_key: &str,
-        enabled: bool,
-        strict: bool,
         routes: Vec<UserModelRouteInput>,
     ) -> crate::models::UserModelRoutingAgentLayerInput {
         crate::models::UserModelRoutingAgentLayerInput {
             agent_key: agent_key.into(),
-            enabled,
-            strict,
             routes,
         }
     }
@@ -35084,18 +34908,13 @@ pub(crate) mod tests {
 
     #[test]
     fn agent_layers_reject_unknown_duplicate_and_oversized_layers() {
-        let (code, details) = coded(
-            normalize_agent_layers(vec![agent_layer("cursor", true, false, vec![])], 0)
-                .unwrap_err(),
-        );
+        let (code, details) =
+            coded(normalize_agent_layers(vec![agent_layer("cursor", vec![])], 0).unwrap_err());
         assert_eq!(code, "model_routing_agent_invalid");
         assert_eq!(details["agentKey"], "cursor");
         let (code, details) = coded(
             normalize_agent_layers(
-                vec![
-                    agent_layer("codex", true, false, vec![]),
-                    agent_layer("CODEX", true, false, vec![]),
-                ],
+                vec![agent_layer("codex", vec![]), agent_layer("CODEX", vec![])],
                 0,
             )
             .unwrap_err(),
@@ -35110,12 +34929,7 @@ pub(crate) mod tests {
         };
         let (code, details) = coded(
             normalize_agent_layers(
-                vec![agent_layer(
-                    "codex",
-                    true,
-                    false,
-                    many(MAX_USER_MODEL_ROUTES + 1),
-                )],
+                vec![agent_layer("codex", many(MAX_USER_MODEL_ROUTES + 1))],
                 0,
             )
             .unwrap_err(),
@@ -35127,12 +34941,12 @@ pub(crate) mod tests {
         // 100 default + 4 × 100 Agent rules is the total cap; one more fails.
         let full: Vec<_> = ["claude-code", "codex", "grok", "agy"]
             .into_iter()
-            .map(|key| agent_layer(key, true, false, many(MAX_USER_MODEL_ROUTES)))
+            .map(|key| agent_layer(key, many(MAX_USER_MODEL_ROUTES)))
             .collect();
         let normalized = normalize_agent_layers(full.clone(), MAX_USER_MODEL_ROUTES).unwrap();
         assert_eq!(normalized.len(), 4);
         let mut over = full;
-        over.push(agent_layer("pi", true, false, many(1)));
+        over.push(agent_layer("pi", many(1)));
         let (code, details) =
             coded(normalize_agent_layers(over, MAX_USER_MODEL_ROUTES).unwrap_err());
         assert_eq!(code, "model_routing_layer_limit");
@@ -35142,8 +34956,8 @@ pub(crate) mod tests {
         // Layers come back in AgentKey order whatever order they were sent in.
         let sorted = normalize_agent_layers(
             vec![
-                agent_layer("pi", true, false, vec![]),
-                agent_layer("claude-code", true, false, vec![]),
+                agent_layer("pi", vec![]),
+                agent_layer("claude-code", vec![]),
             ],
             0,
         )
@@ -35193,24 +35007,8 @@ pub(crate) mod tests {
                     codex_route("*", "share-default-wild"),
                 ],
                 Some(vec![
-                    agent_layer(
-                        "codex",
-                        true,
-                        false,
-                        vec![codex_route("gpt-5.6", "share-codex")],
-                    ),
-                    agent_layer(
-                        "grok",
-                        true,
-                        true,
-                        vec![codex_route("grok-only", "share-grok")],
-                    ),
-                    agent_layer(
-                        "pi",
-                        false,
-                        false,
-                        vec![codex_route("gpt-5.6", "share-grok")],
-                    ),
+                    agent_layer("codex", vec![codex_route("gpt-5.6", "share-codex")]),
+                    agent_layer("grok", vec![codex_route("grok-only", "share-grok")]),
                 ]),
                 &active_subdomains,
             )
@@ -35234,9 +35032,8 @@ pub(crate) mod tests {
                 .unwrap()
                 .clone()
         };
-        assert!(layer(AgentKey::Grok).strict);
-        assert!(!layer(AgentKey::Pi).enabled);
-        assert!(layer(AgentKey::Agy).enabled && layer(AgentKey::Agy).routes.is_empty());
+        assert_eq!(layer(AgentKey::Grok).routes.len(), 1);
+        assert!(layer(AgentKey::Agy).routes.is_empty());
         let codex_route_id = layer(AgentKey::Codex).routes[0].id.clone();
 
         let user_id = {
@@ -35266,19 +35063,13 @@ pub(crate) mod tests {
         assert_eq!(hit.matched_layer(), "agent");
         assert!(!hit.inherited);
         assert_eq!(hit.route_id, codex_route_id);
-        // A model the Agent layer lacks inherits the default `*`.
-        let inherited = resolve(Some(AgentKey::Codex), "gpt-5.6-mini")
-            .await
-            .unwrap();
-        assert_eq!(inherited.target_share_id, "share-default-wild");
-        assert_eq!(inherited.agent_key, None);
-        assert!(inherited.inherited);
-        assert!(inherited.matched_wildcard);
-        // No Agent: the pre-layer behaviour.
-        let plain = resolve(None, "gpt-5.6").await.unwrap();
-        assert_eq!(plain.target_share_id, "share-default");
-        assert!(!plain.inherited);
-        // Strict layer: its own rules or nothing.
+        // A layer with rules for this protocol never falls back: a model it
+        // lacks misses even though the default layer has `*`.
+        assert!(
+            resolve(Some(AgentKey::Codex), "gpt-5.6-mini")
+                .await
+                .is_none()
+        );
         assert_eq!(
             resolve(Some(AgentKey::Grok), "grok-only")
                 .await
@@ -35287,9 +35078,16 @@ pub(crate) mod tests {
             "share-grok"
         );
         assert!(resolve(Some(AgentKey::Grok), "gpt-5.6").await.is_none());
-        // Disabled layer: its rules are ignored; it behaves like no Agent.
-        let disabled = resolve(Some(AgentKey::Pi), "gpt-5.6").await.unwrap();
-        assert_eq!(disabled.target_share_id, "share-default");
+        // No Agent: the pre-layer behaviour.
+        let plain = resolve(None, "gpt-5.6").await.unwrap();
+        assert_eq!(plain.target_share_id, "share-default");
+        assert!(!plain.inherited);
+        // A layer with no rules inherits the default layer whole.
+        let inherited = resolve(Some(AgentKey::Pi), "gpt-5.6-mini").await.unwrap();
+        assert_eq!(inherited.target_share_id, "share-default-wild");
+        assert_eq!(inherited.agent_key, None);
+        assert!(inherited.inherited);
+        assert!(inherited.matched_wildcard);
         // Lists and passthrough follow the same effective rules.
         assert_eq!(
             store
@@ -35311,19 +35109,24 @@ pub(crate) mod tests {
                 .is_none(),
             "an exact-only layer is not passthrough"
         );
-        assert_eq!(
+        assert!(
             store
-                .agent_layer_settings(&user_id, AgentKey::Grok)
+                .agent_layer_owns_app(&user_id, AgentKey::Grok, "codex")
                 .await
-                .unwrap(),
-            (true, true)
+                .unwrap()
         );
-        assert_eq!(
-            store
-                .agent_layer_settings(&user_id, AgentKey::Agy)
+        assert!(
+            !store
+                .agent_layer_owns_app(&user_id, AgentKey::Grok, "claude")
                 .await
                 .unwrap(),
-            (true, false)
+            "ownership is per protocol"
+        );
+        assert!(
+            !store
+                .agent_layer_owns_app(&user_id, AgentKey::Agy, "codex")
+                .await
+                .unwrap()
         );
 
         // A default-only save (no `agentLayers`) keeps every Agent layer,
@@ -35346,13 +35149,15 @@ pub(crate) mod tests {
             .unwrap();
         assert_eq!(codex_layer.routes.len(), 1);
         assert_eq!(codex_layer.routes[0].id, codex_route_id);
-        assert!(
+        assert_eq!(
             saved
                 .agent_layers
                 .iter()
                 .find(|layer| layer.agent_key == AgentKey::Grok)
                 .unwrap()
-                .strict
+                .routes
+                .len(),
+            1
         );
 
         // The audit event records every layer.
@@ -35372,7 +35177,7 @@ pub(crate) mod tests {
         assert_eq!(layers.len(), AgentKey::ALL.len());
         assert_eq!(layers[1]["agentKey"], "codex");
         assert_eq!(layers[1]["routes"][0]["targetShareId"], "share-codex");
-        assert_eq!(layers[2]["strict"], true);
+        assert_eq!(layers[2]["routes"][0]["requestedModel"], "grok-only");
 
         // Replacing with an empty `agentLayers` resets every layer.
         let saved = store
@@ -35390,7 +35195,7 @@ pub(crate) mod tests {
             saved
                 .agent_layers
                 .iter()
-                .all(|layer| layer.enabled && !layer.strict && layer.routes.is_empty())
+                .all(|layer| layer.routes.is_empty())
         );
         let hit = resolve(Some(AgentKey::Codex), "gpt-5.6").await.unwrap();
         assert_eq!(hit.target_share_id, "share-default-wild");

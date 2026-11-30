@@ -1,12 +1,13 @@
 //! Agent layers on the unified entry point (docs/model-hub-agent-routing-plan.md
-//! §5): the `/agent/<key>` prefix, the declaration header, unknown keys and the
-//! strict-layer 404.
+//! §5): the `/agent/<key>` prefix, the declaration header, fingerprint routing,
+//! unknown keys and the no-fallback 404.
 use super::*;
 use crate::models::UserModelRoutingAgentLayerInput;
 
 impl QueueFixture {
-    /// Default layer `*` → queue-1, Codex layer `*` → queue-0, Grok strict and
-    /// empty.
+    /// Default layer `*` → queue-1, Codex layer `*` → queue-0, pi layer `*` →
+    /// queue-2, Grok layer only an exact `grok-only` → queue-3. The other
+    /// layers are empty.
     async fn with_agent_layers() -> Self {
         let f = Self::new([true; 6], [StatusCode::OK; 6]).await;
         let wildcard = |target: &str| UserModelRouteInput {
@@ -14,6 +15,10 @@ impl QueueFixture {
             requested_model: "*".into(),
             target_share_id: target.into(),
             candidates: Vec::new(),
+        };
+        let layer = |agent_key: &str, routes| UserModelRoutingAgentLayerInput {
+            agent_key: agent_key.into(),
+            routes,
         };
         f.state
             .store
@@ -23,18 +28,15 @@ impl QueueFixture {
                 1,
                 vec![wildcard("queue-1")],
                 Some(vec![
-                    UserModelRoutingAgentLayerInput {
-                        agent_key: "codex".into(),
-                        enabled: true,
-                        strict: false,
-                        routes: vec![wildcard("queue-0")],
-                    },
-                    UserModelRoutingAgentLayerInput {
-                        agent_key: "grok".into(),
-                        enabled: true,
-                        strict: true,
-                        routes: Vec::new(),
-                    },
+                    layer("codex", vec![wildcard("queue-0")]),
+                    layer("pi", vec![wildcard("queue-2")]),
+                    layer(
+                        "grok",
+                        vec![UserModelRouteInput {
+                            requested_model: "grok-only".into(),
+                            ..wildcard("queue-3")
+                        }],
+                    ),
                 ]),
                 &HashSet::new(),
             )
@@ -44,14 +46,21 @@ impl QueueFixture {
     }
 
     async fn send(&self, uri: &str, agent_header: Option<&str>) -> Response {
+        let headers: Vec<(&str, &str)> = agent_header
+            .map(|agent| vec![(crate::agent_detect::AGENT_HEADER, agent)])
+            .unwrap_or_default();
+        self.send_with_headers(uri, &headers).await
+    }
+
+    async fn send_with_headers(&self, uri: &str, extra: &[(&str, &str)]) -> Response {
         let mut builder = Request::builder()
             .method("POST")
             .uri(uri)
             .header("host", format!("api.{}", self.config.tunnel_domain))
             .header("authorization", format!("Bearer {}", self.token))
             .header("content-type", "application/json");
-        if let Some(agent) = agent_header {
-            builder = builder.header(crate::agent_detect::AGENT_HEADER, agent);
+        for (name, value) in extra {
+            builder = builder.header(*name, *value);
         }
         user_model_proxy_handler(
             State(self.state.clone()),
@@ -103,7 +112,7 @@ async fn agent_declaration_header_routes_and_never_reaches_the_upstream() {
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(f.take_seen(), vec![(1, "/v1/responses".to_string(), false)]);
     // A layer with no rules inherits the default layer.
-    let response = f.send("/agent/pi/v1/responses", None).await;
+    let response = f.send("/agent/agy/v1/responses", None).await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(f.take_seen(), vec![(1, "/v1/responses".to_string(), false)]);
 }
@@ -127,9 +136,40 @@ async fn unknown_agent_keys_fail_before_any_forward() {
     assert_eq!(f.counts(), vec![0; 6]);
 }
 
+/// A pi CLI pointed straight at `<entry>/v1` carries no declaration; its
+/// fingerprint picks the pi layer under the default `route` detection mode.
+/// Headers as sent by pi 1.7.0 on Bun (openai SDK 7.59.0), captured locally
+/// against a loopback listener on 2026-11-30.
 #[tokio::test]
-async fn strict_agent_layer_without_a_rule_is_a_404_naming_the_layer() {
+async fn pi_fingerprint_routes_to_the_pi_layer_by_default() {
     let f = QueueFixture::with_agent_layers().await;
+    assert_eq!(
+        f.state.store.agent_detect.mode(),
+        crate::agent_detect::policy::DetectionMode::Route
+    );
+    let response = f
+        .send_with_headers(
+            "/v1/chat/completions",
+            &[
+                ("user-agent", "pi/1.7.0 (linux; bun/1.4.4; x64)"),
+                ("x-stainless-lang", "js"),
+                ("x-stainless-runtime", "node"),
+                ("x-stainless-package-version", "7.59.0"),
+            ],
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        f.take_seen(),
+        vec![(2, "/v1/chat/completions".to_string(), false)]
+    );
+}
+
+#[tokio::test]
+async fn agent_layer_with_rules_never_falls_back_to_the_default_layer() {
+    let f = QueueFixture::with_agent_layers().await;
+    // Grok has a codex rule, just not for this model: the default `*` is not
+    // consulted.
     let (status, json) = error_json(f.send("/agent/grok/v1/responses", None).await).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(json["code"], "user_model_route_not_configured");

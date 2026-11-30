@@ -670,7 +670,7 @@ Server 通过签名接口 `POST /v1/share-request-logs/batch-sync` 上送同一 
 | `revision` / `updatedAt` | 用户 profile 的乐观并发版本与最后修改时间 |
 | `routes[]` | 当前映射（精确或 `*` 全量）及稳定 route ID / 时间戳 |
 | `eligibleShares[]` | 当前用户可选的 Owner、有效 ShareTo 或 Free Share，以及其已开启 App、直连 URL 和在线状态 |
-| `agentLayers[]` | 固定 6 项、按 `claude-code`、`codex`、`grok`、`agy`、`opencode`、`pi` 排序的 Agent 层：`{agentKey, enabled, strict, routes[]}`。顶层 `routes[]` 始终只是默认层；旧客户端忽略此字段即保持原语义 |
+| `agentLayers[]` | 固定 6 项、按 `claude-code`、`codex`、`grok`、`agy`、`opencode`、`pi` 排序的 Agent 层：`{agentKey, routes[]}`。顶层 `routes[]` 始终只是默认层；旧客户端忽略此字段即保持原语义 |
 | `agentDetection` | `{mode, ruleset}`：Owner 全局识别模式（`off` / `observe` / `route`）与当前指纹规则集版本 |
 | `agentCapture` | 仅当 Owner 采集会话覆盖当前用户时出现，`{until}` 为采集结束时间（见 9.6） |
 
@@ -680,9 +680,9 @@ Clients「我的－路由」的默认出口采用穿梭框（Transfer）：左�
 
 `PUT` body 是 `{ expectedRevision, routes }`，整组 routes 在一个 Immediate 事务中原子替换；revision 不匹配返回 `409 model_routing_revision_conflict`，不会部分保存。最多 100 条。映射键固定为 `(appType, requestedModel)`，其中 `appType` 只允许 `claude | codex | gemini`，模型名 trim 后长度为 1–200、禁止控制字符并按 Unicode 字符串精确区分大小写。同一键只能指向一个 Share。
 
-**Agent 层**——`PUT` body 可选携带 `agentLayers: [{agentKey, enabled, strict, routes}]`。携带时整体替换全部 Agent 层（每个 `agentKey` 至多出现一次，未出现的 Agent 视为启用、非严格、无规则），与默认层在同一事务内保存；不携带时只替换默认层，Agent 层的规则、route ID 与熔断状态原样保留。每层规则沿用默认层的键、校验和 `*` 语义，每层最多 100 条，所有层合计最多 500 条。未知或重复的 `agentKey` 返回 `400 model_routing_agent_invalid` `{agentKey}`，超过上限返回 `400 model_routing_layer_limit` `{agentKey, limit}`（合计超限时 `agentKey` 为 null）。审计快照在存在 Agent 层时记录 `{routes, agentLayers}`，否则仍是旧的 routes 数组。
+**Agent 层**——`PUT` body 可选携带 `agentLayers: [{agentKey, routes}]`。携带时整体替换全部 Agent 层（每个 `agentKey` 至多出现一次，未出现的 Agent 视为无规则；层对象带其他字段（如旧版的 `enabled`、`strict`）返回 400），与默认层在同一事务内保存；不携带时只替换默认层，Agent 层的规则、route ID 与熔断状态原样保留。每层规则沿用默认层的键、校验和 `*` 语义，每层最多 100 条，所有层合计最多 500 条。未知或重复的 `agentKey` 返回 `400 model_routing_agent_invalid` `{agentKey}`，超过上限返回 `400 model_routing_layer_limit` `{agentKey, limit}`（合计超限时 `agentKey` 为 null）。审计快照在存在 Agent 层时记录 `{routes, agentLayers}`，否则仍是旧的 routes 数组。
 
-`POST /v1/me/model-routing/resolve` 是只读演练：body `{agentKey?, appType, model}`，按 9.2 的同一套分层规则返回 `{agentKey, appType, model, revision, layerEnabled, strict, matched, matchedLayer, inherited, routeId, ruleModel, matchedWildcard, candidates[], error}`。`candidates[]` 给出每个目标的 `position` 与 `status`（`eligible` / `offline` / `circuit_open` / `missing` / `app_unavailable` / `unauthorized`）；未命中时 `error` 为对应 9.3 错误（如 `user_model_route_not_configured`）。它不转发、不登记最近结果、不领取半开探测，也不触发 fail-closed 错误。`POST /v1/me/model-routing/test` 可选携带 `agentKey`，测试该 Agent 请求实际命中的规则，响应附 `agentKey`、`matchedLayer`、`inherited`。
+`POST /v1/me/model-routing/resolve` 是只读演练：body `{agentKey?, appType, model}`，按 9.2 的同一套分层规则返回 `{agentKey, appType, model, revision, strict, matched, matchedLayer, inherited, routeId, ruleModel, matchedWildcard, candidates[], error}`，`strict` 为 true 表示该 Agent 层在此协议下有自己的规则、不使用默认层。`candidates[]` 给出每个目标的 `position` 与 `status`（`eligible` / `offline` / `circuit_open` / `missing` / `app_unavailable` / `unauthorized`）；未命中时 `error` 为对应 9.3 错误（如 `user_model_route_not_configured`）。它不转发、不登记最近结果、不领取半开探测，也不触发 fail-closed 错误。`POST /v1/me/model-routing/test` 可选携带 `agentKey`，测试该 Agent 请求实际命中的规则，响应附 `agentKey`、`matchedLayer`、`inherited`。
 
 `requestedModel` 另接受保留值 `*`，表示该 `appType` 下**用户显式声明的全量路由**：任何未被精确映射命中的模型名都转发到该 Share。每个 `appType` 至多一条 `*`（由 `(appType, requestedModel)` 唯一键天然保证），`*` 与精确映射共用同一份 100 条上限。除恰好等于 `*` 外，`requestedModel` 不得包含 `*` 字符——`gpt-*`、`*-turbo`、`a*b` 一律返回 `400 user_model_route_model_pattern_unsupported`。Router 不提供前缀、后缀、通配段或正则匹配，`*` 是全量路由的唯一表示法。每次有效替换保存完整审计快照，并按用户只保留最近 100 个 revision，避免控制面反复保存造成无界存储增长。
 
@@ -726,14 +726,12 @@ Share 直连 Host 的公开模型 API 与模型列表也提供无 Cookie 的 Bea
 
 前缀与声明头总是参与选层；指纹只有在 Owner 模式为 `route` 时才参与选层，`observe` 模式只记录到实时路径（`observed: true`），不改变选路。
 
-Router 先从协议路径确定 App，再用 `(user_id, agent, app, requested model)` 在单次查询内按固定优先级取唯一目标：
+Router 先从协议路径确定 App，再用 `(user_id, agent, app, requested model)` 在单次查询内取唯一目标。先按协议选层，层规则是固定的，没有开关：
 
-1. 该 Agent 层中 `requested_model` 精确相等的映射；
-2. 该 Agent 层的 `*` 全量路由；
-3. 默认层中 `requested_model` 精确相等的映射；
-4. 默认层该 App 的 `*` 全量路由。
+- 该 Agent 层在此 App 下有任意规则：只用本层规则，不回退默认层；
+- 该 Agent 层在此 App 下没有规则，或未识别 Agent：使用默认层。
 
-未识别 Agent、或 Agent 层已停用（`enabled=false`）时只有第 3、4 级。Agent 层开启严格模式（`strict=true`）时只有第 1、2 级，未命中直接返回 404 且 `details.strict` 为 true。命中第 3、4 级的 Agent 请求记为继承（`inherited`）。
+选定的层内按 `requested_model` 精确相等的映射优先，其次是该 App 的 `*` 全量路由。Agent 层有规则却未命中时直接返回 404 且 `details.strict` 为 true。Agent 请求使用默认层时记为继承（`inherited`）。
 
 优先级是静态的、一次查询即定终局的确定性选路，不是失败后的回退：高一级命中时低级不参与，未命中时也不存在“先试再退”的过程。各级都没有映射直接失败。
 
@@ -749,7 +747,7 @@ Router 先从协议路径确定 App，再用 `(user_id, agent, app, requested mo
 
 实时 metrics 可选导出 `modelRouteFailoverTotal` 与 `modelRouteFailoverWindowCount`；后者为实例内最近约 10 分钟的一秒桶有界窗口。计数表示可切换失败后实际开始的下一次上游转发；资格失效、模型禁用、熔断或离线跳过不增加计数。它不保证备选成功，continuedSearch 仍独立表示继续搜索事实。窗口达到 20 次产生 Router Owner 聚合告警（15 分钟防抖），不含用户/Share/模型；恢复仅表示滚动窗口低于阈值。历史 metrics 没有该字段，显示未知，不补 0，不变更 metrics schema。
 
-模型列表分两种模式，取决于该用户在该 App 下的路由配置形态。这里的“配置形态”指该请求所属 Agent 的**有效规则集**：未识别或层已停用时为默认层；严格层只含本层规则；本层有 `*` 时只含本层规则（它压过全部默认规则）；否则为本层精确规则、未被本层同名规则覆盖的默认精确规则和默认 `*`。
+模型列表分两种模式，取决于该用户在该 App 下的路由配置形态。这里的“配置形态”指该请求所属 Agent 的**有效规则集**：该 Agent 层在此 App 下有任意规则时只含本层规则；否则（含未识别 Agent）为默认层该 App 下的全部规则。
 
 **透传模式**——当该 App 下**有且仅有**一条 `*` 全量路由（没有任何精确路由），且该目标 Share 通过与上一段**完全相同**的实时校验时，这个入口在该 App 上就是目标 Share 的纯转发层。此时模型列表请求按推理请求同样的方式改写 Host 并交给 `proxy_handler`，由目标 Share 返回其真实 catalog，Router 不解析、不重排、不合成 envelope。客户端因此拿到与直连该 Share 完全一致的响应，包括供应商自有字段。目标 Share 离线或隧道重连时，返回的错误也与直连该 Share 时一致。
 
@@ -784,7 +782,7 @@ Router 先从协议路径确定 App，再用 `(user_id, agent, app, requested mo
 | 400 | `user_model_route_model_pattern_unsupported` | 配置的模型名含 `*` 但不等于 `*`；Router 不支持模式匹配 |
 | 404 | `user_model_route_agent_unknown` | 路径前缀 `/agent/<key>` 的 key 不是已知 Agent；`details` 为 `{agentKey, source: "path"}` |
 | 400 | `user_model_route_agent_unknown` | 声明头 `x-cc-switch-agent` 的值不是已知 Agent；`details` 为 `{agentKey, source: "header"}` |
-| 404 | `user_model_route_not_configured` | 按 9.2 的分层顺序都没有映射。`details` 含 `appType`、`requestedModel`；按 Agent 层选路时另含 `agentKey` 与 `strict`（严格层未命中时为 true） |
+| 404 | `user_model_route_not_configured` | 按 9.2 的分层顺序都没有映射。`details` 含 `appType`、`requestedModel`；按 Agent 层选路时另含 `agentKey` 与 `strict`（该 Agent 层在此协议下有规则却未命中时为 true） |
 | 403 | `share_requested_model_blocked` | 队列中所有未失效目标都禁用了该模型，且没有离线或熔断的目标 |
 | 403 | `user_model_route_unauthorized` | 首选的用户权限已失效，且所有备选也都失效；只要有一个目标仍有资格就不返回该错误 |
 | 409 | `user_model_route_app_unavailable` | 首选不再绑定或开启该 App，且所有备选也都失效 |

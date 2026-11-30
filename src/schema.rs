@@ -486,6 +486,10 @@ const MIGRATIONS: &[(i64, &str)] = &[
         include_str!("../schema/0139_model_hub_agent_layers.sql"),
     ),
     (140, include_str!("../schema/0140_market_vouchers.sql")),
+    (
+        141,
+        include_str!("../schema/0141_model_hub_agent_route_default.sql"),
+    ),
 ];
 
 pub fn apply(conn: &Connection) -> Result<(), AppError> {
@@ -6842,5 +6846,35 @@ mod tests {
             )
             .unwrap();
         assert_eq!(left, 0);
+    }
+
+    #[test]
+    fn migration_141_turns_on_fingerprint_routing_only_for_the_untouched_default() {
+        let read = |conn: &Connection| {
+            conn.query_row(
+                "SELECT detection_mode, version FROM model_hub_agent_policy WHERE id = 1",
+                [],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+            )
+            .unwrap()
+        };
+        let conn = memory_connection();
+        install_schema_through(&conn, 140);
+        assert_eq!(read(&conn), ("observe".into(), 1));
+        upgrade_schema_through(&conn, 141);
+        assert_eq!(read(&conn), ("route".into(), 2));
+
+        // An Owner who already chose a mode keeps it, even if it is observe.
+        let conn = memory_connection();
+        install_schema_through(&conn, 140);
+        conn.execute(
+            "UPDATE model_hub_agent_policy
+             SET version = 3, detection_mode = 'observe', updated_by = 'admin-1'
+             WHERE id = 1",
+            [],
+        )
+        .unwrap();
+        upgrade_schema_through(&conn, 141);
+        assert_eq!(read(&conn), ("observe".into(), 3));
     }
 }

@@ -699,18 +699,15 @@ export type UserModelRoutingResponse = {
 /** Which layer a rule came from: the Agent's own layer or the default one. */
 export type ModelRoutingMatchedLayer = "agent" | "default";
 
+/** A protocol with any rule here uses only this layer's rules; one with none
+ * inherits the default layer. There are no per-layer switches. */
 export type UserModelRoutingAgentLayer = {
   agentKey: AgentKey;
-  enabled: boolean;
-  /** Strict: never inherit the default layer when this layer has no match. */
-  strict: boolean;
   routes: UserModelRoute[];
 };
 
 export type UserModelRoutingAgentLayerInput = {
   agentKey: AgentKey;
-  enabled: boolean;
-  strict: boolean;
   routes: UserModelRouteInput[];
 };
 
@@ -752,7 +749,7 @@ export type ModelRoutingResolveResponse = {
   appType: ModelRoutingApp;
   model: string;
   revision: number;
-  layerEnabled: boolean;
+  /** The Agent layer has its own rules for this protocol, so the default layer is skipped. */
   strict: boolean;
   matched: boolean;
   matchedLayer: ModelRoutingMatchedLayer | null;

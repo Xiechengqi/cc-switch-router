@@ -4,7 +4,7 @@
 // h-9 controls, slate-100 chips with a sky-100/sky-800 selected fill, plain
 // uppercase headings, no pills and no blue button fills.
 import { Button } from "@heroui/react";
-import { ArrowUpRight, ChevronDown, CircleDot, Copy } from "lucide-react";
+import { ArrowUpRight, ChevronDown, Copy } from "lucide-react";
 import * as React from "react";
 import { agentAccessSnippets, type AgentAccessNote, type AgentAccessSnippet } from "@/lib/agent-access";
 import type { MessageKey } from "@/lib/i18n";
@@ -16,7 +16,6 @@ import {
   type DraftAgentLayer,
   type DraftModelRoute,
   type ModelRoutingLayer,
-  type ModelRoutingLayerSetting,
 } from "@/lib/model-routing";
 import type { AgentKey, DetectionMode, UserModelRoutingShare } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -67,18 +66,16 @@ export function ModelHubLayerTabs({ value, onChange, defaultCount, layers, recen
         const agent = layer === DEFAULT_MODEL_ROUTING_LAYER ? null : layers.find(item => item.agentKey === layer);
         const count = layer === DEFAULT_MODEL_ROUTING_LAYER ? defaultCount : agent?.routes.length || 0;
         const recentCount = layer === DEFAULT_MODEL_ROUTING_LAYER ? 0 : recent[layer] || 0;
-        const off = !!agent && !agent.enabled;
         const name = modelHubLayerName(layer, t);
         return (
           <button key={layer} id={modelHubLayerTabId(layer)} type="button" role="tab" aria-selected={on}
             tabIndex={on ? 0 : -1} ref={node => { if (node) refs.current.set(layer, node); else refs.current.delete(layer); }}
-            title={[name, off ? t("modelHub.agent.layer.disabled") : "", recentCount ? t("modelHub.agent.layer.recent", { count: recentCount }) : ""]
+            title={[name, recentCount ? t("modelHub.agent.layer.recent", { count: recentCount }) : ""]
               .filter(Boolean).join(" · ")}
-            className={cn(chip(on), off && !on && "text-slate-400")}
+            className={chip(on)}
             onClick={() => onChange(layer)} onKeyDown={event => move(event, index)}>
             <span className="whitespace-nowrap">{name}</span>
             {count ? <span className={cn("tabular-nums", on ? "text-sky-600" : "text-slate-400")}>{count}</span> : null}
-            {off ? <span className="sr-only">{t("modelHub.agent.layer.disabled")}</span> : null}
             {recentCount ? <span className={cn("inline-flex items-center gap-1 text-[11px] tabular-nums", on ? "text-sky-700" : "text-slate-500")}>
               <span className="size-1.5 shrink-0 rounded-full bg-sky-500" aria-hidden />
               <span aria-hidden>{recentCount}</span>
@@ -92,36 +89,23 @@ export function ModelHubLayerTabs({ value, onChange, defaultCount, layers, recen
 }
 
 /** 启用 / 只用本层规则 for one Agent layer, plus what its state means. */
-export function ModelHubAgentToolbar({ layer, protocols, detectionMode, disabled, onSetting, t }: {
+/** The layer rule is fixed, so this only explains it: a protocol with rules
+ * here uses only them; one without inherits the default layer. */
+export function ModelHubAgentToolbar({ layer, protocols, detectionMode, t }: {
   layer: DraftAgentLayer;
   /** Translated names of the protocols this Agent speaks. */
   protocols: string[];
   detectionMode: DetectionMode | null;
-  disabled: boolean;
-  onSetting: (setting: ModelRoutingLayerSetting, value: boolean) => void;
   t: Translate;
 }) {
   const agent = AGENT_DISPLAY_NAMES[layer.agentKey];
-  const toggle = (setting: ModelRoutingLayerSetting, label: MessageKey, title: MessageKey) => {
-    const on = layer[setting];
-    return (
-      <button type="button" aria-pressed={on} disabled={disabled} title={t(title, { agent })} className={chip(on)}
-        onClick={() => onSetting(setting, !on)}>
-        <CircleDot className={cn("h-3.5 w-3.5", on ? "text-sky-600" : "text-slate-400")} aria-hidden />
-        <span className="whitespace-nowrap">{t(label)}</span>
-      </button>
-    );
-  };
   return (
     <div className="grid min-w-0 gap-1.5">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <h3 className={heading}>{t("modelHub.agent.toolbar.heading", { agent })}</h3>
-        {toggle("enabled", "modelHub.agent.toolbar.enabled", "modelHub.agent.toolbar.enabledTitle")}
-        {toggle("strict", "modelHub.agent.toolbar.strict", "modelHub.agent.toolbar.strictTitle")}
         <p className="min-w-0 text-xs text-slate-500">{t("modelHub.agent.toolbar.protocols", { agent, protocols: protocols.join(t("modelHub.agent.toolbar.protocolSeparator")) })}</p>
       </div>
-      {!layer.enabled ? <p role="status" className="text-xs text-slate-500">{t("modelHub.agent.toolbar.disabledNote", { agent })}</p>
-        : layer.strict ? <p role="status" className="text-xs text-amber-700">{t("modelHub.agent.toolbar.strictNote", { agent })}</p> : null}
+      <p className="text-xs text-slate-500">{t("modelHub.agent.toolbar.ruleNote", { agent })}</p>
       {detectionMode && detectionMode !== "route" ? <p className="text-xs text-slate-500">
         {t(detectionMode === "off" ? "modelHub.agent.detection.off" : "modelHub.agent.detection.observe")}
       </p> : null}
@@ -129,13 +113,13 @@ export function ModelHubAgentToolbar({ layer, protocols, detectionMode, disabled
   );
 }
 
-/** Shown in an Agent layer whose current protocol has no rules of its own. */
-export function ModelHubLayerEmpty({ agentKey, rejects, t }: { agentKey: AgentKey; rejects: boolean; t: Translate }) {
+/** Shown in an Agent layer whose current protocol has no rules of its own,
+ * so it inherits the default layer. */
+export function ModelHubLayerEmpty({ agentKey, t }: { agentKey: AgentKey; t: Translate }) {
   const agent = AGENT_DISPLAY_NAMES[agentKey];
   return (
     <div className="rounded-md border border-dashed border-slate-200 px-4 py-10 text-center text-sm text-slate-500">
-      <p>{t(rejects ? "modelHub.agent.empty.strict" : "modelHub.agent.empty.inherit", { agent })}</p>
-      {rejects ? <p className="mt-1 text-xs text-amber-700">{t("modelHub.agent.empty.strictHint")}</p> : null}
+      <p>{t("modelHub.agent.empty.inherit", { agent })}</p>
     </div>
   );
 }

@@ -170,8 +170,7 @@ function ResolveResult({ result, profile, t }: { result: ModelRoutingResolveResp
     </p>
     <ul className="grid gap-1 text-xs text-slate-500">
       <li>{result.agentKey ? AGENT_DISPLAY_NAMES[result.agentKey] : t("modelHub.agent.test.noAgent")} · {t("modelHub.test.revision", { revision: result.revision })}</li>
-      {result.agentKey && !result.layerEnabled ? <li>{t("modelHub.agent.resolve.layerDisabled")}</li> : null}
-      {result.agentKey && result.layerEnabled && result.strict ? <li>{t("modelHub.agent.resolve.strict")}</li> : null}
+      {result.agentKey && result.strict ? <li>{t("modelHub.agent.resolve.strict")}</li> : null}
       {result.inherited ? <li>{t("modelHub.agent.resolve.inherited")}</li> : null}
     </ul>
     {result.error ? <p className="text-sm text-danger">{errorKey ? t(errorKey) : result.error.message || result.error.code}</p> : null}

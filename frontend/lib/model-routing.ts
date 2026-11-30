@@ -914,30 +914,27 @@ export function layerProtocols(layer: ModelRoutingLayer): readonly ModelRoutingP
 
 export type DraftAgentLayer = {
   agentKey: AgentKey;
-  enabled: boolean;
-  strict: boolean;
   routes: DraftModelRoute[];
 };
 
 /** Shape shared by saved layers, drafts and save inputs. */
 type AgentLayerLike<T extends UserModelRouteInput> = {
-  agentKey: AgentKey; enabled: boolean; strict: boolean; routes: T[];
+  agentKey: AgentKey; routes: T[];
 };
 
 function emptyAgentLayer(agentKey: AgentKey): DraftAgentLayer {
-  return { agentKey, enabled: true, strict: false, routes: [] };
+  return { agentKey, routes: [] };
 }
 
 /** Saved layers as drafts, always in AGENT_KEYS order; null when the Router has
- * no layer support. A missing or unknown entry falls back to the PUT default
- * (enabled, non-strict, no rules). */
+ * no layer support. A missing or unknown entry is an empty layer. */
 export function draftAgentLayers(profile: Pick<UserModelRoutingResponse, "agentLayers">): DraftAgentLayer[] | null {
   if (!profile.agentLayers) return null;
   return AGENT_KEYS.map(agentKey => {
     const saved = profile.agentLayers!.find(layer => layer.agentKey === agentKey);
     if (!saved) return emptyAgentLayer(agentKey);
     return {
-      agentKey, enabled: saved.enabled !== false, strict: saved.strict === true,
+      agentKey,
       routes: (saved.routes || []).map(route => ({
         clientId: route.id, appType: route.appType, requestedModel: route.requestedModel,
         targetShareId: route.targetShareId, candidates: route.candidates || [],
@@ -952,8 +949,8 @@ export function canonicalAgentLayers<T extends UserModelRouteInput>(
   return AGENT_KEYS.map(agentKey => {
     const layer = layers.find(item => item.agentKey === agentKey);
     return layer
-      ? { agentKey, enabled: layer.enabled, strict: layer.strict, routes: canonicalModelRoutes(layer.routes) }
-      : { agentKey, enabled: true, strict: false, routes: [] };
+      ? { agentKey, routes: canonicalModelRoutes(layer.routes) }
+      : { agentKey, routes: [] };
   });
 }
 
@@ -1007,10 +1004,7 @@ export function validateModelRoutingLayers(
   return null;
 }
 
-export type ModelRoutingLayerSetting = "enabled" | "strict";
-export type ModelRoutingLayerChange =
-  | { layer: ModelRoutingLayer; key: string; type: "route"; change: ModelRouteChange }
-  | { layer: AgentKey; key: string; type: "setting"; setting: ModelRoutingLayerSetting; before: boolean; after: boolean };
+export type ModelRoutingLayerChange = { layer: ModelRoutingLayer; key: string; change: ModelRouteChange };
 
 /** Pending changes across all layers, each labelled with its layer. Route
  * changes keep their per-layer `changeId` for `restore_change`. */
@@ -1019,19 +1013,14 @@ export function diffModelRoutingLayers(
   draft: { routes: DraftModelRoute[]; agentLayers: DraftAgentLayer[] | null },
 ): ModelRoutingLayerChange[] {
   const changes: ModelRoutingLayerChange[] = diffModelRoutes(saved.routes, draft.routes).map(change => ({
-    layer: DEFAULT_MODEL_ROUTING_LAYER, key: `default:${change.changeId}`, type: "route", change,
+    layer: DEFAULT_MODEL_ROUTING_LAYER, key: `default:${change.changeId}`, change,
   }));
   if (!draft.agentLayers) return changes;
   for (const agentKey of AGENT_KEYS) {
     const before = agentLayerFor(saved.agentLayers, agentKey) || emptyAgentLayer(agentKey);
     const after = agentLayerFor(draft.agentLayers, agentKey) || emptyAgentLayer(agentKey);
-    for (const setting of ["enabled", "strict"] as const) {
-      if (before[setting] !== after[setting]) {
-        changes.push({ layer: agentKey, key: `${agentKey}:${setting}`, type: "setting", setting, before: before[setting], after: after[setting] });
-      }
-    }
     for (const change of diffModelRoutes(before.routes, after.routes)) {
-      changes.push({ layer: agentKey, key: `${agentKey}:${change.changeId}`, type: "route", change });
+      changes.push({ layer: agentKey, key: `${agentKey}:${change.changeId}`, change });
     }
   }
   return changes;
@@ -1041,13 +1030,11 @@ export type EffectiveModelRoute<T extends UserModelRouteInput> = { route: T; lay
 
 /**
  * The rules that can match a request for (layer, appType). Must match the
- * Router exactly (plan §5.4 item 5):
- * - default layer, or a disabled Agent layer: default rules only;
- * - strict: Agent rules only;
- * - the Agent layer has `*` for this protocol: Agent rules only;
- * - otherwise Agent exact ∪ default exact not overridden by a same-name Agent
- *   exact ∪ default `*`.
- * The disabled check runs before strict, like the Router.
+ * Router exactly (plan §5.4 item 5). The rule is fixed per protocol:
+ * - default layer: default rules only;
+ * - an Agent layer with any rule for this protocol: its own rules only, never
+ *   the default layer;
+ * - an Agent layer with no rule for it: the whole default layer.
  */
 export function effectiveModelRoutes<T extends UserModelRouteInput>(
   defaultRoutes: T[],
@@ -1058,15 +1045,8 @@ export function effectiveModelRoutes<T extends UserModelRouteInput>(
   const defaults = forApp(defaultRoutes);
   const asDefault = (route: T): EffectiveModelRoute<T> => ({ route, layer: "default" });
   const asAgent = (route: T): EffectiveModelRoute<T> => ({ route, layer: "agent" });
-  if (!agentLayer || !agentLayer.enabled) return defaults.map(asDefault);
-  const own = forApp(agentLayer.routes);
-  if (agentLayer.strict || own.some(route => isWildcardModel(route.requestedModel))) return own.map(asAgent);
-  const ownModels = new Set(own.map(route => route.requestedModel.trim()));
-  return [
-    ...own.map(asAgent),
-    ...defaults.filter(route => !isWildcardModel(route.requestedModel) && !ownModels.has(route.requestedModel.trim())).map(asDefault),
-    ...defaults.filter(route => isWildcardModel(route.requestedModel)).map(asDefault),
-  ];
+  const own = agentLayer ? forApp(agentLayer.routes) : [];
+  return own.length ? own.map(asAgent) : defaults.map(asDefault);
 }
 
 /** Default-layer rules an Agent layer inherits for one protocol. The default
@@ -1091,7 +1071,7 @@ export function modelRoutingErrorMessageKey(
     case "user_model_route_agent_unknown":
       return details?.source === "header" ? "modelHub.agent.error.agentUnknownHeader" : "modelHub.agent.error.agentUnknownPath";
     case "user_model_route_not_configured":
-      return details?.strict === true ? "modelHub.agent.error.strictNotConfigured" : null;
+      return details?.strict === true ? "modelHub.agent.error.layerNotConfigured" : null;
     case "model_routing_agent_invalid":
       return "modelHub.agent.error.agentInvalid";
     case "model_routing_layer_limit":

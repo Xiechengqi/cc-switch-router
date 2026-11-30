@@ -9,7 +9,7 @@ import {
   type DraftModelRoute, type ModelRouteValidationError,
   DEFAULT_MODEL_ROUTING_LAYER, MAX_TOTAL_MODEL_ROUTES, agentLayerFor, canonicalAgentLayers, draftAgentLayers,
   layerModelRoutes, replaceAgentLayer, totalModelRouteCount, validateModelRoutingLayers,
-  type DraftAgentLayer, type ModelRoutingLayer, type ModelRoutingLayerSetting,
+  type DraftAgentLayer, type ModelRoutingLayer,
 } from "@/lib/model-routing";
 
 type Services = {
@@ -62,7 +62,6 @@ export function routingDraftIsDirty(
   if (!state.profile) return false;
   if (JSON.stringify(canonicalModelRoutes(state.routes)) !== JSON.stringify(canonicalModelRoutes(state.profile.routes))) return true;
   const saved = draftAgentLayers(state.profile);
-  // Layer drafts include enabled/strict, so toggling either one is a change.
   return !!state.agentLayers && !!saved
     && JSON.stringify(canonicalAgentLayers(state.agentLayers)) !== JSON.stringify(canonicalAgentLayers(saved));
 }
@@ -295,15 +294,6 @@ export class ModelRoutingSession {
         commandError: result.error?.code || null, error: "", validation: null,
       });
     return result;
-  };
-  /** Toggles an Agent layer's `enabled` or `strict` draft value. */
-  setLayerSetting = (agentKey: AgentKey, setting: ModelRoutingLayerSetting, value: boolean) => {
-    const { profile, agentLayers } = this.state;
-    if (!this.active || !this.visible || !profile || !agentLayers || this.state.busy || this.state.loading) return;
-    this.patch({
-      agentLayers: replaceAgentLayer(agentLayers, agentKey, layer => ({ ...layer, [setting]: value })),
-      commandError: null, error: "", validation: null,
-    });
   };
   setShowToken = (value: boolean | ((value: boolean) => boolean)) => {
     if (!this.active || !this.visible || !this.state.rawToken) return;
