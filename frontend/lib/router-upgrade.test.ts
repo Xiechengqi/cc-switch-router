@@ -68,3 +68,12 @@ test("the progress panel uses the dashboard's h-9 controls", () => {
   const panel = read("../components/settings/upgrade-progress-panel.tsx");
   assert.doesNotMatch(panel, /min-h-11/);
 });
+
+test("the upgrade log keeps a fixed height instead of sharing the panel's", () => {
+  const panel = read("../components/settings/upgrade-progress-panel.tsx");
+  const css = read("../app/globals.css");
+  assert.match(panel, /role="log"[\s\S]*?className="upgrade-progress-log [^"]*shrink-0[^"]*overflow-y-auto/);
+  assert.doesNotMatch(panel, /minmax\(0,1fr\)/);
+  assert.match(css, /\.upgrade-progress-log \{ height: var\(--size-upgrade-log\); \}/);
+  assert.match(css, /\.upgrade-progress-log \{ height: var\(--size-upgrade-log-wide\); \}/);
+});

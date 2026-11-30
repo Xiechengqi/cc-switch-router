@@ -7,9 +7,11 @@
  * pre-emit critique: P5 H5 E4 S5 R5 V4
  * states: default · hover · focus · active · disabled · loading · error · success
  */
-.upgrade-progress-panel { height: var(--size-upgrade-panel); }
+/* The log keeps one height whatever the header hint, download bar or footer
+ * error shows, so lines never jump while the upgrade runs. */
+.upgrade-progress-log { height: var(--size-upgrade-log); }
 @media (min-width: 40rem) {
-  .upgrade-progress-panel { height: var(--size-upgrade-panel-wide); }
+  .upgrade-progress-log { height: var(--size-upgrade-log-wide); }
 }
 .upgrade-download-progress {
   display: block;

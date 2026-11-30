@@ -74,7 +74,7 @@ export function UpgradeProgressPanel({ task, creating, cancelling, reconnecting,
 
   return (
     <section aria-labelledby={titleId} aria-describedby={descriptionId}
-      className="upgrade-progress-panel grid min-w-0 grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden rounded-lg border border-border bg-card text-card-foreground">
+      className="flex min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-card text-card-foreground">
       <div className="min-w-0 border-b border-border px-4 py-3">
         <div className="flex min-w-0 items-center gap-2">
           <Icon aria-hidden="true" className={`h-4 w-4 shrink-0 ${!terminal && !disconnected ? "animate-spin motion-reduce:animate-none" : ""} ${failed ? "text-destructive" : task?.status === "success" ? "text-[var(--color-upgrade-positive)]" : "text-muted-foreground"}`} />
@@ -98,7 +98,7 @@ export function UpgradeProgressPanel({ task, creating, cancelling, reconnecting,
           following.current = element.scrollHeight - element.scrollTop - element.clientHeight < 40;
           setAtBottom(following.current);
         }}
-        className="min-h-0 min-w-0 overflow-y-auto overscroll-contain bg-muted/25 px-4 py-3 font-mono text-xs leading-6 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
+        className="upgrade-progress-log min-w-0 shrink-0 overflow-y-auto overscroll-contain bg-muted/25 px-4 py-3 font-mono text-xs leading-6 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
         {task?.logsTruncated ? <p className="text-muted-foreground">{t("version.upgradeLogsTruncated")}</p> : null}
         {task?.logs.length ? task.logs.map((line) => (
           <div key={line.seq} className="flex min-w-0 items-start gap-3">
