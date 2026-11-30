@@ -7508,6 +7508,7 @@ impl AppStore {
                 expires_at: None,
                 is_admin: false,
                 can_audit_client_market: false,
+                can_manage_finance: false,
             });
         };
 
@@ -7541,6 +7542,7 @@ impl AppStore {
             expires_at: Some(session.access_expires_at),
             is_admin: false,
             can_audit_client_market: false,
+            can_manage_finance: false,
         })
     }
 

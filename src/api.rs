@@ -314,6 +314,7 @@ pub fn router(state: ServerState) -> Router {
         .merge(crate::market_wallet_transfers::router())
         .merge(crate::market_earning_conversions::router())
         .merge(crate::market_c2c::router())
+        .merge(crate::market_vouchers::router())
         .merge(crate::market_security::router())
         .merge(crate::market_risk::router())
         .merge(crate::market_platform_contracts::router())
@@ -3770,7 +3771,9 @@ async fn session_me(
     };
     if let Some(user) = response.user.as_ref() {
         response.is_admin = state.dynamic.read().await.is_admin(&user.email);
-        response.can_audit_client_market = is_finance_owner(&state.config, &user.email);
+        let finance_owner = is_finance_owner(&state.config, &user.email);
+        response.can_audit_client_market = finance_owner;
+        response.can_manage_finance = finance_owner;
     }
     Ok(Json(response))
 }
@@ -8054,6 +8057,7 @@ fn dev_session_status() -> SessionStatusResponse {
         expires_at: Some(session.access_expires_at),
         is_admin: true,
         can_audit_client_market: true,
+        can_manage_finance: false,
     }
 }
 

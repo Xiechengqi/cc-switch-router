@@ -135,6 +135,7 @@ impl AppStore {
             expires_at: Some(current.access_expires_at),
             is_admin: false,
             can_audit_client_market: false,
+            can_manage_finance: false,
         })
     }
 }

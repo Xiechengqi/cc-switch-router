@@ -485,6 +485,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
         139,
         include_str!("../schema/0139_model_hub_agent_layers.sql"),
     ),
+    (140, include_str!("../schema/0140_market_vouchers.sql")),
 ];
 
 pub fn apply(conn: &Connection) -> Result<(), AppError> {
@@ -1117,7 +1118,8 @@ mod tests {
     // Migration 136 adds the per-window Share value quota breakdown table.
     // Migrations 137–139 add the Agent detection policy, three capture audit
     // tables and the per-Agent routing layer settings.
-    const CURRENT_SCHEMA_TABLE_COUNT: i64 = 305;
+    // Migration 140 adds voucher inventory, orders, configuration and evidence (ten tables).
+    const CURRENT_SCHEMA_TABLE_COUNT: i64 = 315;
 
     #[test]
     fn migration_114_revokes_existing_sessions_and_rotation_grace_only_once() {
@@ -6627,6 +6629,48 @@ mod tests {
             .unwrap();
         assert_eq!(after, before);
         check_compatibility(&conn).unwrap();
+    }
+
+    #[test]
+    fn migration_140_preserves_sealed_postings_and_starts_with_no_vouchers() {
+        let conn = memory_connection();
+        install_schema_through(&conn, 139);
+        let user = crate::market_finance_auth::test_session(&conn, "pre-voucher");
+        let journal = crate::market_wallet::credit_verified_topup_tx(
+            &conn,
+            &user.user_id,
+            "original-topup",
+            100,
+            "original-receipt",
+            "2026-11-01T12:00:00Z",
+        )
+        .unwrap();
+        let postings = |c: &Connection| {
+            c.prepare("SELECT id,account_kind,subject_id,signed_units FROM market_journal_postings WHERE journal_id=?1 ORDER BY id").unwrap()
+            .query_map(params![journal.id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,i64>(3)?))).unwrap().collect::<crate::db::Result<Vec<_>>>().unwrap()
+        };
+        let prior = postings(&conn);
+        assert_eq!(prior.len(), 2);
+        apply(&conn).unwrap();
+        assert_eq!(postings(&conn), prior);
+        assert_eq!(
+            conn.query_row(
+                "SELECT posting_count FROM market_journal_seals WHERE journal_id=?1",
+                params![journal.id],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            2
+        );
+        assert!(
+            conn.execute(
+                "UPDATE market_journal_postings SET signed_units=1 WHERE journal_id=?1",
+                params![journal.id]
+            )
+            .is_err()
+        );
+        assert!(conn.execute("INSERT INTO market_journal_postings(id,journal_id,account_kind,subject_id,asset_code,signed_units,created_at) VALUES('late',?1,'voucher_outstanding','card','USD',1,'later')",params![journal.id]).is_err());
+        assert_eq!(conn.query_row("SELECT cutover+issuing+trading+exporting+(SELECT COUNT(*) FROM market_voucher_cards) FROM market_voucher_policy",[],|r|r.get::<_,i64>(0)).unwrap(),0);
     }
 
     #[test]

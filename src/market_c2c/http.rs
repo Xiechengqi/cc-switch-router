@@ -630,7 +630,7 @@ async fn admin_policy(
     let u = crate::api::require_admin_session(&state, &headers).await?;
     let c = state.store.conn.lock().await;
     Ok(reply(
-        serde_json::json!({"policy":policy_tx(&c)?,"canManage":crate::api::is_finance_owner(&state.config,&u.email),"canResolve":crate::api::is_finance_owner(&state.config,&u.email)||dispute_handler_tx(&c,&u.user_id)?}),
+        serde_json::json!({"policy":policy_tx(&c)?,"blockers":opening_blockers_tx(&c)?,"canManage":crate::api::is_finance_owner(&state.config,&u.email),"canResolve":crate::api::is_finance_owner(&state.config,&u.email)||dispute_handler_tx(&c,&u.user_id)?}),
     ))
 }
 fn independent_handler_tx(

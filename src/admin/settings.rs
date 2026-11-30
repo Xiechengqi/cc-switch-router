@@ -37,6 +37,7 @@ pub enum SettingsCategory {
     SiteAccess,
     AccountsSecurity,
     Marketplace,
+    Wallet,
     Notifications,
     Monitoring,
     DataRetention,
@@ -45,10 +46,11 @@ pub enum SettingsCategory {
 }
 
 impl SettingsCategory {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::SiteAccess,
         Self::AccountsSecurity,
         Self::Marketplace,
+        Self::Wallet,
         Self::Notifications,
         Self::Monitoring,
         Self::DataRetention,
@@ -61,6 +63,7 @@ impl SettingsCategory {
             Self::SiteAccess => "Site & Access",
             Self::AccountsSecurity => "Accounts & Security",
             Self::Marketplace => "Market & Billing",
+            Self::Wallet => "Wallet & payments",
             Self::Notifications => "Notifications",
             Self::Monitoring => "Runtime & Monitoring",
             Self::DataRetention => "Data & Retention",
@@ -78,8 +81,9 @@ impl SettingsCategory {
                 "Login sessions, registration admission, access control, and external verification."
             }
             Self::Marketplace => {
-                "Share and Client Market policy, model prices, and wallet payments."
+                "Market rentals, trials, compensation, provider fees and model prices."
             }
+            Self::Wallet => "Official top-ups, payment channels, transfers and the voucher market.",
             Self::Notifications => {
                 "Delivery channels, user notification policy, and operator alerts."
             }
@@ -122,7 +126,13 @@ pub enum SettingsPanel {
     MapDisplay,
     Announcement,
     ModelPrices,
-    MarketFinance,
+    MarketOrders,
+    RentalTerms,
+    ProviderCommission,
+    WalletGeneral,
+    PaymentChannels,
+    WalletRisk,
+    WalletC2c,
     EmailHealth,
     TelegramHealth,
     BarkHealth,
@@ -210,9 +220,9 @@ pub const SETTINGS_SECTIONS: &[SettingsSection] = &[
     section(
         "share_market",
         SettingsCategory::Marketplace,
-        "Share Market",
+        "Market rules",
         &["Share Market"],
-        &[],
+        &[SettingsPanel::MarketOrders],
     ),
     section(
         "model_prices",
@@ -222,11 +232,46 @@ pub const SETTINGS_SECTIONS: &[SettingsSection] = &[
         &[SettingsPanel::ModelPrices],
     ),
     section(
-        "wallet_payments",
+        "rental_terms",
         SettingsCategory::Marketplace,
-        "Wallet & payments",
+        "Trials & termination",
         &[],
-        &[SettingsPanel::MarketFinance],
+        &[SettingsPanel::RentalTerms],
+    ),
+    section(
+        "provider_commission",
+        SettingsCategory::Marketplace,
+        "Provider service fee",
+        &[],
+        &[SettingsPanel::ProviderCommission],
+    ),
+    section(
+        "wallet_general",
+        SettingsCategory::Wallet,
+        "Basic settings",
+        &[],
+        &[SettingsPanel::WalletGeneral],
+    ),
+    section(
+        "payment_channels",
+        SettingsCategory::Wallet,
+        "Payment channels",
+        &[],
+        &[SettingsPanel::PaymentChannels],
+    ),
+    section(
+        "wallet_risk",
+        SettingsCategory::Wallet,
+        "Limits & risk",
+        &[],
+        &[SettingsPanel::WalletRisk],
+    ),
+    section(
+        "wallet_c2c",
+        SettingsCategory::Wallet,
+        "Voucher market",
+        &["C2C trading"],
+        &[SettingsPanel::WalletC2c],
     ),
     section(
         "email",

@@ -789,7 +789,12 @@ pub(crate) fn debit_available_tx(
     action: &str,
     now: &str,
 ) -> Result<JournalResult, AppError> {
-    if amount_units <= 0 || !matches!(target_kind, "unfulfilled" | "provider_pending") {
+    if amount_units <= 0
+        || !matches!(
+            target_kind,
+            "unfulfilled" | "provider_pending" | "voucher_outstanding"
+        )
+    {
         return Err(AppError::BadRequest("invalid market wallet debit".into()));
     }
     let fingerprint = format!("{user_id}:{amount_units}:{target_kind}:{target_id}");
@@ -854,7 +859,8 @@ pub(crate) fn credit_wallet_from_liability_tx(
     if amount_units <= 0
         || !matches!(
             liability_kind,
-            "unfulfilled"
+            "voucher_outstanding"
+                | "unfulfilled"
                 | "provider_pending"
                 | "provider_available"
                 | "provider_held"

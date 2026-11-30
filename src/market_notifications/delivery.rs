@@ -10,6 +10,15 @@ fn text_field<'a>(item: &'a Claimed, key: &str) -> &'a str {
 pub(super) fn purpose(item: &Claimed) -> Option<&'static str> {
     match item.event_kind.as_str() {
         "topup_closed_unpaid" | "refund_status" | "earnings_converted" => None,
+        "voucher_order_updated" => match (text_field(item, "action"), text_field(item, "role")) {
+            ("paid", "seller") => Some("voucher_payment_reported"),
+            ("delivered", _) => Some("voucher_delivery"),
+            ("disputed" | "escalated" | "late", _) => Some("voucher_review"),
+            ("falsePayment" | "clearRestriction" | "returned" | "lateClosed", _) => {
+                Some("voucher_decision")
+            }
+            _ => None,
+        },
         "c2c_order_updated" => {
             let role = text_field(item, "role");
             match text_field(item, "action") {
@@ -412,7 +421,11 @@ pub(super) async fn deliver(
     if recipient.opted_out {
         return Ok("suppressed".into());
     }
-    if item.event_kind == "c2c_order_updated" && text_field(item, "role") == "handler" {
+    if matches!(
+        item.event_kind.as_str(),
+        "c2c_order_updated" | "voucher_order_updated"
+    ) && text_field(item, "role") == "handler"
+    {
         let dynamic = state.dynamic.read().await;
         if recipient
             .email

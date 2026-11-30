@@ -49,6 +49,7 @@ mod market_security;
 mod market_service_disputes;
 mod market_share_trials;
 mod market_trial_policy;
+mod market_vouchers;
 mod market_wallet;
 mod market_wallet_policy;
 mod market_wallet_transfers;

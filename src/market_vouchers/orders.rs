@@ -1,0 +1,464 @@
+use super::*;
+use crate::market_notifications::enqueue_user_notification_tx;
+use base64::{Engine, engine::general_purpose::STANDARD};
+
+impl Terms {
+    fn validate(&self) -> Result<(), AppError> {
+        // Maximum keeps the aggregate (100 cards) exact in a browser number.
+        if !matches!(self.currency.as_str(), "USD" | "CNY")
+            || !(1..=90_000_000_000_000).contains(&self.price_minor)
+        {
+            return Err(invalid("Choose a positive price in USD or CNY"));
+        }
+        bounded(&self.method, 80)?;
+        bounded(&self.instructions, 1000)?;
+        if let Some(qr) = &self.qr {
+            let png = qr.strip_prefix("data:image/png;base64,");
+            let jpeg = qr.strip_prefix("data:image/jpeg;base64,");
+            let raw = png
+                .or(jpeg)
+                .filter(|s| s.len() <= 90000)
+                .ok_or_else(|| invalid("Use a PNG or JPEG payment QR image up to 64 KiB"))?;
+            let bytes = STANDARD
+                .decode(raw)
+                .map_err(|_| invalid("Invalid payment QR image"))?;
+            if bytes.len() > 65536
+                || !(png.is_some() && bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+                    || jpeg.is_some() && bytes.starts_with(&[255, 216, 255]))
+            {
+                return Err(invalid("Invalid payment QR image"));
+            }
+        }
+        Ok(())
+    }
+}
+fn seller_open(c: &Connection, user: &str, time: &str) -> Result<Policy, AppError> {
+    let policy = policy(c)?;
+    if !policy.trading {
+        return Err(conflict("New voucher trades are paused"));
+    }
+    verified(c, user)?;
+    transferable(c)?;
+    safe(c, user)?;
+    let suspended: bool = c
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM market_c2c_sellers WHERE user_id=?1 AND suspended=1)",
+            params![user],
+            |r| r.get(0),
+        )
+        .storage()?;
+    if suspended {
+        return Err(AppError::Forbidden("Selling is suspended".into()));
+    }
+    let overdue:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM market_voucher_unsettled_payments WHERE seller=?1 AND julianday(paid_at)<=julianday(?2)-1.0/24)",params![user,time],|r|r.get(0)).storage()?;
+    if overdue {
+        return Err(conflict(
+            "Resolve the overdue payment before accepting new orders",
+        ));
+    }
+    Ok(policy)
+}
+pub(super) fn publish(
+    c: &Connection,
+    a: &AuthSession,
+    ids: &[String],
+    terms: &Terms,
+    time: &str,
+) -> Result<Value, AppError> {
+    selection(ids)?;
+    terms.validate()?;
+    seller_open(c, &a.user_id, time)?;
+    let face: i64 = c
+        .query_row(
+            "SELECT face_minor FROM market_voucher_cards WHERE id=?1 AND holder=?2",
+            params![ids[0], a.user_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .storage()?
+        .ok_or_else(missing)?;
+    let listing = id();
+    c.execute("INSERT INTO market_voucher_listings(id,seller,face_minor,currency,price_minor,method,instructions,qr,active,version,created_at)
+        VALUES(?1,?2,?3,?4,?5,?6,?7,?8,1,1,?9)",params![listing,a.user_id,face,terms.currency,terms.price_minor,terms.method,terms.instructions,terms.qr,time]).storage()?;
+    for card in ids {
+        changed(c.execute("UPDATE market_voucher_cards SET state='listed',listing_id=?3,version=version+1 WHERE id=?1 AND holder=?2 AND state='held' AND face_minor=?4 AND frozen=0",params![card,a.user_id,listing,face]).storage()?,1)?;
+    }
+    record(c, "listing", &listing, "publish", Some(a), "", time)?;
+    Ok(json!({"id":listing}))
+}
+pub(super) fn edit(
+    c: &Connection,
+    a: &AuthSession,
+    listing: &str,
+    version: i64,
+    terms: Option<&Terms>,
+    time: &str,
+) -> Result<Value, AppError> {
+    if let Some(t) = terms {
+        seller_open(c, &a.user_id, time)?;
+        t.validate()?;
+        changed(c.execute("UPDATE market_voucher_listings SET currency=?4,price_minor=?5,method=?6,instructions=?7,qr=?8,version=version+1 WHERE id=?1 AND seller=?2 AND version=?3 AND active=1",params![listing,a.user_id,version,t.currency,t.price_minor,t.method,t.instructions,t.qr]).storage()?,1)?;
+    } else {
+        changed(c.execute("UPDATE market_voucher_listings SET active=0,version=version+1 WHERE id=?1 AND seller=?2 AND version=?3 AND active=1",params![listing,a.user_id,version]).storage()?,1)?;
+        c.execute("UPDATE market_voucher_cards SET state='held',listing_id=NULL,version=version+1 WHERE listing_id=?1 AND state='listed'",params![listing]).storage()?;
+    }
+    record(
+        c,
+        "listing",
+        listing,
+        if terms.is_some() { "edit" } else { "delist" },
+        Some(a),
+        "",
+        time,
+    )?;
+    Ok(json!({"id":listing}))
+}
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum Operation {
+    Paid,
+    Cancel,
+    Deliver,
+    Dispute,
+    Note,
+    Late,
+}
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum Decision {
+    Deliver,
+    Return,
+    FalsePayment,
+    CloseLate,
+    ClearRestriction,
+}
+pub(super) struct Order {
+    pub(super) id: String,
+    pub(super) buyer: String,
+    pub(super) seller: String,
+    state: String,
+    version: i64,
+    quantity: usize,
+    deadline: String,
+    late: Option<String>,
+}
+fn order(c: &Connection, id: &str) -> Result<Order, AppError> {
+    c.query_row("SELECT id,buyer,seller,state,version,quantity,deadline,late_state FROM market_voucher_orders WHERE id=?1",params![id],|r|Ok(Order{id:r.get(0)?,buyer:r.get(1)?,seller:r.get(2)?,state:r.get(3)?,version:r.get(4)?,quantity:r.get::<_,i64>(5)? as usize,deadline:r.get(6)?,late:r.get(7)?})).optional().storage()?.ok_or_else(missing)
+}
+fn notice(c: &Connection, o: &Order, event: &str, time: &str) -> Result<(), AppError> {
+    for (user, role) in [(&o.buyer, "buyer"), (&o.seller, "seller")] {
+        enqueue_user_notification_tx(
+            c,
+            "buyer",
+            user,
+            "voucher_order_updated",
+            "voucher_order",
+            &o.id,
+            &format!("voucher:{}:{}:{role}", o.id, o.version),
+            json!({"orderId":o.id,"action":event,"status":o.state,"role":role,"version":o.version}),
+            time,
+        )?;
+    }
+    let opened = matches!(event, "disputed" | "late" | "escalated");
+    if opened {
+        let mut stmt=c.prepare("SELECT h.user_id FROM market_c2c_dispute_handlers h JOIN users u ON u.id=h.user_id WHERE h.enabled=1 AND u.status='active' AND u.email_verified_at IS NOT NULL AND h.user_id NOT IN (?1,?2)").storage()?;
+        let users = stmt
+            .query_map(params![o.buyer, o.seller], |r| r.get::<_, String>(0))
+            .storage()?
+            .collect::<crate::db::Result<Vec<_>>>()
+            .storage()?;
+        for user in users {
+            enqueue_user_notification_tx(
+                c,
+                "buyer",
+                &user,
+                "voucher_order_updated",
+                "voucher_order",
+                &o.id,
+                &format!("voucher:{}:{}:handler:{user}", o.id, o.version),
+                json!({"orderId":o.id,"action":event,"status":o.state,"role":"handler","version":o.version}),
+                time,
+            )?;
+        }
+    }
+    let closes_case=matches!(event,"delivered"|"returned"|"falsePayment"|"lateClosed") &&
+        c.query_row("SELECT EXISTS(SELECT 1 FROM market_voucher_events WHERE object_kind='order' AND object_id=?1 AND action IN('disputed','escalated','late'))",params![o.id],|r|r.get::<_,bool>(0)).storage()?;
+    if opened || closes_case {
+        crate::market_notifications::owner_signal_tx(
+            c,
+            "voucher_dispute",
+            "voucher_order",
+            &o.id,
+            json!({"orderId":o.id,"action":event}),
+            time,
+            !opened,
+        )?;
+    }
+    Ok(())
+}
+fn updated(
+    c: &Connection,
+    id: &str,
+    event: &str,
+    a: Option<&AuthSession>,
+    note: &str,
+    time: &str,
+) -> Result<Value, AppError> {
+    record(c, "order", id, event, a, note, time)?;
+    notice(c, &order(c, id)?, event, time)?;
+    Ok(json!({"id":id}))
+}
+pub(super) fn buy(
+    c: &Connection,
+    a: &AuthSession,
+    listing: &str,
+    version: i64,
+    quantity: i64,
+    ip: &str,
+    time: &str,
+) -> Result<Value, AppError> {
+    if !(1..=MAX_BATCH as i64).contains(&quantity) {
+        return Err(invalid("Invalid order quantity"));
+    }
+    let (seller,face):(String,i64)=c.query_row("SELECT seller,face_minor FROM market_voucher_listings WHERE id=?1 AND version=?2 AND active=1",params![listing,version],|r|Ok((r.get(0)?,r.get(1)?))).optional().storage()?.ok_or_else(||conflict("Listing terms changed"))?;
+    if seller == a.user_id {
+        return Err(invalid("Choose another seller's listing"));
+    }
+    let policy = seller_open(c, &seller, time)?;
+    safe(c, &a.user_id)?;
+    let minor = face * quantity;
+    allow_outgoing(c, &seller, minor, time)?;
+    crate::market_risk::require_incoming_tx(c, &a.user_id, units_from_minor(minor)?, time, true)?;
+    crate::market_c2c::voucher_buyer_tx(c, &a.user_id, &seller, minor, time)?;
+    let (seller_active,ip_active):(i64,i64)=c.query_row("SELECT COALESCE(SUM(seller=?1),0),COALESCE(SUM(created_ip=?2),0) FROM (SELECT seller,created_ip FROM market_voucher_orders WHERE state IN('awaiting_payment','paid','disputed') AND (seller=?1 OR created_ip=?2) UNION ALL SELECT seller_id,created_ip FROM market_c2c_orders WHERE status IN('awaiting_seller','awaiting_payment','paid','disputed') AND (seller_id=?1 OR created_ip=?2))",params![seller,ip],|r|Ok((r.get(0)?,r.get(1)?))).storage()?;
+    if seller_active >= 10 || ip_active >= 6 {
+        return Err(conflict("Too many unfinished purchases"));
+    }
+    let count:i64=c.query_row("SELECT COUNT(*) FROM market_c2c_attempts WHERE (user_id=?1 OR ip=?2) AND julianday(created_at)>=julianday(?3)-1.0/24",params![a.user_id,ip,time],|r|r.get(0)).storage()?;
+    if count >= 10 {
+        return Err(AppError::TooManyRequests(
+            "Too many purchase attempts".into(),
+        ));
+    }
+    c.execute(
+        "INSERT INTO market_c2c_attempts(id,user_id,ip,created_at) VALUES(?1,?2,?3,?4)",
+        params![id(), a.user_id, ip, time],
+    )
+    .storage()?;
+    let oid = id();
+    c.execute("INSERT INTO market_voucher_orders(id,listing_id,listing_version,seller,buyer,face_minor,quantity,price_minor,currency,method,instructions,qr,state,created_at,deadline,created_ip)
+       SELECT ?1,id,version,seller,?2,face_minor,?3,price_minor,currency,method,instructions,qr,'awaiting_payment',?4,?5,?7 FROM market_voucher_listings WHERE id=?6",params![oid,a.user_id,quantity,time,after(time,policy.payment_minutes)?,listing,ip]).storage()?;
+    changed(c.execute("INSERT INTO market_voucher_order_items(order_id,card_id) SELECT ?1,id FROM market_voucher_cards WHERE listing_id=?2 AND state='listed' AND frozen=0 ORDER BY id LIMIT ?3",params![oid,listing,quantity]).storage()?,quantity as usize)?;
+    changed(c.execute("UPDATE market_voucher_cards SET state='locked',order_id=?1,version=version+1 WHERE id IN(SELECT card_id FROM market_voucher_order_items WHERE order_id=?1) AND state='listed' AND frozen=0",params![oid]).storage()?,quantity as usize)?;
+    updated(c, &oid, "ordered", Some(a), "", time)
+}
+fn finish(c: &Connection, o: &Order, next: &str, time: &str) -> Result<(), AppError> {
+    if audit::order_broken(c, &o.id)? {
+        return Err(conflict("Order inventory needs reconciliation"));
+    }
+    if next == "delivered" {
+        let ids = c
+            .prepare("SELECT card_id FROM market_voucher_order_items WHERE order_id=?1")
+            .storage()?
+            .query_map(params![o.id], |r| r.get::<_, String>(0))
+            .storage()?
+            .collect::<crate::db::Result<Vec<_>>>()
+            .storage()?;
+        for id in ids {
+            if audit::card_broken(c, &id)? {
+                return Err(conflict("Card funding or custody needs reconciliation"));
+            }
+        }
+        safe(c, &o.seller)?;
+        safe(c, &o.buyer)?;
+        verified(c, &o.buyer)?;
+        changed(c.execute("UPDATE market_voucher_cards SET state='held',holder=?2,order_id=NULL,listing_id=NULL,version=version+1 WHERE order_id=?1 AND state='locked' AND holder=?3 AND frozen=0",params![o.id,o.buyer,o.seller]).storage()?,o.quantity)?;
+    } else {
+        changed(c.execute("UPDATE market_voucher_cards SET state=CASE WHEN (SELECT active FROM market_voucher_listings WHERE id=market_voucher_cards.listing_id)=1 THEN 'listed' ELSE 'held' END,
+            listing_id=CASE WHEN (SELECT active FROM market_voucher_listings WHERE id=market_voucher_cards.listing_id)=1 THEN listing_id ELSE NULL END,order_id=NULL,version=version+1
+            WHERE order_id=?1 AND state='locked' AND holder=?2",params![o.id,o.seller]).storage()?,o.quantity)?;
+    }
+    changed(c.execute("UPDATE market_voucher_orders SET state=?2,version=version+1,delivered_at=CASE WHEN ?2='delivered' THEN ?3 END WHERE id=?1 AND version=?4",params![o.id,next,time,o.version]).storage()?,1)
+}
+pub(super) fn act(
+    c: &Connection,
+    a: &AuthSession,
+    id: &str,
+    version: i64,
+    op: Operation,
+    note: Option<&str>,
+    time: &str,
+) -> Result<Value, AppError> {
+    let o = order(c, id)?;
+    let buyer = o.buyer == a.user_id;
+    if !buyer && o.seller != a.user_id {
+        return Err(missing());
+    }
+    if version != o.version {
+        return Err(conflict("Order changed; review the current state"));
+    }
+    let text = if matches!(op, Operation::Note | Operation::Dispute | Operation::Late) {
+        bounded(note.unwrap_or_default(), 800)?
+    } else {
+        ""
+    };
+    if op == Operation::Note {
+        let recent:i64=c.query_row("SELECT COUNT(*) FROM market_voucher_events WHERE actor=?1 AND action='note' AND julianday(created_at)>julianday(?2)-1.0/24",params![a.user_id,time],|r|r.get(0)).storage()?;
+        if recent >= 20 {
+            return Err(AppError::TooManyRequests(
+                "Too many order notes in one hour".into(),
+            ));
+        }
+    }
+    let event = match op {
+        Operation::Paid
+            if buyer
+                && o.state == "awaiting_payment"
+                && parse_time(time)? <= parse_time(&o.deadline)? + Duration::minutes(2) =>
+        {
+            c.execute("UPDATE market_voucher_orders SET state='paid',paid_at=?2,version=version+1 WHERE id=?1",params![id,time]).storage()?;
+            "paid"
+        }
+        Operation::Cancel if buyer && o.state == "awaiting_payment" => {
+            finish(c, &o, "cancelled", time)?;
+            strike(c, &o, "c2c_unpaid", None, "", time)?;
+            "cancelled"
+        }
+        Operation::Deliver if !buyer && matches!(o.state.as_str(), "paid" | "disputed") => {
+            finish(c, &o, "delivered", time)?;
+            "delivered"
+        }
+        Operation::Dispute if o.state == "paid" => {
+            c.execute(
+                "UPDATE market_voucher_orders SET state='disputed',version=version+1 WHERE id=?1",
+                params![id],
+            )
+            .storage()?;
+            "disputed"
+        }
+        Operation::Late
+            if buyer && matches!(o.state.as_str(), "expired" | "cancelled") && o.late.is_none() =>
+        {
+            c.execute(
+                "UPDATE market_voucher_orders SET late_state='open',version=version+1 WHERE id=?1",
+                params![id],
+            )
+            .storage()?;
+            "late"
+        }
+        Operation::Note
+            if matches!(o.state.as_str(), "paid" | "disputed")
+                || o.late.as_deref() == Some("open") =>
+        {
+            c.execute(
+                "UPDATE market_voucher_orders SET version=version+1 WHERE id=?1",
+                params![id],
+            )
+            .storage()?;
+            "note"
+        }
+        _ => return Err(conflict("This action is unavailable for the current order")),
+    };
+    updated(c, id, event, Some(a), text, time)
+}
+fn strike(
+    c: &Connection,
+    o: &Order,
+    kind: &str,
+    actor: Option<&AuthSession>,
+    reason: &str,
+    time: &str,
+) -> Result<(), AppError> {
+    c.execute("INSERT OR IGNORE INTO market_financial_risk_events(id,kind,subject_id,object_id,details_json,created_at) VALUES(?1,?2,?3,?4,?5,?6)",params![id(),kind,o.buyer,o.id,json!({"actor":actor.map(|a|&a.user_id),"proofId":actor.and_then(|a|a.financial_proof_id.as_ref()),"evidence":reason}).to_string(),time]).storage()?;
+    Ok(())
+}
+pub(super) fn restriction(c: &Connection, order: &str) -> Result<Option<String>, AppError> {
+    c.query_row("SELECT e.id FROM market_financial_risk_events e WHERE e.kind='c2c_false_payment' AND e.object_id=?1 AND NOT EXISTS(SELECT 1 FROM market_financial_risk_events r WHERE r.kind='c2c_false_payment_cleared' AND r.object_id=e.id)",params![order],|r|r.get(0)).optional().storage()
+}
+pub(super) fn resolve(
+    c: &Connection,
+    a: &AuthSession,
+    id: &str,
+    version: i64,
+    decision: Decision,
+    reason: &str,
+    time: &str,
+) -> Result<Value, AppError> {
+    let o = order(c, id)?;
+    if o.buyer == a.user_id || o.seller == a.user_id {
+        return Err(AppError::Forbidden(
+            "An independent dispute handler is required".into(),
+        ));
+    }
+    if o.version != version {
+        return Err(conflict("Order changed; review the evidence"));
+    }
+    let reason = bounded(reason, 800)?;
+    let event = if decision == Decision::CloseLate && o.late.as_deref() == Some("open") {
+        c.execute(
+            "UPDATE market_voucher_orders SET late_state='closed',version=version+1 WHERE id=?1",
+            params![id],
+        )
+        .storage()?;
+        "lateClosed"
+    } else if o.state == "returned" && decision == Decision::ClearRestriction {
+        let original = restriction(c, id)?
+            .ok_or_else(|| conflict("There is no active restriction for this order"))?;
+        c.execute("INSERT INTO market_financial_risk_events(id,kind,subject_id,object_id,details_json,created_at) VALUES(?1,'c2c_false_payment_cleared',?2,?3,?4,?5)",params![super::id(),o.buyer,original,json!({"actor":a.user_id,"orderId":id,"evidence":reason,"proofId":a.financial_proof_id}).to_string(),time]).storage()?;
+        c.execute(
+            "UPDATE market_voucher_orders SET version=version+1 WHERE id=?1",
+            params![id],
+        )
+        .storage()?;
+        "clearRestriction"
+    } else if o.state == "disputed"
+        && matches!(
+            decision,
+            Decision::Deliver | Decision::Return | Decision::FalsePayment
+        )
+    {
+        let next = if decision == Decision::Deliver {
+            "delivered"
+        } else {
+            "returned"
+        };
+        finish(c, &o, next, time)?;
+        if decision == Decision::FalsePayment {
+            strike(c, &o, "c2c_false_payment", Some(a), reason, time)?;
+            "falsePayment"
+        } else {
+            next
+        }
+    } else {
+        return Err(conflict(
+            "Only a disputed order or an open late-payment case can be resolved",
+        ));
+    };
+    updated(c, id, event, Some(a), reason, time)
+}
+pub(super) fn expire_orders(c: &Connection, time: &str) -> Result<(), AppError> {
+    let ids=c.prepare("SELECT id FROM market_voucher_orders o WHERE state='awaiting_payment' AND julianday(deadline)<julianday(?1)-2.0/1440 AND NOT EXISTS(SELECT 1 FROM market_finance_reconciliation_cases f WHERE f.status='open' AND f.code='voucher_order_mismatch' AND f.object_id=o.id) ORDER BY deadline LIMIT 100").storage()?.query_map(params![time],|r|r.get::<_,String>(0)).storage()?.collect::<crate::db::Result<Vec<_>>>().storage()?;
+    for id in ids {
+        if audit::order_broken(c, &id)? {
+            crate::market_reconcile::case_tx(
+                c,
+                "voucher_order_mismatch",
+                "voucher_order",
+                &id,
+                time,
+            )?;
+            continue;
+        }
+        let o = order(c, &id)?;
+        finish(c, &o, "expired", time)?;
+        strike(c, &o, "c2c_unpaid", None, "", time)?;
+        updated(c, &id, "expired", None, "", time)?;
+    }
+    // A missing seller cannot release cards or forfeit the buyer's claim.
+    let overdue=c.prepare("SELECT id FROM market_voucher_orders WHERE state='paid' AND julianday(paid_at)<=julianday(?1)-1 ORDER BY paid_at LIMIT 100").storage()?.query_map(params![time],|r|r.get::<_,String>(0)).storage()?.collect::<crate::db::Result<Vec<_>>>().storage()?;
+    for id in overdue {
+        c.execute("UPDATE market_voucher_orders SET state='disputed',version=version+1 WHERE id=?1 AND state='paid'",params![id]).storage()?;
+        updated(c, &id, "escalated", None, "", time)?;
+    }
+    Ok(())
+}

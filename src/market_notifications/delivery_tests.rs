@@ -197,7 +197,7 @@ fn mail_has_escaped_structured_facts_safe_links_and_honest_receipt_instructions(
     i.payload["role"] = json!("handler");
     i.payload["status"] = json!("disputed");
     let (_, html, _) = render_email(&i, "https://router.example");
-    assert!(html.contains("/settings/?panel=market_finance&amp;c2cOrder="));
+    assert!(html.contains("/operations/?section=finance&amp;view=c2c-orders&amp;c2cOrder="));
     for bad in ["javascript:alert(1)", "https://user:pass@router.example/"] {
         assert!(!render_email(&i, bad).1.contains("href="));
     }

@@ -1,0 +1,218 @@
+use super::*;
+use crate::db::Params;
+
+#[derive(Deserialize, Default)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Query {
+    pub view: String,
+    pub id: String,
+    before: String,
+    search: String,
+}
+fn json_rows<P: Params>(c: &Connection, sql: &str, args: P) -> Result<Vec<Value>, AppError> {
+    let rows = c
+        .prepare(sql)
+        .storage()?
+        .query_map(args, |r| r.get::<_, String>(0))
+        .storage()?
+        .collect::<crate::db::Result<Vec<_>>>()
+        .storage()?;
+    rows.into_iter()
+        .map(|row| {
+            serde_json::from_str(&row)
+                .map_err(|_| AppError::Internal("Invalid voucher projection".into()))
+        })
+        .collect()
+}
+fn page(mut items: Vec<Value>) -> Value {
+    let more = items.len() > 50;
+    items.truncate(50);
+    let next = if more {
+        items.last().and_then(|v| v["id"].as_str())
+    } else {
+        None
+    };
+    json!({"items":items,"next":next})
+}
+
+pub(super) fn saved_receipt(
+    conn: &Connection,
+    actor: &str,
+    key: &str,
+) -> Result<Option<(String, Value)>, AppError> {
+    conn.query_row(
+        "SELECT r.fingerprint, r.object_id, v.face_minor
+         FROM market_voucher_receipts r
+         LEFT JOIN market_voucher_events e ON e.proof_id=r.proof_id
+            AND e.object_kind='card' AND e.object_id=r.object_id AND e.action='redeem' AND e.actor=r.actor
+         LEFT JOIN market_voucher_cards v ON v.id=e.object_id AND v.redeemed_by=r.actor
+         WHERE r.actor=?1 AND r.request_key=?2",
+        params![actor, key],
+        |row| {
+            let mut receipt = json!({"id": row.get::<_, String>(1)?, "replayed": true});
+            if let Some(credited) = row.get::<_, Option<i64>>(2)? {
+                receipt["creditedMinor"] = json!(credited);
+            }
+            Ok((row.get(0)?, receipt))
+        },
+    ).optional().storage()
+}
+const CARD_FIELDS: &str = "'id',v.id,'batchId',v.batch_id,'faceMinor',v.face_minor,'state',v.state,'version',v.version,'frozen',v.frozen,'listingId',v.listing_id,'orderId',v.order_id,'exportId',v.export_id";
+const ORDER_FIELDS: &str = "'id',o.id,'faceMinor',o.face_minor,'quantity',o.quantity,'priceMinor',o.price_minor,'currency',o.currency,'method',o.method,'state',o.state,'deadline',o.deadline,'createdAt',o.created_at,'version',o.version,'lateState',o.late_state,'role',CASE WHEN o.buyer=?1 THEN 'buyer' WHEN o.seller=?1 THEN 'seller' ELSE 'handler' END";
+pub(super) fn get(
+    c: &Connection,
+    a: &AuthSession,
+    q: &Query,
+    admin: bool,
+    time: &str,
+) -> Result<Value, AppError> {
+    if q.id.len() > 128 || q.search.len() > 100 || q.before.len() > 100 {
+        return Err(invalid("Invalid voucher query"));
+    }
+    let before = if q.before.is_empty() { "~" } else { &q.before };
+    let user = &a.user_id;
+    match q.view.as_str() {
+        "" | "policy" => {
+            let w = crate::market_wallet_policy::policy_tx(c)?;
+            let p = policy(c)?;
+            Ok(
+                json!({"remainingIssueMinor":cards::remaining_issue_minor(c,user,&p)?,"policy":p,"mintableUnits":mintable(c,user,time)?.to_string(),"facesMinor":FACES,
+            "outflowsOpen":w.transfers_enabled && !w.transfers_paused}),
+            )
+        }
+        "receipt" => saved_receipt(c, user, &q.id)?
+            .map(|(_, receipt)| receipt)
+            .ok_or_else(missing),
+        "cards" => {
+            let access = if admin {
+                "1=1"
+            } else {
+                "(v.holder=?1 OR v.redeemed_by=?1 OR (v.state='exported' AND EXISTS(SELECT 1 FROM market_voucher_exports x WHERE x.id=v.export_id AND x.holder=?1)))"
+            };
+            let sql = format!(
+                "SELECT json_object({CARD_FIELDS}) FROM market_voucher_cards v WHERE {access} AND v.id<?2 AND (?3='' OR v.id=?3 OR v.batch_id=?3 OR EXISTS(SELECT 1 FROM market_voucher_export_items x WHERE x.export_id=?3 AND x.card_id=v.id) OR EXISTS(SELECT 1 FROM market_voucher_order_items i WHERE i.order_id=?3 AND i.card_id=v.id)) ORDER BY v.id DESC LIMIT 51"
+            );
+            Ok(page(json_rows(c, &sql, params![user, before, q.search])?))
+        }
+        "exports" => Ok(page(json_rows(
+            c,
+            "SELECT json_object('id',id,'state',state,'quantity',quantity,'totalMinor',total_minor,'expiresAt',expires_at) FROM market_voucher_exports WHERE holder=?1 AND id<?2 ORDER BY id DESC LIMIT 51",
+            params![user, before],
+        )?)),
+        "listings" | "myListings" => {
+            let own = q.view == "myListings";
+            if !own {
+                let w = crate::market_wallet_policy::policy_tx(c)?;
+                if !policy(c)?.trading || !w.transfers_enabled || w.transfers_paused {
+                    return Ok(page(vec![]));
+                }
+            }
+            let mut rows = json_rows(
+                c,
+                "WITH inventory AS (SELECT l.*, (SELECT COUNT(*) FROM market_voucher_cards v WHERE v.listing_id=l.id AND v.state='listed' AND v.frozen=0) AS stock FROM market_voucher_listings l WHERE l.id<?2 AND l.active=1 AND ((?3 AND l.seller=?1) OR (NOT ?3 AND l.seller!=?1 AND EXISTS(SELECT 1 FROM users u WHERE u.id=l.seller AND u.status='active' AND u.email_verified_at IS NOT NULL) AND NOT EXISTS(SELECT 1 FROM market_c2c_sellers s WHERE s.user_id=l.seller AND s.suspended) AND NOT EXISTS(SELECT 1 FROM market_voucher_unsettled_payments p WHERE p.seller=l.seller AND julianday(p.paid_at)<=julianday(?4)-1.0/24)))) SELECT json_object('id',id,'faceMinor',face_minor,'priceMinor',price_minor,'currency',currency,'method',method,'stock',stock,'version',version,'sellerTag',seller) FROM inventory WHERE (?3 OR stock>0) ORDER BY id DESC LIMIT 51",
+                params![user, before, own, time],
+            )?;
+            for row in &mut rows {
+                let seller = row["sellerTag"].as_str().ok_or_else(missing)?;
+                row["sellerTag"] =
+                    json!(digest(format!("voucher-seller:{seller}"))[..12].to_uppercase());
+            }
+            Ok(page(rows))
+        }
+        "listing" => {
+            let row = json_rows(
+                c,
+                "SELECT json_object('id',id,'version',version,'priceMinor',price_minor,'currency',currency,'method',method,'instructions',instructions,'qr',qr) FROM market_voucher_listings WHERE id=?1 AND seller=?2",
+                params![q.id, user],
+            )?;
+            row.into_iter().next().ok_or_else(missing)
+        }
+        "orders" | "cases" => {
+            let access = if admin {
+                "1=1"
+            } else {
+                "(o.buyer=?1 OR o.seller=?1)"
+            };
+            let access = if q.view == "cases" && admin {
+                HANDLER_CASE
+            } else {
+                access
+            };
+            Ok(page(json_rows(
+                c,
+                &format!(
+                    "SELECT json_object({ORDER_FIELDS}) FROM market_voucher_orders o WHERE {access} AND o.id<?2 AND (?3='' OR o.id=?3 OR o.listing_id=?3 OR EXISTS(SELECT 1 FROM market_voucher_order_items i WHERE i.order_id=o.id AND i.card_id=?3)) ORDER BY o.id DESC LIMIT 51"
+                ),
+                params![user, before, q.search],
+            )?))
+        }
+        "order" => {
+            let access = if admin {
+                "1=1"
+            } else {
+                "(o.buyer=?1 OR o.seller=?1)"
+            };
+            let payment_visible = "(o.state='awaiting_payment' AND julianday(o.deadline)>julianday(?3)) OR o.state IN('paid','disputed') OR o.late_state='open'";
+            let mut value=json_rows(c,&format!("SELECT json_object({ORDER_FIELDS},'instructions',CASE WHEN {payment_visible} THEN o.instructions END,'qr',CASE WHEN {payment_visible} THEN o.qr END,'reference','VP'||upper(substr(o.id,-14))) FROM market_voucher_orders o WHERE {access} AND o.id=?2"),params![user,q.id,time])?.into_iter().next().ok_or_else(missing)?;
+            value["restricted"] = json!(orders::restriction(c, &q.id)?.is_some());
+            if admin {
+                value["parties"]=json_rows(c,"SELECT json_object('buyer',b.email_normalized,'seller',s.email_normalized) FROM market_voucher_orders o JOIN users b ON b.id=o.buyer JOIN users s ON s.id=o.seller WHERE o.id=?1",params![q.id])?.into_iter().next().ok_or_else(missing)?;
+            }
+            Ok(value)
+        }
+        "events" => {
+            let allowed:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM market_voucher_orders WHERE id=?1 AND (?2 OR buyer=?3 OR seller=?3))",params![q.id,admin,user],|r|r.get(0)).storage()?;
+            if !allowed {
+                return Err(missing());
+            }
+            let before = if q.before.is_empty() {
+                i64::MAX
+            } else {
+                q.before
+                    .parse::<i64>()
+                    .map_err(|_| invalid("Invalid history cursor"))?
+            };
+            Ok(page(json_rows(c,"SELECT json_object('id',CAST(e.id AS TEXT),'action',e.action,'note',e.note,'at',e.created_at,
+                'role',CASE WHEN e.actor=o.buyer THEN 'buyer' WHEN e.actor=o.seller THEN 'seller' WHEN e.actor IS NULL THEN 'system' ELSE 'handler' END)
+                FROM market_voucher_events e JOIN market_voucher_orders o ON o.id=e.object_id WHERE e.object_kind='order' AND o.id=?1 AND e.id<?2 ORDER BY e.id DESC LIMIT 51",params![q.id,before])?))
+        }
+        "overview" if admin => {
+            let (issued,redeemed,open,frozen):(i64,i64,i64,i64)=c.query_row("SELECT COALESCE(SUM(face_minor),0),COALESCE(SUM(CASE WHEN state='redeemed' THEN face_minor END),0),COALESCE(SUM(CASE WHEN state!='redeemed' THEN face_minor END),0),COALESCE(SUM(CASE WHEN frozen THEN face_minor END),0) FROM market_voucher_cards",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).storage()?;
+            // Keep prices grouped by currency; they are private offline agreements.
+            let mut totals = std::collections::BTreeMap::<String, i128>::new();
+            let mut stmt=c.prepare("SELECT currency,price_minor,SUM(quantity) FROM market_voucher_orders WHERE state='delivered' GROUP BY currency,price_minor").storage()?;
+            let rows = stmt
+                .query_map([], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, i64>(1)?,
+                        r.get::<_, i64>(2)?,
+                    ))
+                })
+                .storage()?;
+            for row in rows {
+                let (currency, price, quantity) = row.storage()?;
+                *totals.entry(currency).or_default() += i128::from(price) * i128::from(quantity);
+            }
+            let sales:Vec<_>=totals.into_iter().map(|(currency,total)|json!({"currency":currency,"agreedMinor":total.to_string()})).collect();
+            Ok(
+                json!({"issuedMinor":issued,"redeemedMinor":redeemed,"outstandingMinor":open,"frozenMinor":frozen,"sales":sales}),
+            )
+        }
+        _ => Err(invalid("Unknown voucher view")),
+    }
+}
+
+// Include outstanding false-payment decisions so that another administrator
+// can review and correct a restriction after the underlying order is closed.
+const HANDLER_CASE: &str = "o.buyer!=?1 AND o.seller!=?1 AND (o.state='disputed' OR o.late_state='open' OR EXISTS(SELECT 1 FROM market_financial_risk_events e WHERE e.kind='c2c_false_payment' AND e.object_id=o.id AND NOT EXISTS(SELECT 1 FROM market_financial_risk_events r WHERE r.kind='c2c_false_payment_cleared' AND r.object_id=e.id)))";
+pub(super) fn handler_can_read(c: &Connection, user: &str, id: &str) -> Result<bool, AppError> {
+    c.query_row(
+        &format!(
+            "SELECT EXISTS(SELECT 1 FROM market_voucher_orders o WHERE {HANDLER_CASE} AND o.id=?2)"
+        ),
+        params![user, id],
+        |r| r.get(0),
+    )
+    .storage()
+}

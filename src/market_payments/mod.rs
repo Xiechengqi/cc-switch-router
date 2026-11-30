@@ -485,18 +485,75 @@ fn finance_readiness_tx(conn: &Connection) -> Result<FinanceReadinessView, AppEr
     })
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AdminReadiness {
+    #[serde(flatten)]
+    readiness: FinanceReadinessView,
+    topup_availability: &'static str,
+}
+
+fn topup_availability_tx(
+    conn: &Connection,
+    readiness: &FinanceReadinessView,
+) -> Result<&'static str, AppError> {
+    if crate::market_risk::policy_tx(conn)?.topup_circuit_open {
+        return Ok("circuit_open");
+    }
+    if readiness.mode == "disabled" {
+        return Ok("disabled");
+    }
+    if readiness.new_topups_paused {
+        return Ok("paused");
+    }
+    let approved: bool = conn
+        .query_row(
+            "SELECT cutover_approved_at IS NOT NULL FROM market_finance_control WHERE id=1",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(db_error("read official top-up approval"))?;
+    if !user_topup_allowed(&readiness.mode, true, approved) {
+        return Ok("approval_required");
+    }
+    let usable = buyer_channel_views(conn, true)?;
+    let mut usable = usable.iter().filter(|channel| channel.accepts_topup());
+    if user_topup_allowed(&readiness.mode, false, approved)
+        && usable.clone().any(|channel| !channel.canary)
+    {
+        return Ok("public");
+    }
+    Ok(if usable.next().is_some() {
+        "owner_only"
+    } else {
+        "no_channel"
+    })
+}
+
 async fn get_finance_readiness(
     State(state): State<ServerState>,
     headers: HeaderMap,
 ) -> Result<impl axum::response::IntoResponse, AppError> {
     crate::api::require_admin_session(&state, &headers).await?;
     let conn = state.store.conn.lock().await;
-    let mut readiness = finance_readiness_tx(&conn)?;
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Deferred)
+        .map_err(db_error("begin finance readiness snapshot"))?;
+    let mut readiness = finance_readiness_tx(&tx)?;
     readiness.webhook_url = Some(payment_webhook_url(
         &state.config.tunnel_domain,
         state.config.use_localhost,
     ));
-    Ok((no_store(), Json(readiness)))
+    let topup_availability = topup_availability_tx(&tx, &readiness)?;
+    tx.commit()
+        .map_err(db_error("finish finance readiness snapshot"))?;
+    Ok((
+        no_store(),
+        Json(AdminReadiness {
+            readiness,
+            topup_availability,
+        }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -579,7 +636,7 @@ async fn set_finance_mode(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct FinancePauseRequest {
-    new_orders_paused: bool,
+    new_orders_paused: Option<bool>,
     #[serde(default)]
     new_topups_paused: Option<bool>,
     expected_version: i64,
@@ -591,10 +648,13 @@ fn set_finance_pause_tx(
     request: &FinancePauseRequest,
     changed_at: &str,
 ) -> Result<(), AppError> {
+    if request.new_orders_paused.is_none() && request.new_topups_paused.is_none() {
+        return Err(AppError::BadRequest("select a pause to change".into()));
+    }
     let changed = conn
         .execute(
             "UPDATE market_finance_control
-             SET new_orders_paused = ?2,
+             SET new_orders_paused = COALESCE(?2, new_orders_paused),
                  new_topups_paused = COALESCE(?4, new_topups_paused),
                  version = version + 1, updated_at = ?3
              WHERE id = 1 AND version = ?1",
@@ -664,8 +724,8 @@ async fn set_finance_pause(
     Ok((
         no_store(),
         Json(serde_json::json!({
-            "newOrdersPaused": request.new_orders_paused,
-            "newTopupsPaused": request.new_topups_paused,
+            "newOrdersPaused": flags.0,
+            "newTopupsPaused": flags.1,
         })),
     ))
 }
@@ -676,7 +736,7 @@ async fn get_wallet(
 ) -> Result<impl axum::response::IntoResponse, AppError> {
     let session = require_session(&state, &headers).await?;
     let owner = crate::api::is_finance_owner(&state.config, &session.email);
-    let (snapshot, mode, can_topup, has_wallet_activity) = {
+    let (snapshot, mode, can_topup, has_wallet_activity, voucher_market, voucher_orders) = {
         let conn = state.store.conn.lock().await;
         let snapshot = wallet_snapshot_tx(&conn, &session.user_id)?;
         let (mode, cutover_approved, paused): (String, bool, bool) = conn
@@ -697,8 +757,24 @@ async fn get_wallet(
             .map_err(db_error("read wallet activity"))?;
         let can_topup = user_topup_allowed(&mode, owner, cutover_approved)
             && !paused
-            && !buyer_channel_views(&conn, owner)?.is_empty();
-        (snapshot, mode, can_topup, has_wallet_activity)
+            && !crate::market_risk::policy_tx(&conn)?.topup_circuit_open
+            && buyer_channel_views(&conn, owner)?
+                .iter()
+                .any(BuyerChannelView::accepts_topup);
+        let voucher_market = crate::market_vouchers::cutover_tx(&conn)?;
+        let voucher_orders: i64 = if voucher_market {
+            conn.query_row("SELECT COUNT(*) FROM market_voucher_orders WHERE (buyer=?1 OR seller=?1) AND (state IN('awaiting_payment','paid','disputed') OR late_state='open')",params![session.user_id],|r|r.get(0)).map_err(db_error("count pending voucher orders"))?
+        } else {
+            0
+        };
+        (
+            snapshot,
+            mode,
+            can_topup,
+            has_wallet_activity,
+            voucher_market,
+            voucher_orders,
+        )
     };
     let committed_units = {
         let conn = state.store.conn.lock().await;
@@ -721,6 +797,8 @@ async fn get_wallet(
             "mode": mode,
             "canTopup": can_topup,
             "hasWalletActivity": has_wallet_activity,
+            "voucherMarket": voucher_market,
+            "pendingVoucherOrders": voucher_orders,
         })),
     ))
 }
@@ -930,6 +1008,11 @@ fn effective_topup_bounds(settings: &ChannelSettingsView) -> (i64, i64) {
 }
 
 impl BuyerChannelView {
+    fn accepts_topup(&self) -> bool {
+        self.amount_limits.min_credit_minor.is_some()
+            && (self.order_mode == "cashier" || !self.methods.is_empty())
+    }
+
     fn new(
         channel: ChannelView,
         policy: &crate::market_wallet_policy::WalletPolicy,
@@ -9213,14 +9296,48 @@ mod tests {
     }
 
     #[test]
+    fn official_topup_status_reflects_mode_channel_access_and_pauses() {
+        let conn = memory();
+        let status =
+            || topup_availability_tx(&conn, &finance_readiness_tx(&conn).unwrap()).unwrap();
+        conn.execute("UPDATE market_finance_control SET mode='disabled',new_topups_paused=0,cutover_approved_at=NULL", []).unwrap();
+        assert_eq!(status(), "disabled");
+        conn.execute("UPDATE market_finance_control SET mode='shadow'", [])
+            .unwrap();
+        assert_eq!(status(), "no_channel");
+        fixture_revision(&conn, 1);
+        assert_eq!(status(), "owner_only");
+        conn.execute("UPDATE market_finance_control SET mode='enabled'", [])
+            .unwrap();
+        assert_eq!(status(), "approval_required");
+        conn.execute("UPDATE market_finance_control SET cutover_approved_at='2026-10-16T00:00:00Z',new_orders_paused=1", []).unwrap();
+        assert_eq!(status(), "public");
+        conn.execute(
+            "UPDATE market_payment_channels SET rollout_state='canary'",
+            [],
+        )
+        .unwrap();
+        assert_eq!(status(), "owner_only");
+        conn.execute("UPDATE market_finance_control SET new_topups_paused=1", [])
+            .unwrap();
+        assert_eq!(status(), "paused");
+        conn.execute(
+            "UPDATE market_financial_risk_policy SET topup_circuit_open=1",
+            [],
+        )
+        .unwrap();
+        assert_eq!(status(), "circuit_open");
+    }
+
+    #[test]
     fn purchase_and_topup_pauses_are_independent_in_every_topup_mode() {
         let conn = memory();
         let at = "2026-10-16T00:00:00Z";
         for mode in ["disabled", "shadow", "enabled"] {
             conn.execute("UPDATE market_finance_control SET mode=?1,version=1,new_orders_paused=0,new_topups_paused=0", params![mode]).unwrap();
             let pause = FinancePauseRequest {
-                new_orders_paused: true,
-                new_topups_paused: Some(false),
+                new_orders_paused: Some(true),
+                new_topups_paused: None,
                 expected_version: 1,
             };
             set_finance_pause_tx(&conn, &pause, at).unwrap();
@@ -9230,9 +9347,21 @@ mod tests {
             set_finance_pause_tx(
                 &conn,
                 &FinancePauseRequest {
-                    new_orders_paused: false,
+                    new_orders_paused: None,
                     new_topups_paused: Some(true),
                     expected_version: 2,
+                },
+                at,
+            )
+            .unwrap();
+            assert!(require_new_wallet_orders_open_tx(&conn).is_err());
+            assert!(require_new_topups_open_tx(&conn).is_err());
+            set_finance_pause_tx(
+                &conn,
+                &FinancePauseRequest {
+                    new_orders_paused: Some(false),
+                    new_topups_paused: None,
+                    expected_version: 3,
                 },
                 at,
             )

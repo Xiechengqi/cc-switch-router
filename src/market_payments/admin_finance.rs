@@ -20,6 +20,8 @@ pub(super) struct FinanceOverview {
     #[serde(serialize_with = "serialize_units")]
     wallet_held_units: i64,
     #[serde(serialize_with = "serialize_units")]
+    voucher_outstanding_units: i64,
+    #[serde(serialize_with = "serialize_units")]
     unfulfilled_units: i64,
     #[serde(serialize_with = "serialize_units")]
     provider_pending_units: i64,
@@ -91,6 +93,7 @@ fn overview_tx(conn: &Connection) -> Result<FinanceOverview, AppError> {
     Ok(FinanceOverview {
         wallet_posted_units: posted,
         wallet_held_units: held,
+        voucher_outstanding_units: ledger("voucher_outstanding")?,
         unfulfilled_units: ledger("unfulfilled")?,
         provider_pending_units: ledger("provider_pending")?,
         provider_available_units: ledger("provider_available")?,
@@ -215,5 +218,43 @@ mod tests {
         );
         assert_eq!(overview.owner_loss_units, 0);
         assert_eq!(overview.open_critical_cases, 0);
+        assert_eq!(overview.voucher_outstanding_units, 0);
+        let face = crate::market_wallet::units_from_minor(100).unwrap();
+        crate::market_wallet::debit_available_tx(
+            &conn,
+            "buyer",
+            face,
+            "voucher_outstanding",
+            "card",
+            "voucher",
+            "card",
+            "issue",
+            "2026-10-01T00:01:00Z",
+        )
+        .unwrap();
+        let after_issue = overview_tx(&conn).unwrap();
+        assert_eq!(
+            after_issue.wallet_posted_units,
+            overview.wallet_posted_units - face
+        );
+        assert_eq!(after_issue.voucher_outstanding_units, face);
+        crate::market_wallet::credit_wallet_from_liability_tx(
+            &conn,
+            "buyer",
+            face,
+            "voucher_outstanding",
+            "card",
+            "voucher",
+            "card",
+            "redeem",
+            "2026-10-01T00:02:00Z",
+        )
+        .unwrap();
+        let after_redemption = overview_tx(&conn).unwrap();
+        assert_eq!(
+            after_redemption.wallet_posted_units,
+            overview.wallet_posted_units
+        );
+        assert_eq!(after_redemption.voucher_outstanding_units, 0);
     }
 }

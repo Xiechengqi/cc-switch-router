@@ -13,6 +13,19 @@ pub(super) fn notice_current_tx(
             WHERE user_id=?1 AND queued_version=?2)",
             params![item.recipient_user_id,item.payload.get("digestVersion").and_then(Value::as_i64)],|r|r.get(0))
             .map_err(db_error("recheck service status digest")),
+        "voucher_order_updated" => conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM market_voucher_orders o JOIN users u ON u.id=?2
+             WHERE o.id=?1 AND o.state=?3 AND u.status='active' AND u.email_verified_at IS NOT NULL
+               AND ((?5='buyer' AND o.buyer=u.id) OR (?5='seller' AND o.seller=u.id)
+                    OR (?5='handler' AND u.id NOT IN(o.buyer,o.seller) AND (o.state='disputed' OR o.late_state='open')
+                        AND EXISTS(SELECT 1 FROM market_c2c_dispute_handlers h WHERE h.user_id=u.id AND h.enabled=1)))
+               AND (?6 NOT IN('late','lateClosed') OR o.late_state=CASE WHEN ?6='late' THEN 'open' ELSE 'closed' END)
+               AND (?6 NOT IN('falsePayment','clearRestriction') OR o.version=?7)
+               AND (o.state!='awaiting_payment' OR julianday(o.deadline)>julianday(?4)))",
+            params![field("orderId"), item.recipient_user_id, field("status"), time,
+                field("role"), field("action"), item.payload.get("version").and_then(Value::as_i64)],
+            |row| row.get(0),
+        ).map_err(db_error("verify voucher order notice")),
         "c2c_order_updated" | "c2c_seller_changed" => super::c2c_notice_current_tx(conn,item,time),
         "wallet_transfer_return_requested" => conn.query_row("SELECT EXISTS(SELECT 1 FROM market_transfer_returns r JOIN market_wallet_transfers t ON t.id=r.transfer_id WHERE r.id=?1 AND r.status='requested' AND t.recipient_user_id=?2)",params![field("returnId"),item.recipient_user_id],|r|r.get(0)).map_err(db_error("recheck return request")),
         "topup_credited" => conn.query_row(

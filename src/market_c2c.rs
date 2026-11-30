@@ -84,6 +84,9 @@ fn opening_blockers_tx(conn: &Connection) -> Result<Vec<&'static str>, AppError>
     let p = policy_tx(conn)?;
     let w = crate::market_wallet_policy::policy_tx(conn)?;
     let mut blockers = Vec::new();
+    if crate::market_vouchers::cutover_tx(conn)? {
+        blockers.push("C2C_RETIRED");
+    }
     if !p.enabled {
         blockers.push("C2C_DISABLED");
     }
@@ -147,6 +150,11 @@ fn save_policy_tx(
     input: &Policy,
     time: &str,
 ) -> Result<Policy, AppError> {
+    if crate::market_vouchers::cutover_tx(conn)? {
+        return Err(AppError::Gone(
+            "C2C new sales have moved to the voucher market".into(),
+        ));
+    }
     if !(100..=10_000_000).contains(&input.admission_minor)
         || input.min_minor < 1
         || input.max_minor < input.min_minor
@@ -185,7 +193,7 @@ fn audit_tx(
         params![Uuid::new_v4().to_string(),actor,action,kind,id,reason,time]).map_err(db_error("audit C2C action"))?;
     Ok(())
 }
-fn dispute_handler_tx(conn: &Connection, user: &str) -> Result<bool, AppError> {
+pub(crate) fn dispute_handler_tx(conn: &Connection, user: &str) -> Result<bool, AppError> {
     conn.query_row("SELECT EXISTS(SELECT 1 FROM market_c2c_dispute_handlers h JOIN users u ON u.id=h.user_id WHERE h.user_id=?1 AND h.enabled=1 AND u.status='active' AND u.email_verified_at IS NOT NULL)",params![user],|r|r.get(0)).map_err(db_error("read C2C dispute authorization"))
 }
 fn set_dispute_handler_tx(
@@ -239,14 +247,66 @@ pub(crate) fn committed_transfer_units_tx(
     time: &str,
 ) -> Result<i64, AppError> {
     let day = at(time)?.date_naive().to_string();
-    conn.query_row(
-        "SELECT COALESCE(SUM(amount_units),0) FROM market_c2c_orders
+    let legacy: i64 = conn
+        .query_row(
+            "SELECT COALESCE(SUM(amount_units),0) FROM market_c2c_orders
         WHERE seller_id=?1 AND (status IN ('awaiting_seller','awaiting_payment','paid','disputed')
          OR (status='released' AND date(released_at)>=?2))",
-        params![user, day],
-        |r| r.get(0),
-    )
-    .map_err(db_error("sum C2C transfer commitments"))
+            params![user, day],
+            |r| r.get(0),
+        )
+        .map_err(db_error("sum C2C transfer commitments"))?;
+    Ok(legacy.saturating_add(crate::market_vouchers::outgoing_units_tx(conn, user, time)?))
+}
+/// An order reserves the buyer's shared exposure before payment. Reselling a
+/// voucher never contributes face value to the historical C2C reputation score.
+pub(crate) fn voucher_buyer_tx(
+    c: &Connection,
+    user: &str,
+    seller: &str,
+    minor: i64,
+    time: &str,
+) -> Result<(), AppError> {
+    let limits = risk::buyer_limits_tx(c, user, time)?;
+    if limits.suspended || limits.blocked_until.is_some() {
+        return Err(problem(
+            "C2C_BUYER_RESTRICTED",
+            "New purchases are temporarily restricted",
+        ));
+    }
+    let (age,trades,peers,volume):(f64,i64,i64,i64)=c.query_row("SELECT COALESCE(julianday(?2)-julianday(u.created_at),0),COUNT(DISTINCT p.order_id),COUNT(DISTINCT p.seller),COALESCE(SUM(p.minor),0)
+        FROM users u LEFT JOIN market_voucher_redeemed_purchases p ON p.buyer=u.id WHERE u.id=?1 GROUP BY u.id",params![user,time],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).map_err(db_error("read voucher buyer history"))?;
+    let (amount, slots) = if age >= 30.0 && volume >= 200000 && trades >= 10 && peers >= 3 {
+        (500000, 2)
+    } else if age >= 7.0 && volume >= 50000 && trades >= 3 && peers >= 2 {
+        (50000, 2)
+    } else {
+        (10000, 1)
+    };
+    let cap = limits.max_minor.max(amount);
+    let slots = limits.max_active.max(slots);
+    let (count,exposure):(i64,i64)=c.query_row("SELECT COUNT(*),COALESCE(SUM(minor),0) FROM (SELECT face_minor*quantity AS minor FROM market_voucher_orders WHERE buyer=?1 AND state IN('awaiting_payment','paid','disputed') UNION ALL SELECT amount_units/86400 FROM market_c2c_orders WHERE buyer_id=?1 AND status IN('awaiting_seller','awaiting_payment','paid','disputed'))",params![user],|r|Ok((r.get(0)?,r.get(1)?))).map_err(db_error("check voucher buyer reservations"))?;
+    if minor > cap || count >= slots || exposure.saturating_add(minor) > cap * slots {
+        return Err(problem(
+            "C2C_ORDER_LIMIT",
+            "Purchase exceeds the account's available order limit",
+        ));
+    }
+    if slots == 1 {
+        let (new_count,new_minor):(i64,i64)=c.query_row("SELECT COUNT(*),COALESCE(SUM(minor),0) FROM (SELECT buyer AS recipient,face_minor*quantity AS minor FROM market_voucher_orders WHERE seller=?1 AND state IN('awaiting_payment','paid','disputed')
+            UNION ALL SELECT buyer_id,amount_units/86400 FROM market_c2c_orders WHERE seller_id=?1 AND status IN('awaiting_seller','awaiting_payment','paid','disputed')) f WHERE NOT EXISTS(
+            SELECT 1 FROM users u WHERE u.id=f.recipient AND julianday(?2)-julianday(u.created_at)>=7 AND
+            (EXISTS(SELECT 1 FROM market_voucher_redeemed_purchases p WHERE p.buyer=u.id GROUP BY p.buyer HAVING SUM(p.minor)>=50000 AND COUNT(DISTINCT p.order_id)>=3 AND COUNT(DISTINCT p.seller)>=2)
+             OR EXISTS(SELECT 1 FROM market_c2c_orders o WHERE o.buyer_id=u.id AND o.status='released' GROUP BY o.buyer_id HAVING SUM(amount_units)>=4320000000 AND COUNT(*)>=3 AND COUNT(DISTINCT seller_id)>=2)))",params![seller,time],|r|Ok((r.get(0)?,r.get(1)?))).map_err(db_error("bound voucher seller exposure"))?;
+        let max = (wallet_snapshot_tx(c, seller)?.posted_units / 86400 / 4).clamp(10000, 100000);
+        if new_count >= 3 || new_minor.saturating_add(minor) > max {
+            return Err(problem(
+                "C2C_NEW_BUYER_EXPOSURE",
+                "Seller's pending reservations for new buyers are full",
+            ));
+        }
+    }
+    Ok(())
 }
 fn stock_tx(conn: &Connection, user: &str, time: &str) -> Result<i64, AppError> {
     let w = crate::market_wallet_policy::policy_tx(conn)?;
@@ -1586,6 +1646,18 @@ pub(crate) async fn run_housekeeping(
                             tx.commit().map_err(db_error("commit C2C housekeeping"))
                         })
                 };
+                let voucher_result = {
+                    let conn = store.conn.lock().await;
+                    conn.transaction_with_behavior(crate::db::TransactionBehavior::Immediate)
+                        .map_err(db_error("begin voucher housekeeping"))
+                        .and_then(|tx| {
+                            crate::market_vouchers::housekeeping_tx(&tx, &crate::market_wallet::now())?;
+                            tx.commit().map_err(db_error("commit voucher housekeeping"))
+                        })
+                };
+                if let Err(error) = voucher_result {
+                    tracing::warn!(%error, "voucher housekeeping deferred");
+                }
                 if result.is_err() {
                     tracing::warn!("C2C housekeeping deferred; reservations remain protected");
                 }

@@ -1,0 +1,453 @@
+use super::*;
+use base64::{Engine, engine::general_purpose::STANDARD};
+use ed25519_dalek::{Signer, SigningKey};
+
+const AT: &str = "2026-11-29T23:55:00Z";
+const MIDNIGHT: &str = "2026-11-30T00:05:00Z";
+
+fn actor(c: &Connection, user: &str) -> AuthSession {
+    let mut a = crate::market_finance_auth::test_session(c, user);
+    let proof = id();
+    let key = SigningKey::from_bytes(&[31; 32]);
+    let signature = STANDARD.encode(key.sign(proof.as_bytes()).to_bytes());
+    c.execute("INSERT INTO market_financial_request_proofs(id,user_id,session_id,device_id,nonce,binding,canonical,signature,public_key,created_at,expires_at) VALUES(?1,?2,?3,?4,?1,?5,?1,?6,?7,?8,'2100-01-01T00:00:00Z')",
+        params![proof,user,a.session_id,a.auth_source_id,digest(&proof),signature,STANDARD.encode(key.verifying_key().as_bytes()),AT]).unwrap();
+    a.financial_proof_id = Some(proof);
+    a
+}
+fn fixture(minor: i64) -> (Connection, AuthSession, AuthSession) {
+    let c = crate::test_support::database().unwrap();
+    let seller = actor(&c, "issuer");
+    let buyer = actor(&c, "buyer");
+    assert!(!policy(&c).unwrap().cutover);
+    assert!(cards::issue(&c, &seller, 100, 1, AT).is_err());
+    c.execute(
+        "UPDATE market_voucher_policy SET cutover=1,issuing=1,trading=1,exporting=1",
+        [],
+    )
+    .unwrap();
+    crate::market_wallet::credit_verified_topup_tx(
+        &c,
+        &seller.user_id,
+        "opening-balance",
+        minor,
+        "topup",
+        AT,
+    )
+    .unwrap();
+    (c, seller, buyer)
+}
+fn transaction<T>(
+    c: &Connection,
+    f: impl FnOnce(&Connection) -> Result<T, AppError>,
+) -> Result<T, AppError> {
+    let tx = c
+        .transaction_with_behavior(crate::db::TransactionBehavior::Immediate)
+        .unwrap();
+    let value = f(&tx)?;
+    tx.commit().unwrap();
+    Ok(value)
+}
+fn balance(c: &Connection, a: &AuthSession) -> i64 {
+    wallet_snapshot_tx(c, &a.user_id).unwrap().available_units
+}
+fn view(
+    c: &Connection,
+    a: &AuthSession,
+    name: &str,
+    id: &str,
+    time: &str,
+) -> Result<Value, AppError> {
+    let query = serde_json::from_value(json!({"view":name,"id":id})).unwrap();
+    read::get(c, a, &query, false, time)
+}
+fn issue(c: &Connection, a: &AuthSession, face: i64) -> String {
+    let batch = transaction(c, |tx| cards::issue(tx, a, face, 1, AT)).unwrap();
+    c.query_row(
+        "SELECT id FROM market_voucher_cards WHERE batch_id=?1",
+        params![batch["id"].as_str().unwrap()],
+        |r| r.get(0),
+    )
+    .unwrap()
+}
+fn terms(price: i64) -> Terms {
+    Terms {
+        currency: "USD".into(),
+        price_minor: price,
+        method: "Bank".into(),
+        instructions: "Reference account A".into(),
+        qr: None,
+    }
+}
+fn listing(c: &Connection, a: &AuthSession, card: &str) -> String {
+    orders::publish(c, a, &[card.into()], &terms(100), AT).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .into()
+}
+fn buy(c: &Connection, a: &AuthSession, listing: &str) -> String {
+    transaction(c, |tx| orders::buy(tx, a, listing, 1, 1, "192.0.2.7", AT)).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .into()
+}
+
+#[test]
+fn exactly_one_dollar_and_all_fixed_faces_are_fully_funded() {
+    for face in FACES {
+        let (c, seller, _) = fixture(face);
+        assert!(cards::issue(&c, &seller, 200, 1, AT).is_err());
+        assert!(cards::issue(&c, &seller, face, 2, AT).is_err());
+        let card = issue(&c, &seller, face);
+        assert_eq!(balance(&c, &seller), 0);
+        assert!(!audit::card_broken(&c, &card).unwrap());
+        cards::redeem(&c, &seller, cards::Credential::Held(&card), AT).unwrap();
+        assert!(cards::redeem(&c, &seller, cards::Credential::Held(&card), AT).is_err());
+        assert_eq!(balance(&c, &seller), units_from_minor(face).unwrap());
+        assert_eq!(audit::audit_tx(&c, AT).unwrap(), 0);
+    }
+}
+#[test]
+fn issuance_leaves_reserved_and_due_service_funds_in_the_wallet() {
+    let (c, seller, _) = fixture(400);
+    crate::market_wallet::reserve_wallet_tx(
+        &c,
+        &seller.user_id,
+        "service",
+        "reserved",
+        "rental",
+        units_from_minor(100).unwrap(),
+        None,
+        AT,
+    )
+    .unwrap();
+    c.execute(
+        "INSERT INTO market_platform_contracts(
+            id, product_kind, product_ref, trial_scope_ref, quote_id, request_fingerprint,
+            buyer_user_id, provider_user_id, offer_revision, billing_model, cycle_price_minor,
+            renewal_policy, status, created_at, updated_at, last_evaluated_at)
+         VALUES ('due','share','due','due','service-quote','fp',?1,'provider',1,'calendar_month',
+                 200,'manual','trialing',?2,?2,?2)",
+        params![seller.user_id, AT],
+    )
+    .unwrap();
+    assert_eq!(
+        mintable(&c, &seller.user_id, AT).unwrap(),
+        units_from_minor(100).unwrap()
+    );
+    assert!(transaction(&c, |tx| cards::issue(tx, &seller, 100, 2, AT)).is_err());
+    issue(&c, &seller, 100);
+    assert_eq!(mintable(&c, &seller.user_id, AT).unwrap(), 0);
+    let wallet = wallet_snapshot_tx(&c, &seller.user_id).unwrap();
+    assert_eq!(wallet.held_units, units_from_minor(100).unwrap());
+    assert_eq!(wallet.available_units, units_from_minor(200).unwrap());
+}
+
+#[test]
+fn discounted_sale_reserves_across_midnight_and_credits_only_on_redemption() {
+    let (c, seller, buyer) = fixture(1000);
+    let card = issue(&c, &seller, 1000);
+    let item = listing(&c, &seller, &card);
+    assert!(
+        transaction(&c, |tx| orders::buy(
+            tx,
+            &buyer,
+            &item,
+            1,
+            2,
+            "192.0.2.7",
+            AT
+        ))
+        .is_err()
+    );
+    let oid = buy(&c, &buyer, &item);
+    let stranger = actor(&c, "stranger");
+    assert!(view(&c, &stranger, "order", &oid, AT).is_err());
+    assert!(
+        !view(&c, &stranger, "listings", "", AT)
+            .unwrap()
+            .to_string()
+            .contains("Reference account A")
+    );
+    orders::edit(&c, &seller, &item, 1, Some(&terms(500)), AT).unwrap();
+    let detail = view(&c, &buyer, "order", &oid, AT).unwrap();
+    assert_eq!(detail["priceMinor"], 100);
+    assert_eq!(detail["faceMinor"], 1000);
+    assert_eq!(
+        outgoing_units_tx(&c, &seller.user_id, MIDNIGHT).unwrap(),
+        units_from_minor(1000).unwrap()
+    );
+    assert!(cards::prepare(&c, &seller, &[card.clone()], MIDNIGHT).is_err());
+    orders::act(&c, &buyer, &oid, 1, orders::Operation::Paid, None, MIDNIGHT).unwrap();
+    orders::expire_orders(&c, "2026-12-02T00:00:00Z").unwrap();
+    assert_eq!(
+        view(&c, &buyer, "order", &oid, MIDNIGHT).unwrap()["state"],
+        "disputed"
+    );
+    assert!(
+        orders::resolve(
+            &c,
+            &seller,
+            &oid,
+            3,
+            orders::Decision::Return,
+            "own order",
+            MIDNIGHT
+        )
+        .is_err()
+    );
+    orders::resolve(
+        &c,
+        &stranger,
+        &oid,
+        3,
+        orders::Decision::Deliver,
+        "Payment verified against bank record",
+        "2026-12-02T00:01:00Z",
+    )
+    .unwrap();
+    assert_eq!(balance(&c, &buyer), 0);
+    assert!(cards::redeem(&c, &seller, cards::Credential::Held(&card), MIDNIGHT).is_err());
+    cards::redeem(
+        &c,
+        &buyer,
+        cards::Credential::Held(&card),
+        "2026-12-02T00:02:00Z",
+    )
+    .unwrap();
+    assert_eq!(balance(&c, &buyer), units_from_minor(1000).unwrap());
+    assert_eq!(audit::audit_tx(&c, "2026-12-02T00:02:00Z").unwrap(), 0);
+}
+#[test]
+fn recovering_an_export_receipt_never_repeats_a_secret() {
+    let (c, seller, buyer) = fixture(100);
+    let card = issue(&c, &seller, 100);
+    let command = Action::PrepareExport {
+        card_ids: vec![card.clone()],
+    };
+    let key = "saved-file-intent";
+    let prepare = || {
+        transaction(&c, |tx| {
+            http::apply_once(tx, &seller, key, "user", &command, AT, |tx, t| {
+                cards::prepare(tx, &seller, std::slice::from_ref(&card), t)
+            })
+        })
+    };
+    let draft = prepare().unwrap();
+    let eid = draft["id"].as_str().unwrap();
+    let code = draft["codes"][0]["code"].as_str().unwrap();
+    let token = draft["token"].as_str().unwrap();
+    let receipt = json!({"id":eid,"replayed":true});
+    assert_eq!(prepare().unwrap(), receipt);
+    assert_eq!(view(&c, &seller, "receipt", key, AT).unwrap(), receipt);
+    assert!(view(&c, &buyer, "receipt", key, AT).is_err());
+    assert!(
+        transaction(&c, |tx| http::apply_once(
+            tx,
+            &seller,
+            key,
+            "user",
+            &Action::Issue {
+                face_minor: 100,
+                quantity: 1
+            },
+            AT,
+            |_, _| panic!("must detect a changed intent")
+        ))
+        .is_err()
+    );
+    assert!(cards::redeem(&c, &buyer, cards::Credential::Bearer(code), AT).is_err());
+    assert!(
+        transaction(&c, |tx| orders::publish(
+            tx,
+            &seller,
+            std::slice::from_ref(&card),
+            &terms(100),
+            AT
+        ))
+        .is_err()
+    );
+    assert!(cards::activate(&c, &seller, eid, "wrong token", AT).is_err());
+    cards::activate(&c, &seller, eid, token, AT).unwrap();
+    assert!(cards::cancel(&c, &seller, eid, AT).is_err());
+    assert!(cards::redeem(&c, &seller, cards::Credential::Held(&card), AT).is_err());
+    let redeem = || {
+        transaction(&c, |tx| {
+            http::apply_once(
+                tx,
+                &buyer,
+                "redeem-intent",
+                "user",
+                &Action::RedeemCode { code: code.into() },
+                AT,
+                |conn, t| cards::redeem(conn, &buyer, cards::Credential::Bearer(code), t),
+            )
+        })
+    };
+    assert_eq!(redeem().unwrap(), json!({"id":card, "creditedMinor":100}));
+    let credited = json!({"id":card, "creditedMinor":100, "replayed":true});
+    assert_eq!(redeem().unwrap(), credited);
+    assert_eq!(
+        view(&c, &buyer, "receipt", "redeem-intent", AT).unwrap(),
+        credited
+    );
+    assert!(cards::redeem(&c, &seller, cards::Credential::Bearer(code), AT).is_err());
+    assert_eq!(balance(&c, &buyer), units_from_minor(100).unwrap());
+    assert_eq!(
+        outgoing_units_tx(&c, &seller.user_id, AT).unwrap(),
+        units_from_minor(100).unwrap()
+    );
+    assert_eq!(audit::audit_tx(&c, AT).unwrap(), 0);
+}
+#[test]
+fn exported_codes_match_their_denominations_in_a_mixed_batch() {
+    let (c, seller, buyer) = fixture(1100);
+    let ten = issue(&c, &seller, 1000);
+    let one = issue(&c, &seller, 100);
+    let draft = transaction(&c, |tx| {
+        cards::prepare(tx, &seller, &[ten.clone(), one.clone()], AT)
+    })
+    .unwrap();
+    let code_records = draft["codes"].as_array().unwrap();
+    assert_eq!(code_records.len(), 2);
+    let export = draft["id"].as_str().unwrap();
+    assert_eq!(draft["expiresAt"], after(AT, 15).unwrap());
+    transaction(&c, |tx| {
+        cards::activate(tx, &seller, export, draft["token"].as_str().unwrap(), AT)
+    })
+    .unwrap();
+    for ((card, face), record) in [(ten, 1000), (one, 100)].into_iter().zip(code_records) {
+        assert_eq!(record["faceMinor"], face);
+        let before = balance(&c, &buyer);
+        let result = transaction(&c, |tx| {
+            cards::redeem(
+                tx,
+                &buyer,
+                cards::Credential::Bearer(record["code"].as_str().unwrap()),
+                AT,
+            )
+        })
+        .unwrap();
+        assert_eq!(result["id"], card);
+        assert_eq!(
+            balance(&c, &buyer) - before,
+            units_from_minor(face).unwrap()
+        );
+    }
+}
+
+#[test]
+fn expired_drafts_and_unpaid_orders_release_stock_without_reviving_old_claims() {
+    let (c, seller, buyer) = fixture(100);
+    let card = issue(&c, &seller, 100);
+    let draft = cards::prepare(&c, &seller, std::slice::from_ref(&card), AT).unwrap();
+    let later = "2026-11-30T01:00:00Z";
+    cards::expire_exports(&c, later).unwrap();
+    assert!(
+        cards::activate(
+            &c,
+            &seller,
+            draft["id"].as_str().unwrap(),
+            draft["token"].as_str().unwrap(),
+            later
+        )
+        .is_err()
+    );
+    let item = listing(&c, &seller, &card);
+    let oid = buy(&c, &buyer, &item);
+    assert!(view(&c, &buyer, "order", &oid, later).unwrap()["instructions"].is_null());
+    orders::edit(&c, &seller, &item, 1, None, AT).unwrap();
+    orders::expire_orders(&c, later).unwrap();
+    orders::act(
+        &c,
+        &buyer,
+        &oid,
+        2,
+        orders::Operation::Late,
+        Some("Bank confirmed late payment"),
+        later,
+    )
+    .unwrap();
+    let third = actor(&c, "operator");
+    orders::resolve(
+        &c,
+        &third,
+        &oid,
+        3,
+        orders::Decision::CloseLate,
+        "Bank transfer returned",
+        later,
+    )
+    .unwrap();
+    cards::redeem(&c, &seller, cards::Credential::Held(&card), later).unwrap();
+    assert_eq!(balance(&c, &buyer), 0);
+    assert!(!audit::order_broken(&c, &oid).unwrap());
+}
+#[test]
+fn false_payment_correction_retains_original_evidence_and_does_not_move_money() {
+    let (c, seller, buyer) = fixture(1000);
+    let card = issue(&c, &seller, 1000);
+    let item = listing(&c, &seller, &card);
+    let oid = buy(&c, &buyer, &item);
+    orders::act(&c, &buyer, &oid, 1, orders::Operation::Paid, None, AT).unwrap();
+    orders::act(
+        &c,
+        &seller,
+        &oid,
+        2,
+        orders::Operation::Dispute,
+        Some("Bank found no matching receipt"),
+        AT,
+    )
+    .unwrap();
+    let handler = actor(&c, "operator");
+    orders::resolve(
+        &c,
+        &handler,
+        &oid,
+        3,
+        orders::Decision::FalsePayment,
+        "Payment statement reviewed",
+        AT,
+    )
+    .unwrap();
+    assert!(read::handler_can_read(&c, &handler.user_id, &oid).unwrap());
+    assert!(
+        transaction(&c, |tx| orders::buy(
+            tx,
+            &buyer,
+            &item,
+            1,
+            1,
+            "192.0.2.7",
+            AT
+        ))
+        .is_err()
+    );
+    assert!(
+        orders::resolve(
+            &c,
+            &buyer,
+            &oid,
+            4,
+            orders::Decision::ClearRestriction,
+            "Correction",
+            AT
+        )
+        .is_err()
+    );
+    orders::resolve(
+        &c,
+        &handler,
+        &oid,
+        4,
+        orders::Decision::ClearRestriction,
+        "New evidence reverses the decision",
+        AT,
+    )
+    .unwrap();
+    assert!(orders::restriction(&c, &oid).unwrap().is_none());
+    assert!(!read::handler_can_read(&c, &handler.user_id, &oid).unwrap());
+    assert_eq!(balance(&c, &buyer), 0);
+    assert_ne!(buy(&c, &buyer, &item), oid);
+}

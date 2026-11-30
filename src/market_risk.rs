@@ -10,7 +10,7 @@ use axum::{
     Json, Router,
     extract::State,
     http::{HeaderMap, header},
-    routing::get,
+    routing::{get, put},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -114,7 +114,7 @@ pub(crate) fn require_incoming_tx(
     include_reservations: bool,
 ) -> Result<(), AppError> {
     let p = policy_tx(conn)?;
-    let used:i64=conn.query_row("SELECT (SELECT COALESCE(SUM(amount_units),0) FROM market_wallet_transfer_commitments WHERE recipient_user_id=?1 AND julianday(created_at)>julianday(?2)-1)+(SELECT COALESCE(SUM(amount_units),0) FROM market_c2c_orders WHERE buyer_id=?1 AND ((status='released' AND julianday(released_at)>julianday(?2)-1) OR (?3=1 AND status IN ('awaiting_seller','awaiting_payment','paid','disputed'))))",params![user,time,include_reservations],|r|r.get(0)).map_err(db_error("sum wallet incoming risk"))?;
+    let used:i64=conn.query_row("SELECT (SELECT COALESCE(SUM(minor),0)*86400 FROM market_voucher_flow WHERE recipient=?1 AND ((?3=1 AND settled_at IS NULL) OR julianday(settled_at)>julianday(?2)-1))+(SELECT COALESCE(SUM(amount_units),0) FROM market_wallet_transfer_commitments WHERE recipient_user_id=?1 AND julianday(created_at)>julianday(?2)-1)+(SELECT COALESCE(SUM(amount_units),0) FROM market_c2c_orders WHERE buyer_id=?1 AND ((status='released' AND julianday(released_at)>julianday(?2)-1) OR (?3=1 AND status IN ('awaiting_seller','awaiting_payment','paid','disputed'))))",params![user,time,include_reservations],|r|r.get(0)).map_err(db_error("sum wallet incoming risk"))?;
     let max = crate::market_wallet::units_from_minor(p.incoming_user_day_minor)?;
     if used.checked_add(units).is_none_or(|v| v > max) {
         return Err(limit(
@@ -125,10 +125,15 @@ pub(crate) fn require_incoming_tx(
     Ok(())
 }
 pub fn router() -> Router<ServerState> {
-    Router::new().route(
-        "/v1/admin/market-finance/risk-policy",
-        get(get_policy).put(set_policy),
-    )
+    Router::new()
+        .route(
+            "/v1/admin/market-finance/risk-policy",
+            get(get_policy).put(set_policy),
+        )
+        .route(
+            "/v1/admin/market-finance/risk-policy/circuit",
+            put(set_circuit),
+        )
 }
 async fn get_policy(
     State(state): State<ServerState>,
@@ -141,43 +146,183 @@ async fn get_policy(
         Json(policy_tx(&conn)?),
     ))
 }
-async fn set_policy(
-    State(state): State<ServerState>,
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct LimitChanges {
+    version: i64,
+    topup_user_day_minor: Option<i64>,
+    topup_channel_day_minor: Option<i64>,
+    topup_global_day_minor: Option<i64>,
+    topup_global_hour_minor: Option<i64>,
+    incoming_user_day_minor: Option<i64>,
+    chain_verification_required: Option<bool>,
+    // Older clients send the entire policy. Treat the circuit bit as a
+    // precondition, never as an instruction to release a circuit.
+    topup_circuit_open: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CircuitChange {
+    version: i64,
+    open: bool,
+}
+
+enum PolicyChange {
+    Limits(LimitChanges),
+    Circuit(CircuitChange),
+}
+
+fn apply_change_tx(
+    conn: &Connection,
+    change: PolicyChange,
+    actor: &crate::models::AuthSession,
+    time: &str,
+) -> Result<RiskPolicy, AppError> {
+    let before = policy_tx(conn)?;
+    let version = match &change {
+        PolicyChange::Limits(input) => input.version,
+        PolicyChange::Circuit(input) => input.version,
+    };
+    let conflict = || {
+        AppError::coded_conflict(
+            "WALLET_RISK_POLICY_CHANGED",
+            "risk policy changed; review current values",
+            json!({}),
+        )
+    };
+    if before.version != version {
+        return Err(conflict());
+    }
+    let changed = match change {
+        PolicyChange::Limits(input) => {
+            if input.topup_circuit_open.is_some_and(|open| open != before.topup_circuit_open) {
+                return Err(conflict());
+            }
+            let amounts = [input.topup_user_day_minor, input.topup_channel_day_minor,
+                input.topup_global_day_minor, input.topup_global_hour_minor, input.incoming_user_day_minor];
+            if amounts.iter().all(Option::is_none) && input.chain_verification_required.is_none() {
+                return Err(AppError::BadRequest("select a risk setting to change".into()));
+            }
+            for amount in amounts.into_iter().flatten() {
+                if !(100..=1_000_000_000).contains(&amount) {
+                    return Err(AppError::BadRequest("risk limits must be between US$1 and US$10 million".into()));
+                }
+            }
+            conn.execute("UPDATE market_financial_risk_policy SET version=version+1,
+                topup_user_day_minor=COALESCE(?2,topup_user_day_minor),
+                topup_channel_day_minor=COALESCE(?3,topup_channel_day_minor),
+                topup_global_day_minor=COALESCE(?4,topup_global_day_minor),
+                topup_global_hour_minor=COALESCE(?5,topup_global_hour_minor),
+                incoming_user_day_minor=COALESCE(?6,incoming_user_day_minor),
+                chain_verification_required=COALESCE(?7,chain_verification_required), updated_at=?8
+                WHERE id=1 AND version=?1",
+                params![version, input.topup_user_day_minor, input.topup_channel_day_minor, input.topup_global_day_minor, input.topup_global_hour_minor, input.incoming_user_day_minor, input.chain_verification_required, time])
+        }
+        PolicyChange::Circuit(input) => conn.execute(
+            "UPDATE market_financial_risk_policy SET topup_circuit_open=?2, version=version+1, updated_at=?3 WHERE id=1 AND version=?1",
+            params![version, input.open, time]),
+    }.map_err(db_error("save wallet risk policy"))?;
+    if changed != 1 {
+        return Err(conflict());
+    }
+    let after = policy_tx(conn)?;
+    conn.execute("INSERT INTO market_financial_risk_events(id,kind,subject_id,object_id,details_json,created_at)
+        VALUES(?1,'risk_policy_changed',?2,?1,?3,?4)",
+        params![Uuid::new_v4().to_string(), actor.user_id, json!({"before":before,"after":after,"proofId":actor.financial_proof_id}).to_string(), time])
+        .map_err(db_error("audit risk policy update"))?;
+    Ok(after)
+}
+
+async fn write_change(
+    state: ServerState,
     headers: HeaderMap,
-    Json(input): Json<RiskPolicy>,
+    change: PolicyChange,
 ) -> Result<impl axum::response::IntoResponse, AppError> {
     let actor = crate::market_finance_auth::write_owner_session(&state, &headers).await?;
-    for value in [
-        input.topup_user_day_minor,
-        input.topup_channel_day_minor,
-        input.topup_global_day_minor,
-        input.topup_global_hour_minor,
-        input.incoming_user_day_minor,
-    ] {
-        if !(100..=1_000_000_000).contains(&value) {
-            return Err(AppError::BadRequest(
-                "risk limits must be between US$1 and US$10 million".into(),
-            ));
-        }
-    }
     let conn = state.store.conn.lock().await;
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(db_error("begin risk policy update"))?;
     let time = crate::market_wallet::now();
     crate::market_finance_auth::require_live_session_tx(&tx, &actor, &time)?;
-    let before = policy_tx(&tx)?;
-    if tx.execute("UPDATE market_financial_risk_policy SET version=version+1,topup_user_day_minor=?2,topup_channel_day_minor=?3,topup_global_day_minor=?4,topup_global_hour_minor=?5,incoming_user_day_minor=?6,chain_verification_required=?7,topup_circuit_open=?8,updated_at=?9 WHERE id=1 AND version=?1",params![input.version,input.topup_user_day_minor,input.topup_channel_day_minor,input.topup_global_day_minor,input.topup_global_hour_minor,input.incoming_user_day_minor,input.chain_verification_required,input.topup_circuit_open,time]).map_err(db_error("save wallet risk policy"))?!=1{return Err(AppError::Conflict("risk policy changed; reload".into()))}
-    conn.execute("INSERT INTO market_financial_risk_events(id,kind,subject_id,object_id,details_json,created_at) VALUES(?1,'risk_policy_changed',?2,?1,?3,?4)",params![Uuid::new_v4().to_string(),actor.user_id,json!({"before":before,"after":input,"proofId":actor.financial_proof_id}).to_string(),time]).map_err(db_error("audit risk policy update"))?;
+    let after = apply_change_tx(&tx, change, &actor, &time)?;
     tx.commit().map_err(db_error("commit risk policy"))?;
-    Ok((
-        [(header::CACHE_CONTROL, "private, no-store")],
-        Json(policy_tx(&conn)?),
-    ))
+    Ok(([(header::CACHE_CONTROL, "private, no-store")], Json(after)))
+}
+
+async fn set_policy(
+    State(state): State<ServerState>,
+    headers: HeaderMap,
+    Json(input): Json<LimitChanges>,
+) -> Result<impl axum::response::IntoResponse, AppError> {
+    write_change(state, headers, PolicyChange::Limits(input)).await
+}
+
+async fn set_circuit(
+    State(state): State<ServerState>,
+    headers: HeaderMap,
+    Json(input): Json<CircuitChange>,
+) -> Result<impl axum::response::IntoResponse, AppError> {
+    write_change(state, headers, PolicyChange::Circuit(input)).await
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn editing_limits_cannot_release_an_automatic_circuit_trip() {
+        let conn = crate::test_support::database().unwrap();
+        let actor = crate::market_finance_auth::test_session(&conn, "risk-owner");
+        let time = "2026-11-17T00:00:00Z";
+        conn.execute(
+            "UPDATE market_financial_risk_policy SET topup_global_hour_minor=100",
+            [],
+        )
+        .unwrap();
+        let original = policy_tx(&conn).unwrap();
+        assert_eq!(
+            settlement_review_tx(&conn, "order", "channel", 101, time).unwrap(),
+            Some("topup_velocity_exceeded")
+        );
+        let tripped = policy_tx(&conn).unwrap();
+        assert!(tripped.topup_circuit_open);
+        let limits = |body| {
+            apply_change_tx(
+                &conn,
+                PolicyChange::Limits(serde_json::from_value(body).unwrap()),
+                &actor,
+                time,
+            )
+        };
+        let mut old_form = json!(original);
+        assert_eq!(
+            limits(old_form.clone()).unwrap_err().code(),
+            Some("WALLET_RISK_POLICY_CHANGED")
+        );
+        old_form["version"] = json!(tripped.version);
+        assert_eq!(
+            limits(old_form).unwrap_err().code(),
+            Some("WALLET_RISK_POLICY_CHANGED")
+        );
+        let next = limits(json!({"version":tripped.version,"topupUserDayMinor":250000})).unwrap();
+        assert_eq!(next.topup_user_day_minor, 250000);
+        assert_eq!(next.topup_global_hour_minor, 100);
+        assert!(next.topup_circuit_open);
+        let released = apply_change_tx(
+            &conn,
+            PolicyChange::Circuit(CircuitChange {
+                version: next.version,
+                open: false,
+            }),
+            &actor,
+            time,
+        )
+        .unwrap();
+        assert!(!released.topup_circuit_open);
+        assert_eq!(released.topup_user_day_minor, next.topup_user_day_minor);
+        assert_eq!(released.version, next.version + 1);
+    }
+
     #[test]
     fn incoming_limit_counts_transfers_and_pending_c2c() {
         let c = crate::test_support::database().unwrap();

@@ -1291,6 +1291,40 @@ fn cny_quotes_need_fresh_rate_and_integer_rounding_is_exact() {
     assert_eq!(preview(&c, "buyer", 100).pay_minor, 101);
 }
 #[test]
+fn voucher_cutover_preserves_original_c2c_delivery_and_blocks_pending_quotes() {
+    let c = fixture();
+    offer(&c);
+    let first = input(&preview(&c, "buyer", 1000));
+    let unused = input(&preview(&c, "other", 100));
+    let old = transaction(&c, |tx| {
+        create_tx(tx, "buyer", &first, "settle-legacy", "127.0.0.1", AT)
+    })
+    .unwrap();
+    c.execute(
+        "UPDATE market_voucher_policy SET cutover=1,trading=1 WHERE id=1",
+        [],
+    )
+    .unwrap();
+    assert_eq!(
+        opening_blockers_tx(&c).unwrap().first(),
+        Some(&"C2C_RETIRED")
+    );
+    assert!(create_tx(&c, "other", &unused, "unused-quote", "127.0.0.2", AT).is_err());
+    assert_eq!(
+        create_tx(&c, "buyer", &first, "settle-legacy", "127.0.0.1", AT)
+            .unwrap()
+            .id,
+        old.id
+    );
+    let paid = paid(&c, &old);
+    transaction(&c, |tx| release_tx(tx, &paid, "seller", AT)).unwrap();
+    assert_eq!(
+        wallet_snapshot_tx(&c, "buyer").unwrap().posted_units,
+        units_from_minor(1000).unwrap()
+    );
+    assert!(evidence_valid_tx(&c, &old.id).unwrap());
+}
+#[test]
 fn reservation_and_delivery_are_atomic_conserve_credit_and_replay_once() {
     let c = fixture();
     offer(&c);

@@ -61,6 +61,12 @@ pub(crate) struct NotificationKind {
 
 pub(crate) const KINDS: &[NotificationKind] = &[
     NotificationKind {
+        kind: "voucher_order_updated",
+        mandatory: true,
+        subject_en: "Voucher order updated",
+        subject_zh: "卡密订单已更新",
+    },
+    NotificationKind {
         kind: "wallet_transfer_return_requested",
         mandatory: true,
         subject_en: "Balance return requested",
@@ -794,6 +800,13 @@ fn render(item: &Claimed, dashboard: &str) -> (String, String) {
             ),
         );
     }
+    if item.event_kind == "voucher_order_updated" {
+        let url = email::destination(item, dashboard).unwrap_or_else(|| dashboard.to_string());
+        return (
+            format!("{subject_zh} / {subject_en}"),
+            format!("{subject_zh} / {subject_en}\n{url}"),
+        );
+    }
     if item.event_kind == "c2c_order_updated" {
         let id = item
             .payload
@@ -856,7 +869,7 @@ fn render(item: &Claimed, dashboard: &str) -> (String, String) {
             _ => "Review the current order before taking action.",
         };
         let destination = if role == "handler" {
-            format!("settings/?panel=market_finance&c2cOrder={id}")
+            format!("operations/?section=finance&view=c2c-orders&c2cOrder={id}")
         } else {
             format!("account/wallet/?c2cOrder={id}")
         };
@@ -1236,7 +1249,7 @@ mod tests {
             ..item
         };
         let (_, text) = render(&handler, "https://router.example");
-        assert!(text.ends_with("/settings/?panel=market_finance&c2cOrder=order"));
+        assert!(text.ends_with("/operations/?section=finance&view=c2c-orders&c2cOrder=order"));
     }
 
     #[test]

@@ -79,7 +79,7 @@ pub(super) fn amount(payload: &Value) -> Option<String> {
         .map(|n| minor(n, "USD"))
 }
 
-fn destination(item: &Claimed, dashboard: &str) -> Option<String> {
+pub(super) fn destination(item: &Claimed, dashboard: &str) -> Option<String> {
     let mut url = reqwest::Url::parse(dashboard).ok()?;
     if !matches!(url.scheme(), "http" | "https")
         || !url.username().is_empty()
@@ -127,7 +127,7 @@ fn destination(item: &Claimed, dashboard: &str) -> Option<String> {
     url.set_path(if provider {
         "/account/provider-settings/"
     } else if handler {
-        "/settings/"
+        "/operations/"
     } else {
         "/account/wallet/"
     });
@@ -135,10 +135,23 @@ fn destination(item: &Claimed, dashboard: &str) -> Option<String> {
         url.query_pairs_mut().append_pair("tab", "income");
     }
     if handler {
-        url.query_pairs_mut().append_pair("panel", "market_finance");
+        url.query_pairs_mut()
+            .append_pair("section", "finance")
+            .append_pair(
+                "view",
+                if item.event_kind == "voucher_order_updated" {
+                    "vouchers"
+                } else if item.event_kind.starts_with("c2c_") {
+                    "c2c-orders"
+                } else {
+                    "cases"
+                },
+            );
     }
     if let Some(id) = field(&item.payload, "orderId") {
-        let key = if item.event_kind.starts_with("c2c_") {
+        let key = if item.event_kind == "voucher_order_updated" {
+            "voucherOrder"
+        } else if item.event_kind.starts_with("c2c_") {
             "c2cOrder"
         } else {
             "topup"
@@ -235,6 +248,10 @@ pub(super) fn render(item: &Claimed, dashboard: &str) -> (String, String, String
         "wallet_transfer_cancelled" => (
             "Transfer withdrawn",
             "The scheduled transfer to the recipient below did not credit. The amount is back in your available balance.",
+        ),
+        "voucher_order_updated" => (
+            "Voucher order updated",
+            "Open the order to review payment, delivery or dispute information.",
         ),
         "c2c_order_updated" => match (action, field(p, "status").unwrap_or(""), role) {
             ("release_reminder", _, "seller") => (

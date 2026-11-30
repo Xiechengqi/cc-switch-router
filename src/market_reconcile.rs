@@ -55,6 +55,11 @@ const CRITICAL_CODES: &[&str] = &[
     "earning_conversion_orphan_journal",
     "c2c_evidence_mismatch",
     "c2c_orphan_journal",
+    "voucher_card_mismatch",
+    "voucher_order_mismatch",
+    "voucher_batch_mismatch",
+    "voucher_export_mismatch",
+    "voucher_orphan_journal",
     "client_termination_evidence_mismatch",
     "client_termination_orphan_journal",
     "share_termination_evidence_mismatch",
@@ -176,6 +181,10 @@ fn scope_blocked_tx(conn: &Connection, scope: FinanceScope<'_>) -> Result<bool, 
                      (SELECT id FROM market_wallet_pending_transfers WHERE sender_user_id = ?1 OR recipient_user_id = ?1))
                  OR (c.code = 'financial_request_proof_invalid' AND c.object_id IN
                      (SELECT id FROM market_financial_request_proofs WHERE user_id=?1))
+                 OR (c.code='voucher_card_mismatch' AND c.object_id IN (SELECT v.id FROM market_voucher_cards v JOIN market_voucher_batches b ON b.id=v.batch_id WHERE v.holder=?1 OR v.redeemed_by=?1 OR b.issuer=?1))
+                 OR (c.code='voucher_order_mismatch' AND c.object_id IN (SELECT id FROM market_voucher_orders WHERE buyer=?1 OR seller=?1))
+                 OR (c.code='voucher_batch_mismatch' AND c.object_id IN (SELECT id FROM market_voucher_batches WHERE issuer=?1))
+                 OR (c.code='voucher_export_mismatch' AND c.object_id IN (SELECT id FROM market_voucher_exports WHERE holder=?1))
                  OR (c.code = 'c2c_evidence_mismatch' AND c.object_id IN
                      (SELECT id FROM market_c2c_orders WHERE buyer_id = ?1 OR seller_id = ?1))
                  OR (c.code = 'earning_conversion_missing_evidence' AND c.object_id IN
@@ -238,7 +247,7 @@ pub(crate) fn ensure_finance_scopes_safe_tx(
     let global: bool = conn
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM market_finance_reconciliation_cases
-             WHERE status = 'open' AND code IN ('journal_unsealed', 'wallet_transfer_return_orphan_journal', 'wallet_transfer_orphan_journal', 'commission_orphan_journal', 'earning_conversion_orphan_journal', 'c2c_orphan_journal','client_termination_orphan_journal','share_termination_orphan_journal'))",
+             WHERE status = 'open' AND code IN ('journal_unsealed', 'wallet_transfer_return_orphan_journal', 'wallet_transfer_orphan_journal', 'commission_orphan_journal', 'earning_conversion_orphan_journal', 'c2c_orphan_journal','voucher_orphan_journal','client_termination_orphan_journal','share_termination_orphan_journal'))",
             [],
             |row| row.get(0),
         )
@@ -290,6 +299,7 @@ fn critical_case_still_failed_tx(
     object_id: &str,
 ) -> Result<bool, AppError> {
     match (code, object_kind) {
+        (code, _) if code.starts_with("voucher_") => crate::market_vouchers::evidence_broken_tx(conn,code,object_id),
         ("client_termination_evidence_mismatch","client_termination") => Ok(!crate::client_market_termination::evidence_valid_tx(conn,object_id)?),
         ("client_termination_orphan_journal","journal") => conn.query_row("SELECT EXISTS(SELECT 1 FROM market_journal_transactions j
             WHERE j.id=?1 AND j.source_kind IN ('client_termination','client_compensation')
@@ -604,7 +614,7 @@ pub(crate) fn resolve_case_tx(
 
 /// Durable keyset pagination over findings, with wraparound. Persistent bad
 /// rows in the first page cannot hide a later finding from an audit run.
-fn fair_ids_tx(
+pub(crate) fn fair_ids_tx(
     conn: &Connection,
     name: &str,
     sql: &str,
@@ -645,7 +655,8 @@ fn fair_ids_tx(
 }
 
 pub(crate) fn audit_finance_tx(conn: &Connection, now: &str) -> Result<usize, AppError> {
-    let mut opened = crate::market_c2c::audit_tx_cases(conn, now)?;
+    let mut opened = crate::market_c2c::audit_tx_cases(conn, now)?
+        + crate::market_vouchers::audit_tx(conn, now)?;
     let cursor: String = conn
         .query_row(
             "SELECT share_termination_audit_cursor FROM market_finance_control WHERE id=1",

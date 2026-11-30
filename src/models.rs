@@ -742,6 +742,8 @@ pub struct SessionStatusResponse {
     /// Server-owned capability; a general administrator is not a finance owner.
     #[serde(default)]
     pub can_audit_client_market: bool,
+    #[serde(default)]
+    pub can_manage_finance: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]

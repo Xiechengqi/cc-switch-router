@@ -1,0 +1,248 @@
+use super::*;
+use crate::{ServerState, market_finance_auth as auth};
+use axum::{
+    Json, Router,
+    extract::{ConnectInfo, Query, State},
+    http::{HeaderMap, header},
+    routing::get,
+};
+type Reply = Result<([(header::HeaderName, String); 2], Json<Value>), AppError>;
+fn reply(value: Value) -> Reply {
+    Ok((
+        [
+            (header::CACHE_CONTROL, "private, no-store".into()),
+            (
+                header::HeaderName::from_static("x-router-server-time"),
+                crate::market_wallet::now(),
+            ),
+        ],
+        Json(value),
+    ))
+}
+pub fn router() -> Router<ServerState> {
+    Router::new()
+        .route("/v1/market-wallet/vouchers", get(user_read))
+        .route(USER_ACTIONS, axum::routing::post(user_write))
+        .route("/v1/admin/market-finance/vouchers", get(admin_read))
+        .route(
+            "/v1/admin/market-finance/vouchers/actions",
+            axum::routing::post(admin_write),
+        )
+}
+async fn user_read(
+    State(s): State<ServerState>,
+    h: HeaderMap,
+    Query(q): Query<read::Query>,
+) -> Reply {
+    let a = crate::api::resolve_router_session(&s, &h)
+        .await?
+        .ok_or_else(|| AppError::Unauthorized("Login required".into()))?;
+    let c = s.store.conn.lock().await;
+    reply(read::get(&c, &a, &q, false, &crate::market_wallet::now())?)
+}
+async fn admin_read(
+    State(s): State<ServerState>,
+    h: HeaderMap,
+    Query(mut q): Query<read::Query>,
+) -> Reply {
+    let a = crate::api::require_admin_session(&s, &h).await?;
+    let owner = crate::api::is_finance_owner(&s.config, &a.email);
+    let c = s.store.conn.lock().await;
+    if !owner {
+        let allowed = crate::market_c2c::dispute_handler_tx(&c, &a.user_id)?;
+        if !allowed || !matches!(q.view.as_str(), "orders" | "cases" | "order" | "events") {
+            return Err(AppError::Forbidden(
+                "Finance owner or dispute-handler access required".into(),
+            ));
+        }
+        if matches!(q.view.as_str(), "order" | "events") {
+            let eligible = read::handler_can_read(&c, &a.user_id, &q.id)?;
+            if !eligible {
+                return Err(missing());
+            }
+        } else {
+            q.view = "cases".into();
+        }
+    }
+    reply(read::get(&c, &a, &q, true, &crate::market_wallet::now())?)
+}
+
+async fn commit<T: Serialize>(
+    s: &ServerState,
+    a: &AuthSession,
+    h: &HeaderMap,
+    command: &T,
+    scope: &str,
+    apply: impl FnOnce(&Connection, &str) -> Result<Value, AppError>,
+) -> Reply {
+    let key = h
+        .get("idempotency-key")
+        .and_then(|v| v.to_str().ok())
+        .filter(|s| {
+            (8..=128).contains(&s.len())
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        })
+        .ok_or_else(|| invalid("A valid Idempotency-Key is required"))?;
+    let c = s.store.conn.lock().await;
+    let tx = c
+        .transaction_with_behavior(crate::db::TransactionBehavior::Immediate)
+        .storage()?;
+    let time = crate::market_wallet::now();
+    auth::require_live_session_tx(&tx, a, &time)?;
+    verified(&tx, &a.user_id)?;
+    let value = apply_once(&tx, a, key, scope, command, &time, apply)?;
+    tx.commit().storage()?;
+    reply(value)
+}
+pub(super) fn apply_once<T: Serialize>(
+    tx: &Connection,
+    a: &AuthSession,
+    key: &str,
+    scope: &str,
+    command: &T,
+    time: &str,
+    apply: impl FnOnce(&Connection, &str) -> Result<Value, AppError>,
+) -> Result<Value, AppError> {
+    let proof = a
+        .financial_proof_id
+        .as_deref()
+        .ok_or_else(|| AppError::Forbidden("Signed wallet request required".into()))?;
+    let encoded =
+        serde_json::to_vec(&(scope, command)).map_err(|_| invalid("Invalid voucher command"))?;
+    let fingerprint = digest(encoded);
+    let value = if let Some((old, receipt)) = read::saved_receipt(tx, &a.user_id, key)? {
+        if old != fingerprint {
+            return Err(conflict("Idempotency key belongs to different terms"));
+        }
+        receipt
+    } else {
+        let value = apply(tx, time)?;
+        let object = value["id"]
+            .as_str()
+            .ok_or_else(|| AppError::Internal("Missing voucher receipt".into()))?;
+        tx.execute("INSERT INTO market_voucher_receipts(actor,request_key,fingerprint,object_id,proof_id,created_at) VALUES(?1,?2,?3,?4,?5,?6)",params![a.user_id,key,fingerprint,object,proof,time]).storage()?;
+        value
+    };
+    Ok(value)
+}
+async fn user_write(
+    State(s): State<ServerState>,
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
+    h: HeaderMap,
+    Json(request): Json<SignedCommand<Action>>,
+) -> Reply {
+    let a = auth::write_session(&s, &h).await?;
+    if request.actor != a.user_id {
+        return Err(conflict("Wallet account changed; reload before continuing"));
+    }
+    let input = request.command;
+    let ip = crate::client_meta::extract_client_metadata(&h, peer)
+        .ip
+        .unwrap_or_else(|| peer.ip().to_string());
+    commit(&s, &a, &h, &input, "user", |c, t| {
+        confirm(c, &a, input.risk(c, &a)?, t)?;
+        match &input {
+            Action::Issue {
+                face_minor,
+                quantity,
+            } => cards::issue(c, &a, *face_minor, *quantity, t),
+            Action::RedeemCard { card_id } => {
+                cards::redeem(c, &a, cards::Credential::Held(card_id), t)
+            }
+            Action::RedeemCode { code } => cards::redeem(c, &a, cards::Credential::Bearer(code), t),
+            Action::PrepareExport { card_ids } => cards::prepare(c, &a, card_ids, t),
+            Action::ActivateExport { export_id, token } => {
+                cards::activate(c, &a, export_id, token, t)
+            }
+            Action::CancelExport { export_id } => cards::cancel(c, &a, export_id, t),
+            Action::Publish { card_ids, terms } => orders::publish(c, &a, card_ids, terms, t),
+            Action::EditListing {
+                listing_id,
+                version,
+                terms,
+            } => orders::edit(c, &a, listing_id, *version, Some(terms), t),
+            Action::Delist {
+                listing_id,
+                version,
+            } => orders::edit(c, &a, listing_id, *version, None, t),
+            Action::Buy {
+                listing_id,
+                version,
+                quantity,
+            } => orders::buy(c, &a, listing_id, *version, *quantity, &ip, t),
+            Action::Order {
+                order_id,
+                version,
+                operation,
+                note,
+            } => orders::act(c, &a, order_id, *version, *operation, note.as_deref(), t),
+        }
+    })
+    .await
+}
+async fn admin_write(
+    State(s): State<ServerState>,
+    h: HeaderMap,
+    Json(request): Json<SignedCommand<AdminAction>>,
+) -> Reply {
+    let a = auth::write_admin_session(&s, &h).await?;
+    if request.actor != a.user_id {
+        return Err(conflict("Wallet account changed; reload before continuing"));
+    }
+    let input = request.command;
+    let owner = crate::api::is_finance_owner(&s.config, &a.email);
+    if !owner && !matches!(input, AdminAction::Resolve { .. }) {
+        return Err(AppError::Forbidden("Finance owner required".into()));
+    }
+    commit(&s, &a, &h, &input, "admin", |conn, time| {
+        confirm(conn, &a, Risk::Immediate, time)?;
+        match &input {
+            AdminAction::Policy {
+                version, cutover, issuing, trading, exporting, outstanding_minor, payment_minutes,
+            } => {
+                if !(100..=100_000_000).contains(outstanding_minor)
+                    || !(5..=60).contains(payment_minutes)
+                    || (!cutover && (*issuing || *trading || *exporting || cutover_tx(conn)?))
+                {
+                    return Err(invalid("Invalid voucher policy or cutover"));
+                }
+                let count = conn.execute(
+                    "UPDATE market_voucher_policy
+                     SET version=version+1, cutover=?2, issuing=?3, trading=?4, exporting=?5,
+                         outstanding_minor=?6, payment_minutes=?7
+                     WHERE id=1 AND version=?1",
+                    params![version, cutover, issuing, trading, exporting, outstanding_minor, payment_minutes],
+                ).storage()?;
+                changed(count, 1)?;
+                if *cutover {
+                    conn.execute(
+                        "UPDATE market_c2c_policy SET enabled=0, version=version+1 WHERE enabled=1", [],
+                    ).storage()?;
+                }
+                record(conn, "policy", "wallet", "policy", Some(&a), &json!(input).to_string(), time)?;
+                Ok(json!({"id": "wallet"}))
+            }
+            AdminAction::Freeze { card_id, version, frozen, reason } => {
+                let reason = bounded(reason, 800)?;
+                let count = conn.execute(
+                    "UPDATE market_voucher_cards SET frozen=?3, version=version+1
+                     WHERE id=?1 AND version=?2 AND state!='redeemed' AND frozen!=?3
+                       AND NOT EXISTS(SELECT 1 FROM market_voucher_orders o
+                           WHERE o.id=market_voucher_cards.order_id AND (o.buyer=?4 OR o.seller=?4))",
+                    params![card_id, version, frozen, a.user_id],
+                ).storage()?;
+                changed(count, 1)?;
+                let action = if *frozen { "freeze" } else { "unfreeze" };
+                record(conn, "card", card_id, action, Some(&a), reason, time)?;
+                Ok(json!({"id": card_id}))
+            }
+            AdminAction::Resolve { order_id, version, decision, reason } => {
+                if !owner && !crate::market_c2c::dispute_handler_tx(conn, &a.user_id)? {
+                    return Err(AppError::Forbidden("Dispute-handler grant required".into()));
+                }
+                orders::resolve(conn, &a, order_id, *version, *decision, reason, time)
+            }
+        }
+    }).await
+}

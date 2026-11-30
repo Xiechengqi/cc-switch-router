@@ -195,14 +195,19 @@ pub(crate) fn risk_tx(
     if path.starts_with("/v1/market-wallet/security/") {
         return Ok(Risk::None);
     }
+    if path == "/v1/market-wallet/vouchers/actions" {
+        return crate::market_vouchers::request_risk_tx(conn, actor, body);
+    }
     if path == "/v1/admin/market-finance/pause" {
         // Pausing is protective and must stay available right after a
         // password change; anything that could lift a pause is immediate.
         let body = body_object(body)?;
-        let protective = body.get("newOrdersPaused") == Some(&Value::Bool(true))
-            && body
-                .get("newTopupsPaused")
-                .is_none_or(|v| v == &Value::Bool(true));
+        let changes = [body.get("newOrdersPaused"), body.get("newTopupsPaused")];
+        let protective = changes.iter().any(Option::is_some)
+            && changes
+                .into_iter()
+                .flatten()
+                .all(|v| v == &Value::Bool(true));
         return Ok(if protective {
             Risk::Confirm
         } else {
@@ -541,7 +546,15 @@ async fn authorize_request(state: &ServerState, req: Request) -> Result<Request,
                 "signed request was already used; retry with a fresh signature",
             ));
         }
-        let risk = risk_tx(&tx, &actor, parts.uri.path(), &raw)?;
+        // Replaying a committed voucher command returns only its receipt. The
+        // business transaction still requires the exact original fingerprint.
+        let receipt: bool = matches!(parts.uri.path(), "/v1/market-wallet/vouchers/actions" | "/v1/admin/market-finance/vouchers/actions") &&
+            tx.query_row("SELECT EXISTS(SELECT 1 FROM market_voucher_receipts WHERE actor=?1 AND request_key=?2)", params![actor.user_id,idem], |row|row.get(0)).map_err(db_error("check voucher replay"))?;
+        let risk = if receipt {
+            Risk::None
+        } else {
+            risk_tx(&tx, &actor, parts.uri.path(), &raw)?
+        };
         let stepup = parts
             .headers
             .get("x-router-stepup")
@@ -831,7 +844,7 @@ async fn confirm(
 }
 
 pub(crate) fn prune_tx(conn: &Connection, time: &str) -> Result<(), AppError> {
-    conn.execute("DELETE FROM market_financial_request_proofs WHERE id IN (SELECT p.id FROM market_financial_request_proofs p WHERE julianday(p.expires_at)<julianday(?1)-30 AND NOT EXISTS(SELECT 1 FROM market_financial_authorizations a WHERE a.request_proof_id=p.id) AND NOT EXISTS(SELECT 1 FROM market_transfer_return_consents c WHERE c.request_proof_id=p.id) AND NOT EXISTS(SELECT 1 FROM market_security_challenges c WHERE c.used_proof_id=p.id) AND NOT EXISTS(SELECT 1 FROM market_password_confirmations c WHERE c.used_proof_id=p.id) AND NOT EXISTS(SELECT 1 FROM market_security_events e WHERE json_extract(e.details_json,'$.proofId')=p.id) AND NOT EXISTS(SELECT 1 FROM market_financial_risk_events e WHERE json_extract(e.details_json,'$.proofId')=p.id) AND NOT EXISTS(SELECT 1 FROM market_finance_reconciliation_cases c WHERE c.code='financial_request_proof_invalid' AND c.object_id=p.id) LIMIT 1000)",params![time]).map_err(db_error("prune unused financial request proofs"))?;
+    conn.execute("DELETE FROM market_financial_request_proofs WHERE id IN (SELECT p.id FROM market_financial_request_proofs p WHERE julianday(p.expires_at)<julianday(?1)-30 AND NOT EXISTS(SELECT 1 FROM market_voucher_receipts v WHERE v.proof_id=p.id) AND NOT EXISTS(SELECT 1 FROM market_voucher_events v WHERE v.proof_id=p.id) AND NOT EXISTS(SELECT 1 FROM market_financial_authorizations a WHERE a.request_proof_id=p.id) AND NOT EXISTS(SELECT 1 FROM market_transfer_return_consents c WHERE c.request_proof_id=p.id) AND NOT EXISTS(SELECT 1 FROM market_security_challenges c WHERE c.used_proof_id=p.id) AND NOT EXISTS(SELECT 1 FROM market_password_confirmations c WHERE c.used_proof_id=p.id) AND NOT EXISTS(SELECT 1 FROM market_security_events e WHERE json_extract(e.details_json,'$.proofId')=p.id) AND NOT EXISTS(SELECT 1 FROM market_financial_risk_events e WHERE json_extract(e.details_json,'$.proofId')=p.id) AND NOT EXISTS(SELECT 1 FROM market_finance_reconciliation_cases c WHERE c.code='financial_request_proof_invalid' AND c.object_id=p.id) LIMIT 1000)",params![time]).map_err(db_error("prune unused financial request proofs"))?;
     conn.execute("DELETE FROM market_security_challenges WHERE id IN (SELECT c.id FROM market_security_challenges c WHERE julianday(c.expires_at)<julianday(?1)-30 AND c.completed_at IS NULL AND NOT EXISTS(SELECT 1 FROM market_financial_request_proofs p WHERE p.stepup_id=c.id) LIMIT 1000)",params![time]).map_err(db_error("prune expired security challenges"))?;
     conn.execute("DELETE FROM market_password_confirmations WHERE id IN (SELECT c.id FROM market_password_confirmations c WHERE julianday(c.expires_at)<julianday(?1)-30 AND c.used_proof_id IS NULL AND NOT EXISTS(SELECT 1 FROM market_financial_request_proofs p WHERE p.stepup_id=c.id) LIMIT 1000)",params![time]).map_err(db_error("prune expired financial confirmations"))?;
     Ok(())
@@ -1032,6 +1045,14 @@ mod tests {
             ),
             (
                 br#"{"newOrdersPaused":false,"expectedVersion":1}"#,
+                Risk::Immediate,
+            ),
+            (
+                br#"{"newTopupsPaused":true,"expectedVersion":1}"#,
+                Risk::Confirm,
+            ),
+            (
+                br#"{"newTopupsPaused":false,"expectedVersion":1}"#,
                 Risk::Immediate,
             ),
         ] {
