@@ -8,6 +8,7 @@ import {
   VALUE_STATUS_STALE_MS, formatQuotaPicos, formatQuotaTime, formatUsdLimit, renderValueQuotaMessage, valueMeteringState,
   valueQuotaAvailability, valueStatusReason, valueStatusTextKey, valueStatusUnpriced, type UnpricedUsage, type ValueQuotaView,
 } from "@/lib/share-value-quota";
+import { preciseRequestAmount } from "@/lib/share-request-metering";
 import { formatTokenAmount } from "@/lib/token-units";
 
 /** A thin bar like the token rows', fed by exact BigInt basis points. */
@@ -70,7 +71,7 @@ export function EnforcedValueQuotaCell({enforced, periodLabel, nowMs, stale, onR
   return <>
     <div className="flex min-w-0 items-center gap-0.5 font-mono leading-4">
       <span className="min-w-0">
-        <strong>{status ? formatQuotaPicos(status.usedPicos) : "—"}{" / "}{formatUsdLimit(enforced.limitMicros)}</strong>
+        <strong>{preciseRequestAmount(status?.usedPicos) ?? "—"}{" / "}{formatUsdLimit(enforced.limitMicros)}</strong>
         <span className="text-muted-foreground">{" · "}{periodLabel}</span>
       </span>
       <InfoHint label={t("dashboard.userLimit.value.details")}>

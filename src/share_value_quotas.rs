@@ -26,6 +26,11 @@ pub fn router() -> Router<ServerState> {
         )
         .route("/v1/shares/value-quota-watermarks", post(watermarks))
         .route("/v1/shares/:share_id/value-quota-status", get(status))
+        .route("/v1/shares/:share_id/value-quota-breakdown", get(breakdown))
+        .route(
+            "/v1/shares/:share_id/legacy-quota-credit",
+            post(legacy_credit),
+        )
         .route("/v1/me/share-value-quotas", get(mine))
         .route("/v1/shares/:share_id/value-quota-preview", post(preview))
         .route(
@@ -742,6 +747,137 @@ async fn mine(
     Ok(Json(
         serde_json::json!({"items":state.store.share_value_quota_status(&query.share_id,Some(&session.email.to_ascii_lowercase())).await?}),
     ))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BreakdownQuery {
+    email: String,
+}
+async fn breakdown(
+    State(state): State<ServerState>,
+    headers: HeaderMap,
+    Path(share): Path<String>,
+    Query(query): Query<BreakdownQuery>,
+) -> Result<impl axum::response::IntoResponse, AppError> {
+    let session = crate::api::resolve_router_session(&state, &headers)
+        .await?
+        .ok_or_else(|| AppError::Unauthorized("login required".into()))?;
+    let email = query.email.trim().to_ascii_lowercase();
+    if !session.email.eq_ignore_ascii_case(&email)
+        && !session_manages_share(&state, &session, &share).await?
+    {
+        return Err(AppError::Forbidden(
+            "Share manager or quota holder required".into(),
+        ));
+    }
+    if let Some(cached) = state
+        .store
+        .cached_quota_breakdown(&share, &email)
+        .await?
+        .filter(|snapshot| !snapshot.stale)
+    {
+        return Ok(Json(cached));
+    }
+    let fetch = async {
+        let target = control_target(&state, &share).await?;
+        let data = crate::ctl_client::post_control_with_timeout(
+            &target.backend,
+            &target.installation,
+            &target.secret,
+            "/_ctl/value_quota_breakdown",
+            serde_json::json!({"shareId":share,"email":email}).to_string(),
+            std::time::Duration::from_secs(20),
+        )
+        .await
+        .map_err(control_error)?;
+        Ok::<_, AppError>((target, data))
+    }
+    .await;
+    // Permission can change while waiting for the Client tunnel.
+    if !session.email.eq_ignore_ascii_case(&email)
+        && !session_manages_share(&state, &session, &share).await?
+    {
+        return Err(AppError::Forbidden(
+            "Share manager or quota holder required".into(),
+        ));
+    }
+    let (target, data) = match fetch {
+        Ok(result) => result,
+        Err(error) => {
+            if matches!(&error,AppError::Coded{details,..} if matches!(details["readinessCode"].as_str(),Some("quota_server_offline"|"quota_server_timeout")))
+            {
+                if let Some(snapshot) = state.store.cached_quota_breakdown(&share, &email).await? {
+                    return Ok(Json(snapshot));
+                }
+            }
+            return Err(error);
+        }
+    };
+    Ok(Json(
+        state
+            .store
+            .accept_quota_breakdown(&share, &email, &target.installation, data)
+            .await?,
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct LegacyCredit {
+    email: String,
+    preview_digest: Option<String>,
+    reason: Option<String>,
+}
+async fn legacy_credit(
+    State(state): State<ServerState>,
+    headers: HeaderMap,
+    Path(share): Path<String>,
+    Json(input): Json<LegacyCredit>,
+) -> Result<Json<serde_json::Value>, AppError> {
+    let session = require_share_manager(&state, &headers, &share).await?;
+    let target = control_target(&state, &share).await?;
+    let payload = serde_json::json!({"shareId":share,"email":input.email.trim().to_ascii_lowercase(),"actor":session.email,
+        "previewDigest":input.preview_digest,"reason":input.reason});
+    let mut receipt: serde_json::Value = crate::ctl_client::post_control_with_timeout(
+        &target.backend,
+        &target.installation,
+        &target.secret,
+        "/_ctl/legacy_quota_credit",
+        payload.to_string(),
+        std::time::Duration::from_secs(30),
+    )
+    .await
+    .map_err(control_error)?;
+    if receipt["applied"] == true {
+        // The credit is already committed. A failed read may be retried by the regular watermark sync.
+        if let Ok(data) = crate::ctl_client::post_control_with_timeout(
+            &target.backend,
+            &target.installation,
+            &target.secret,
+            "/_ctl/value_quota_breakdown",
+            serde_json::json!({"shareId":share,"email":payload["email"]}).to_string(),
+            std::time::Duration::from_secs(20),
+        )
+        .await
+        {
+            if let Ok(snapshot) = state
+                .store
+                .accept_quota_breakdown(
+                    &share,
+                    payload["email"].as_str().unwrap_or_default(),
+                    &target.installation,
+                    data,
+                )
+                .await
+            {
+                receipt["status"] = serde_json::to_value(snapshot.status)
+                    .map_err(|e| AppError::Internal(e.to_string()))?;
+            }
+        }
+    }
+    require_share_manager(&state, &headers, &share).await?;
+    Ok(Json(receipt))
 }
 
 async fn list_model_prices(

@@ -472,6 +472,10 @@ const MIGRATIONS: &[(i64, &str)] = &[
         135,
         include_str!("../schema/0135_share_service_terminal.sql"),
     ),
+    (
+        136,
+        include_str!("../schema/0136_share_value_quota_breakdown.sql"),
+    ),
 ];
 
 pub fn apply(conn: &Connection) -> Result<(), AppError> {

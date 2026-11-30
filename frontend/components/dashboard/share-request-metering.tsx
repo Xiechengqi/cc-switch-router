@@ -48,6 +48,9 @@ export function ShareRequestMetering({
             <div key={row.attempt} className="space-y-1 border-t border-border pt-2">
               <p>{t("dashboard.metering.attempt", { attempt: row.attempt, status })}</p>
               {!!operations.length && <p>{operations.join(t("dashboard.metering.listSeparator"))}</p>}
+              {row.settlementBasis && <p>{t(row.settlementBasis === "legacy" ? "dashboard.userLimit.ledger.legacy"
+                : row.settlementBasis === "awaiting" ? "dashboard.userLimit.ledger.awaiting" : "dashboard.userLimit.ledger.incomplete")}</p>}
+              {row.settlementBasis === "awaiting" && amount && <p>{t("dashboard.metering.recorded", {amount})}</p>}
               {row.unpricedReason && <p>{t("dashboard.metering.unpriced")}</p>}
               {row.estimated && <p>{t("dashboard.metering.estimated")}</p>}
               {reserve && row.chargeMode === "debited" && <p>{t("dashboard.metering.reservation", { amount: reserve })}</p>}

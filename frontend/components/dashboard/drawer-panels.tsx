@@ -1,5 +1,6 @@
 "use client";
 
+import { QuotaChargePanel } from "./quota-charge-panel";
 import { ShareRequestMetering } from "./share-request-metering";
 import { getShareRequestMetering } from "@/lib/api";
 import type { RequestMeteringLoader } from "@/lib/share-request-metering";
@@ -1471,6 +1472,37 @@ export function ShareUserLimitsTable({
             const isExpanded = expanded.has(emailKey);
             const breakdownRow = breakdown?.[emailKey];
             const resetLine = countdown ? t("dashboard.userLimit.resetIn", { time: countdown }) : null;
+            const requestUsage = breakdownRow ? (
+              <ShareUserUsageBreakdownPanel
+                row={breakdownRow}
+                locale={locale}
+                t={t}
+                pricing={modelPricing}
+                onPriceSaved={onPriceSaved}
+                valueQuotaStatuses={selfContainedValueQuota ? undefined : valueQuotaStatuses}
+              />
+            ) : breakdownErrors?.[emailKey] ? (
+              <div className="flex flex-wrap items-center gap-2 px-2 py-2 text-[11px] text-danger">
+                <span className="min-w-0 flex-1 break-words">
+                  {t("dashboard.userLimit.byModel.loadFailed")}
+                </span>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => onExpand?.(emailKey)}
+                >
+                  {t("common.retry")}
+                </Button>
+              </div>
+            ) : breakdownLoaded?.[emailKey] ? (
+              <div className="px-2 py-2 text-[11px] text-muted-foreground">
+                {t("dashboard.userLimit.byModel.empty")}
+              </div>
+            ) : (
+              <div className="px-2 py-2 text-[11px] text-muted-foreground">
+                {t("dashboard.userLimit.byModel.loading")}
+              </div>
+            );
             return (
               <React.Fragment key={`${row.role}:${row.email}`}>
               <tr className="border-t border-border">
@@ -1486,7 +1518,7 @@ export function ShareUserLimitsTable({
                       aria-label={t(
                         isExpanded
                           ? "dashboard.userLimit.byModel.collapse"
-                          : "dashboard.userLimit.byModel.expand",
+                          : usd ? "dashboard.userLimit.ledger.title" : "dashboard.userLimit.byModel.expand",
                       )}
                       onClick={() => toggleExpanded(row.email)}
                     >
@@ -1591,37 +1623,12 @@ export function ShareUserLimitsTable({
               {isExpanded ? (
                 <tr className="border-t bg-muted/20">
                   <td colSpan={columnCount} className="p-0">
-                    {breakdownRow ? (
-                      <ShareUserUsageBreakdownPanel
-                        row={breakdownRow}
-                        locale={locale}
-                        t={t}
-                        pricing={modelPricing}
-                        onPriceSaved={onPriceSaved}
-                        valueQuotaStatuses={selfContainedValueQuota ? undefined : valueQuotaStatuses}
-                      />
-                    ) : breakdownErrors?.[emailKey] ? (
-                      <div className="flex flex-wrap items-center gap-2 px-2 py-2 text-[11px] text-danger">
-                        <span className="min-w-0 flex-1 break-words">
-                          {t("dashboard.userLimit.byModel.loadFailed")}
-                        </span>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => onExpand?.(emailKey)}
-                        >
-                          {t("common.retry")}
-                        </Button>
-                      </div>
-                    ) : breakdownLoaded?.[emailKey] ? (
-                      <div className="px-2 py-2 text-[11px] text-muted-foreground">
-                        {t("dashboard.userLimit.byModel.empty")}
-                      </div>
-                    ) : (
-                      <div className="px-2 py-2 text-[11px] text-muted-foreground">
-                        {t("dashboard.userLimit.byModel.loading")}
-                      </div>
-                    )}
+                    {usd && modelPricing?.shareId ? (
+                      <QuotaChargePanel shareId={modelPricing.shareId} email={emailKey} status={usd.status}
+                        canCredit={!!modelPricing.canManage && grant?.manager !== "routerShareMarket"} t={t}>
+                        {requestUsage}
+                      </QuotaChargePanel>
+                    ) : requestUsage}
                   </td>
                 </tr>
               ) : null}

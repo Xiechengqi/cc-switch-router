@@ -430,6 +430,39 @@ export async function previewValueQuota(shareId: string, expectedConfigRevision:
   }
   return result;
 }
+export type QuotaModelCharge = {
+  model: string; attempts: number; unconfirmedAttempts: number;
+  confirmedPicos: string; legacyEstimatePicos: string; conservativePicos: string; partialPicos: string;
+};
+export type ChargeBreakdown = {stale: boolean; status: ValueQuotaStatus; rows: QuotaModelCharge[]};
+export async function getQuotaBreakdown(share: string, email: string, signal: AbortSignal) {
+  const result = await parseJson<ChargeBreakdown>(await authFetch(
+    `/v1/shares/${encodeURIComponent(share)}/value-quota-breakdown?${new URLSearchParams({email})}`,
+    {cache:"no-store",signal},
+  ));
+  const picos = (n: unknown) => typeof n === "string" && /^(0|[1-9]\d{0,38})$/.test(n);
+  if (result?.status?.email !== email || !picos(result.status.usedPicos) || !picos(result.status.manualOffsetPicos)
+    || !picos(result.status.pendingRiskPicos) || !Array.isArray(result.rows)
+    || result.rows.some(row => !row || typeof row.model !== "string" || !Number.isSafeInteger(row.unconfirmedAttempts)
+      || ![row.confirmedPicos, row.legacyEstimatePicos, row.conservativePicos, row.partialPicos].every(picos))) {
+    throw new ValueQuotaClientError("quota_server_invalid_response");
+  }
+  return result;
+}
+export type LegacyCreditReview = {
+  status?: ValueQuotaStatus;
+  previewDigest: string; creditPicos: string; applied: boolean; hasMore: boolean;
+  rows: { requestId: string; attemptId: string; model: string; beforePicos: string; afterPicos: string }[];
+};
+export async function reviewLegacyQuotaCredit(share: string, email: string, signal: AbortSignal,
+  apply?: {previewDigest: string; reason: string}) {
+  return parseJson<LegacyCreditReview>(await authFetch(
+    `/v1/shares/${encodeURIComponent(share)}/legacy-quota-credit`, {
+      method: "POST", headers: {"Content-Type": "application/json"}, cache: "no-store", signal,
+      body: JSON.stringify({email, ...apply}),
+    },
+  ));
+}
 export async function getValueQuotaStatus(shareId: string, signal?: AbortSignal) {
   const result = await parseJson<{items: unknown}>(await authFetch(`/v1/shares/${encodeURIComponent(shareId)}/value-quota-status`, {signal}));
   return {items: normalizeValueStatuses(result?.items)};

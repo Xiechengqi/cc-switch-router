@@ -977,27 +977,27 @@ Server 在真正发上游前以 IMMEDIATE SQLite 事务校验并写入风险占�
 
 **启用规则**：普通授权的单位、USD 周期或 anchor 改动必须使用 §13.5 签名预览，保存立即承接当前窗口消费与在途风险。只改同窗口 USD 额度直接生效，消费不重算。缺历史或无法证明在途上界时拒绝转换。旧 `pendingValueQuota` 继续按原时刻后台激活，主动替换排期走 v12；新建 Share 的初始兼容初始化与市场托管合同保留原规则。
 
-**按结果结算**：未发出上游请求，或明确认证拒绝且无任何 usage/生成证据 → $0；HTTP 错误、EOF、未观察到输出不能单独证明免费。流式中断 → 已观测部分 usage 加按已流出文本估算的输出，标记 `conservative`；结果未知 → `max(已观测, 预占)`，标记 `conservative`。超时未结算的 pending 记录由 Server 的清扫任务按上述规则收敛，不会永久占用风险。
+**按结果结算**。Server SQLite v11 在准入时固定 `settlement_version`。历史 v1 尝试沿用原价目和中断估算。v2 对明确未发出的请求或执行前拒绝结算 $0，完整回执按冻结价目计价。中断、超时或结果不明时仅入账可归属的 Token 与资源，剩余预占进入 60 秒回执等待期并占用该用户的并发名额。期限到达后释放风险，保留尚未核实标记。迟到的真实回执按原请求、尝试和周期修订，金额可以上调或下调。
 
 所有 Registry 支持转发的 Profile/Driver 均可配置美元额度；凭据种类（API Key/OAuth/Coding Plan/Web Session）不作为白名单。当前 Server Registry 为 39 families、91 Profiles、28 Drivers，Custom HTTP 展开 99 对；运行面以 Server 权威 Registry 为准，静态策略清单不代表真实验收。文本继续使用 v10/v1，资源价卡仍使用 v11/v2；采用 v13 后，执行权限另由 §13.6 独立策略管理。
 
-每次真实生成先持久准入，再发送。HTTP/SSE、WebSocket response.create、HTTP fallback、Cursor 内部生成和 Codex 内部摘要使用独立 attempt，连接恢复不重复创建生成。重试前先保存已有证据并同步结算旧 attempt，未知结果保守计费后才可检查剩余额度；不得绕开并发或给未知尝试记零。实际模型解析与 exact alias 独立于凭据，不以订阅积分换算美元。原始上游模型、tier、Token 与资源在协议转换前采集，合成模型不能冒充上游证据。
+每次真实生成先持久准入，再发送。HTTP/SSE、WebSocket response.create、HTTP fallback、Cursor 内部生成和 Codex 内部摘要使用独立 attempt，连接恢复不重复创建生成。重试前先保存已有证据并同步结算旧 attempt，新规则将未知部分计入临时风险，下一次生成仍检查可用额度及并发。实际模型解析与 exact alias 独立于凭据，不以订阅积分换算美元。原始上游模型、tier、Token 与资源在协议转换前采集，合成模型不能冒充上游证据。
 
 
 `status` 包含 `email/policyEpoch/windowId/windowStartsAtMs/resetsAtMs/meteredFromMs/activePricingRevision/usagePricingRevisionsDigest/usageWatermark/limitUsdMicros/observedPicos/manualOffsetPicos/usedPicos/pendingRiskPicos/meteringStatus/syncedAtMs`。窗口跨策略 epoch 聚合，不按 epoch 归零。`meteringStatus=observed|conservative|pending|blocked|scheduled`；`unavailable` 仅表示该行不可读。`scheduled` 仅在当前策略不是金额模式、且有待生效金额策略时出现（此时 `limitUsdMicros=null`）；金额策略正在执行时 Server 报告真实当前状态，即使另有待生效的新金额策略。待生效字段（`pending*`）始终由 Router 从已存 descriptor 补充，不在水位 payload 中。Router 对未知取值不拒绝水位，而是按 `unavailable` 存储并记 warn。Router 对每个 `(Share, 用户)` 只保留当前窗口一行：新窗口行写入后删除旧窗口及其他 installation 遗留行；状态接口只读取当前窗口。删除 Share 或清理 installation 时同时删除其投影与 ACK。Server 水位保活间隔 45 秒（心跳 60±6 秒）；Router 健康接口将 180 秒未确认的当前窗口投影计为 `staleGrants`。动态水位不更改静态配置、generation 或 fingerprint。Router 校验当前 installation/grant/epoch/窗口和价目 ACK，旧水位幂等返回较高已确认水位；相同水位不能改变金额，更高合法修订允许金额下降。Server 如收到超出本地真实水位的 ACK，冻结该 scope 并要求恢复核对。
 
-失败、499、504 和取消仍计已观测使用量；流式未确认结束、缺量、模型不符等不能释放风险为免费。Server 代理错误码：
+失败、499、504 和取消仍计已观测使用量；未确认结束、缺量或模型不符时依结算版本保留风险及审计状态。Server 代理错误码：
 
 | code | HTTP | 含义 |
 | --- | --- | --- |
-| `value_quota_exhausted` | 403 | 已用 + 在途风险达到额度；带 `resetsAt`（lifetime 无） |
-| `value_quota_busy` | 429 | 金额模式并发已满，带 `Retry-After` |
+| `value_quota_exhausted` | 403 | 已用达到额度，带 `resetsAt`（lifetime 无） |
+| `value_quota_busy` | 429 | 金额模式并发或剩余可预占金额已满，带 `Retry-After` |
 | `price_unavailable` | 503 | 当前执行模型／档位无有效价目 |
 | `quota_unavailable` | 503 | 存储、覆盖、ACK 或计量能力不可用 |
 
 控制面版本冲突使用 `quota_revision_conflict`（409）。都不等同钱包不足。
 
-原生 Gemini 的执行模型取自真实 URL，而非客户端 JSON `model`。上游响应模型证据与用量原子落盘；流式分片中的矛盾模型不能被后续正常帧抹去。响应模型与执行模型不同，仅冻结快照明确声明的 exact alias 可证明同一身份，不使用同族／日期后缀猜测。异常响应保留风险并暂停该窗口的新美元请求，不能先释放风险、再异步补记异常。
+原生 Gemini 的执行模型取自真实 URL，而非客户端 JSON `model`。上游响应模型证据与用量原子落盘；流式分片中的矛盾模型不能被后续正常帧抹去。响应模型与执行模型不同，仅冻结快照明确声明的 exact alias 可证明同一身份，不使用同族／日期后缀猜测。异常响应依准入版本处理，新版在回执等待期保留风险。
 
 Gemini 的金额模式仅覆盖 `generateContent`／`streamGenerateContent`；辅助 `countTokens` 不生成金额 attempt；embedding、batch 等未覆盖动作在金额预占和发网前返回 `quota_unavailable`，不改变旧 Token 模式的可用动作。
 
@@ -1037,6 +1037,14 @@ Server 金额检查点和幂等身份不依赖 Router 30 天请求日志。托�
 ### 13.4 v11 资源计量与双价目
 
 纯文本保留 `api-equivalent-v1`。资源授权显式选择 `valueQuota.tariffPolicyId="api-equivalent-v2"`，含 active 或 pending v2 的 descriptor 必须使用 contract v11。Router heartbeat 声明 `resourceValueQuotaV2`（reader ≥11）；Server signed fetch 才可添加 `supportedTariffPolicies:["api-equivalent-v1","api-equivalent-v2"]`。旧请求继续下发 schema 1/v1，协商后下发 schema 2/v2。签名 payload 仍覆盖全部非 envelope 字段；列表最多 8 项。能力按签名时间保存，旧请求不得覆盖较新的声明。v2 ACK/active 要求 `storageSchema>=5` 且 installation 已声明资源能力，未协商不下发新合同。
+#### 同一水位的额度明细和中断减免
+
+登录用户读取自己的 `GET /v1/shares/:share_id/value-quota-breakdown?email=…`。Share 管理者也可读取其授权用户。Router 经安装签名的 `POST /_ctl/value_quota_breakdown` 获取同一事务中的 status 和逐模型 rows，复查 grant、installation、entitlement、真实周期与价目 ACK 后保存快照。响应使用 `private, no-store`。每一行的 `confirmedPicos`、`legacyEstimatePicos`、`conservativePicos`、`partialPicos` 合计归入 `observedPicos`；再加 `manualOffsetPicos` 等于 `usedPicos`。`pendingRiskPicos` 独立列出。数值均为十进制 picoUSD 字符串。
+
+同一水位直接读取本地快照。安装离线且 Router 已收到更新水位时，可以返回同一授权和窗口的上次完整快照，标记 `stale: true` 并保留原时间。旧 Server 仅有总额，缺失的明细显示为不可用。展开的请求日志参考价继续使用原日志口径。
+
+管理者通过 `POST /v1/shares/:share_id/legacy-quota-credit` 提交 `{email}` 可预览当前普通授权窗口内、仍有对应日志的旧版文本取消尝试，每批最多 100 笔。回执提供请求 ID、尝试 ID、原入账、新金额、总差额和 `previewDigest`。显式提交 `{email, previewDigest, reason}` 后，Server 在一个写事务中复核窗口、操作者、原行和冻结价目，并持久化逐笔减免回执。重复提交相同操作可取回原回执，复核时条目发生变化须重新预览。市场合同不参与政策减免。
+
 
 v2 快照沿用不可变 hash 与金额算法，仅给每个模型增加 `resources:{"<dimension>[/qualifier]":"<picos per native unit>"}`；v1 不允许资源价且空映射省略，旧 canonical hash 不变。资源单位包括 image.output（张）、video.output_millisecond、audio.input/output_millisecond、image/audio.input/output_token、context.cached_token 和 tool.web_search/web_fetch/file_search/code_execution/computer/mcp（次）。只允许已声明维度，最多 64 项；quantity 为 u64，rate 为整数十进制字符串（最高 i64::MAX），乘加检查溢出。qualified key 先查精确值，再查管理员明确配置的 base fallback；缺价不等于零价。模型可只有资源价格，此时文本操作仍拒绝缺失文本档位。
 

@@ -6,6 +6,7 @@ export type RequestMeteringRow = {
   chargeMode: "debited" | "estimate" | "none" | "unknown";
   model?: string | null;
   meteringStatus: string;
+  settlementBasis?: "legacy" | "awaiting" | "incomplete" | null;
   operations: ShareOperation[];
   settledPicos?: string | null;
   pendingRiskPicos?: string | null;

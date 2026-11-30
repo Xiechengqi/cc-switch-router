@@ -3,6 +3,7 @@ use super::*;
 use crate::share_value_pricing::{
     PricingManifest, PricingSnapshot, ValueQuotaStatus, unsigned_decimal,
 };
+pub(crate) mod breakdown;
 mod delivery;
 pub(crate) mod owner_prices;
 pub(crate) mod resource_tariff;
@@ -455,7 +456,10 @@ fn parse_value_operation(
 
 /// One signed watermark projection, validated before any write lock.
 fn parse_watermark(payload: &serde_json::Value) -> Result<WatermarkPayload, AppError> {
-    let mut report = WatermarkPayload::deserialize(payload).map_err(bad_payload)?;
+    validate_watermark(WatermarkPayload::deserialize(payload).map_err(bad_payload)?)
+}
+
+fn validate_watermark(mut report: WatermarkPayload) -> Result<WatermarkPayload, AppError> {
     let status = &mut report.status;
     unsigned_decimal(&status.used_picos)
         .and_then(|_| unsigned_decimal(&status.pending_risk_picos))
