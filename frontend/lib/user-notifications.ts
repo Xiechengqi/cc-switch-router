@@ -1,3 +1,4 @@
+import { financeDeskHref } from "@/lib/finance-navigation";
 import { authFetch } from "@/lib/auth";
 import { parseJson } from "@/lib/api";
 import { messages, type MessageKey } from "@/lib/i18n";
@@ -73,7 +74,9 @@ export function notificationHref(item: UserNotification): string {
   }
   if (item.category === "system") return item.objectKind === "incident" && item.objectId ? "/metrics/?tab=alerts&incident=" + encodeURIComponent(item.objectId) : "/metrics/?tab=alerts";
   if (item.category === "client") return `/?focusKind=client&focusId=${encodeURIComponent(item.objectId)}&drawerKind=client&drawerId=${encodeURIComponent(item.objectId)}`;
+  if (item.eventKind === "voucher_order_updated" && typeof item.payload.orderId === "string") return item.payload.role === "handler" ? financeDeskHref("vouchers",item.payload.orderId) : `/account/wallet/?voucherOrder=${encodeURIComponent(item.payload.orderId)}`;
   if (item.eventKind === "c2c_order_updated" && typeof item.payload.orderId === "string") {
+    if (item.payload.role === "handler") return financeDeskHref("c2c-orders", item.payload.orderId);
     return `/account/wallet/?c2cOrder=${encodeURIComponent(item.payload.orderId)}`;
   }
   return "/account/wallet/";

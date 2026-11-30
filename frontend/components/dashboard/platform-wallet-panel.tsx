@@ -20,6 +20,7 @@ import { WalletSectionLabel } from "@/components/market/wallet-primitives";
 import { WalletTopupForm } from "@/components/market/wallet-topup-form";
 import { WalletC2CDrawer, WalletTransferDrawer, type TransferPrefill } from "@/components/wallet/wallet-action-drawers";
 import { WalletBalanceHero } from "@/components/wallet/wallet-balance-hero";
+import { VoucherMarket } from "@/components/wallet/voucher-market";
 import { WalletLedger, unitsToDollarInput } from "@/components/wallet/wallet-ledger";
 import { WalletPendingActions } from "@/components/wallet/wallet-pending-actions";
 import { useWalletData } from "@/components/wallet/use-wallet-data";
@@ -123,6 +124,10 @@ export function PlatformWalletPanel({ initialWallet, rememberKey }: { initialWal
     void reload().catch(() => setRefreshError(t("walletPage.refreshFailed")));
   };
   const credited = returnedTopup?.status === "credited";
+  if (actorId && (linkedTask === "vouchers" || linkedTask === "redeem-voucher" || params.has("voucherOrder") ||
+      (wallet.voucherMarket && !linkedOrder && (linkedTask === "c2c" || linkedC2CView(params)) && linkedC2CView(params) !== "orders"))) {
+    return <VoucherMarket key={actorId} actor={actorId} onWalletChanged={reload} />;
+  }
 
   return (
     <div className="grid w-full min-w-0 gap-6">
@@ -184,6 +189,7 @@ export function PlatformWalletPanel({ initialWallet, rememberKey }: { initialWal
             topups={data.topups}
             awaitingReturns={data.awaitingReturns}
             c2cActive={data.c2cActive}
+            voucherOrders={wallet.pendingVoucherOrders ?? 0}
             onChanged={reload}
             onTopupChanged={data.replaceTopup}
             onOpenC2C={() => { setC2CView("orders"); setC2COpen(true); }}
@@ -197,14 +203,24 @@ export function PlatformWalletPanel({ initialWallet, rememberKey }: { initialWal
               </span>
               <ChevronRight className="size-5 shrink-0 text-muted-foreground transition-transform duration-200 group-hover:translate-x-1 motion-reduce:transition-none" aria-hidden />
             </button>
-            <button type="button" className={SECONDARY_CARD} onClick={() => setC2COpen(true)}>
+            {wallet.voucherMarket ? <>
+              <Link className={SECONDARY_CARD} href="/account/wallet/?task=vouchers">
+                <span className={ICON_TILE}><WalletCards className="size-5" aria-hidden /></span>
+                <span className="grid flex-1"><strong>{t("walletPage.voucherMarket")}</strong><span className="text-sm text-muted-foreground">{t("walletPage.voucherHint")}</span></span>
+                <ChevronRight className="size-5" aria-hidden />
+              </Link>
+              <div className="flex flex-wrap gap-5 px-2 text-sm font-medium">
+                <Link className="py-2 underline" href="/account/wallet/?task=redeem-voucher">{t("walletPage.redeemVoucher")}</Link>
+                <button className="py-2 underline" onClick={() => {setC2CView("orders"); setC2COpen(true);}}>{t("walletPage.legacyC2C")}</button>
+              </div>
+            </> : <button type="button" className={SECONDARY_CARD} onClick={() => setC2COpen(true)}>
               <span className={ICON_TILE}><Users className="size-5" aria-hidden /></span>
               <span className="grid min-w-0 flex-1 gap-0.5">
                 <span className="text-base font-semibold tracking-tight">{t("walletPage.c2c")}</span>
                 <span className="text-sm text-muted-foreground">{t("walletPage.c2cHint")}</span>
               </span>
               <ChevronRight className="size-5 shrink-0 text-muted-foreground transition-transform duration-200 group-hover:translate-x-1 motion-reduce:transition-none" aria-hidden />
-            </button>
+            </button>}
           </section>
         </div>
       </div>
@@ -231,6 +247,7 @@ export function PlatformWalletPanel({ initialWallet, rememberKey }: { initialWal
       />
       {actorId ? (
         <WalletC2CDrawer
+          historyOnly={wallet.voucherMarket === true}
           open={c2cOpen}
           onClose={() => setC2COpen(false)}
           actor={actorId}

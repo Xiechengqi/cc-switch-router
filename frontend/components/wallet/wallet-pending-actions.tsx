@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { ArrowRight, ArrowUpRight, Clock3 } from "lucide-react";
 import { ConfirmAlertDialog } from "@/components/common/confirm-alert-dialog";
 import { useLocaleText } from "@/components/i18n/locale-provider";
@@ -22,6 +23,7 @@ export function WalletPendingActions({
   topups,
   awaitingReturns,
   c2cActive,
+  voucherOrders,
   onChanged,
   onOpenC2C,
   onTopupChanged,
@@ -29,6 +31,7 @@ export function WalletPendingActions({
   topups: MarketWalletTopup[];
   awaitingReturns: AwaitingReturn[];
   c2cActive: number;
+  voucherOrders: number;
   onChanged: () => Promise<void>;
   onOpenC2C: () => void;
   onTopupChanged: (order: MarketWalletTopup) => void;
@@ -40,7 +43,7 @@ export function WalletPendingActions({
   const [error, setError] = React.useState("");
   const time = (value: string) => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(new Date(value));
   const open = topups.filter(isOpenTopup);
-  const count = open.length + awaitingReturns.length + (c2cActive > 0 ? 1 : 0);
+  const count = open.length + awaitingReturns.length + (c2cActive > 0 ? 1 : 0) + (voucherOrders > 0 ? 1 : 0);
   if (!count && !notice && !error) return null;
 
   const run = async (id: string, work: () => Promise<unknown>, done?: string) => {
@@ -120,6 +123,10 @@ export function WalletPendingActions({
             </div>
           </li>
         ))}
+        {voucherOrders > 0 && <li className={ROW}>
+          <p className="text-sm font-semibold">{t("walletPage.voucherActive",{count:voucherOrders})}</p>
+          <Link className={LINK_BUTTON} href="/account/wallet/?task=vouchers&view=orders">{t("walletPage.view")}<ArrowRight className="size-4" aria-hidden /></Link>
+        </li>}
         {c2cActive > 0 ? (
           <li className={ROW}>
             <p className="text-sm font-semibold">{t("walletPage.c2cActive", { count: c2cActive })}</p>

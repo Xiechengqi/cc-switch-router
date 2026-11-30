@@ -26,7 +26,7 @@ function dateText(value: string, locale: string) {
     : new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(date);
 }
 
-export function MarketFinanceTopupRecoveryPanel({ onRecovered }: { onRecovered: () => Promise<unknown> }) {
+export function MarketFinanceTopupRecoveryPanel({ refreshKey, onRecovered }: { refreshKey: number; onRecovered: () => Promise<unknown> }) {
   const { locale, t } = useLocaleText();
   const [topups, setTopups] = React.useState<MarketFinanceTopup[]>([]);
   const [nextCursor, setNextCursor] = React.useState<string | null>(null);
@@ -81,19 +81,11 @@ export function MarketFinanceTopupRecoveryPanel({ onRecovered }: { onRecovered: 
 
   React.useEffect(() => {
     let active = true;
-    const version = ++listVersion.current;
-    getMarketFinanceTopups().then((page) => {
-      if (active && version === listVersion.current) {
-        setTopups(page.items);
-        setNextCursor(page.nextCursor);
-      }
-    }).catch((cause) => {
-      if (active && version === listVersion.current) setError(cause instanceof Error ? cause.message : String(cause));
-    }).finally(() => {
-      if (active && version === listVersion.current) setLoading(false);
+    void reload().catch((cause) => {
+      if (active) setError(cause instanceof Error ? cause.message : String(cause));
     });
-    return () => { active = false; };
-  }, []);
+    return () => { active = false; listVersion.current++; };
+  }, [refreshKey, reload]);
 
   const loadMore = async () => {
     if (!nextCursor || loadingMore) return;
@@ -170,7 +162,7 @@ export function MarketFinanceTopupRecoveryPanel({ onRecovered }: { onRecovered: 
         setPreview(null);
         setSelectedId(null);
         try {
-          await Promise.all([reload(), onRecovered()]);
+          await onRecovered();
         } catch {
           setError(t("settings.marketFinance.topupRecovery.closedRefreshFailed"));
         }
@@ -202,7 +194,7 @@ export function MarketFinanceTopupRecoveryPanel({ onRecovered }: { onRecovered: 
           ? "settings.marketFinance.topupRecovery.expiredDone"
           : "settings.marketFinance.topupRecovery.cancelDone"));
       try {
-        await Promise.all([reload(), onRecovered()]);
+        await onRecovered();
       } catch {
         setError(t("settings.marketFinance.topupRecovery.closedRefreshFailed"));
       }
@@ -373,7 +365,7 @@ export function MarketFinanceTopupRecoveryPanel({ onRecovered }: { onRecovered: 
           setSelectedId(null);
           setPreview(null);
           try {
-            await Promise.all([reload(), onRecovered()]);
+            await onRecovered();
           } catch {
             setError(t("settings.marketFinance.topupRecovery.closedRefreshFailed"));
           }

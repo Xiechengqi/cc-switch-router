@@ -34,4 +34,14 @@ function validatePolicy(p: FinancialRiskPolicy) {
   return p;
 }
 export async function getFinancialRiskPolicy() { return validatePolicy(await parseJson<FinancialRiskPolicy>(await authFetch("/v1/admin/market-finance/risk-policy", { cache: "no-store" }))); }
-export async function saveFinancialRiskPolicy(policy: FinancialRiskPolicy) { return validatePolicy(await parseJson<FinancialRiskPolicy>(await authFetch("/v1/admin/market-finance/risk-policy", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(policy) }))); }
+export type RiskSettingsChanges = Partial<Omit<FinancialRiskPolicy, "version" | "topupCircuitOpen">>;
+export async function saveFinancialRiskPolicy(version: number, changes: RiskSettingsChanges) {
+  return validatePolicy(await parseJson<FinancialRiskPolicy>(await authFetch("/v1/admin/market-finance/risk-policy", {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...changes, version }),
+  })));
+}
+export async function setTopupCircuit(version: number, open: boolean) {
+  return validatePolicy(await parseJson<FinancialRiskPolicy>(await authFetch("/v1/admin/market-finance/risk-policy/circuit", {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ version, open }),
+  })));
+}

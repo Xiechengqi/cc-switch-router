@@ -7,6 +7,7 @@ import { CompactSelect } from "@/components/common/compact-select";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import { WALLET_INPUT } from "./wallet-primitives";
 import { notifyMarketBalanceChanged } from "@/lib/market-balance-events";
+import { financeDeskHref } from "@/lib/finance-navigation";
 import { formatWalletUnits } from "@/lib/market-wallet-money";
 import {
   decideClientTermination, disputeClientTermination, getClientTerminationDetail,
@@ -179,7 +180,7 @@ function TerminationDialogContent({ actor, id, initialRole, initialAction, onClo
             ["decision", role === "owner" ? "clientTermination.resolve" : "clientTermination.waive"],
             ["respond", "clientTermination.respond"], ["dispute", "clientTermination.dispute"], ["withdraw", "clientTermination.withdraw"],
           ] as const).filter(([next]) => terminationActionAllowed(current, role, next, now)).map(([next,label]) => <Button key={next} size="sm" variant="outline" className="h-auto min-h-11 max-w-full whitespace-normal py-2" isDisabled={busy || loading} onPress={() => choose(next)}>{t(label)}</Button>)}</div> : null}
-          {current.status === "finance_pending" ? <div className="grid gap-2 rounded-lg bg-muted p-3 text-xs"><p>{t("clientTermination.financeHelp")}</p>{current.permissions.owner ? <a href="/operations/?section=finance" className="underline">{t("clientTermination.openFinance")}</a> : null}</div> : null}
+          {current.status === "finance_pending" ? <div className="grid gap-2 rounded-lg bg-muted p-3 text-xs"><p>{t("clientTermination.financeHelp")}</p>{current.permissions.owner ? <a href={financeDeskHref("cases")} className="underline">{t("clientTermination.openFinance")}</a> : null}</div> : null}
           {action ? <section className="grid gap-3 rounded-lg border border-border p-3" aria-label={t("clientTermination.handle")}>
             {action === "withdraw" ? <p className="text-sm leading-6">{t("clientTermination.withdrawHelp", { amount: money(cap) })}</p>
               : action === "decision" ? <>

@@ -1,4 +1,4 @@
-import { installFinancialBrowserIdentity } from "./financial-browser-fixture.mjs";
+import { financeSettingsSchema, installFinancialBrowserIdentity } from "./financial-browser-fixture.mjs";
 import assert from "node:assert/strict";
 import { emptyClientRentalsPage, isRetiredClientMarketPath } from "./client-rental-fixtures.mjs";
 import { createServer } from "node:http";
@@ -32,7 +32,7 @@ try {
   const listedId = "publication-client";
   const description = "Bank transfer · contact @seller · https://seller.example.invalid/pay · <b>plain text</b>";
   const seller = { sellerId: "seller", version: 1, displayName: "C2C-123456abcdef", description, currency: "USD", priceBps: 10000, minMinor: 100, maxMinor: 10000, availableMinor: 20000, completedOrders: 0 };
-  const overview = Object.fromEntries(["walletPostedUnits", "walletHeldUnits", "unfulfilledUnits", "providerPendingUnits", "providerAvailableUnits", "providerHeldUnits", "buyerRefundHeldUnits", "ownerLossUnits", "maintenanceRevenueUnits"].map(k => [k, "0"]));
+  const overview = Object.fromEntries(["walletPostedUnits", "walletHeldUnits", "voucherOutstandingUnits", "unfulfilledUnits", "providerPendingUnits", "providerAvailableUnits", "providerHeldUnits", "buyerRefundHeldUnits", "ownerLossUnits", "maintenanceRevenueUnits"].map(k => [k, "0"]));
   Object.assign(overview, { estimatedGatewayCostMinor: 0, creditedTopupMinor: 0, grossTopupMinor: 0, openCases: 0, openCriticalCases: 0, heldEarningLots: 0 });
   const makeOrder = (q, actor) => {
     const createdAt = new Date().toISOString();
@@ -56,7 +56,7 @@ try {
       const request = route.request(); const url = new URL(request.url()); const p = url.pathname; const body = request.postData() ? request.postDataJSON() : {};
       if (p.startsWith("/v1/auth/") && p !== "/v1/auth/session/me") loginCodeRequests.push(p);
       if (p === "/v1/ui/context") return json(route, { mode: "router" });
-      if (p === "/v1/auth/session/me") return json(route, { authenticated: true, isAdmin: admin, user: { id: actor, email: `${actor}@example.invalid` } });
+      if (p === "/v1/auth/session/me") return json(route, { authenticated: true, isAdmin: admin, canManageFinance: actor === "owner", user: { id: actor, email: `${actor}@example.invalid` } });
       if (p === "/v1/regions") return json(route, []);
       if (p === "/v1/announcement") return json(route, { enabled: false, revision: "1", contentEn: "", contentZhCn: "" });
       if (p === "/v1/map-display") return json(route, { showFlows: true, showHeat: true, viewport: { visibleStartPx: 90 }, revision: "1" });
@@ -185,8 +185,8 @@ try {
         else if (action === "late-payment") { assert.ok(body.note); o.latePaymentReported = true; if (o.status === "awaiting_seller") { o.status = "disputed"; o.paidAt = new Date().toISOString(); } }
         o.version++; o.updatedAt = new Date().toISOString(); return json(route, o);
       }
-      if (p === "/v1/admin/settings") return json(route, { revision: "1", generatedAt: new Date().toISOString(), envPath: "/test/.env", schema: { categories: [{ id: "marketplace", label: "Market & Billing", description: "Market & Billing", fieldCount: 0 }], sections: [{ id: "share_market", category: "marketplace", label: "Share Market", groups: [], panels: [] }, { id: "wallet_payments", category: "marketplace", label: "Wallet & payments", groups: [], panels: ["market_finance"] }], fields: [], groups: [] }, values: [], pendingRestartKeys: [], unrecognizedKeys: [] });
-      if (p === "/v1/admin/market-finance/readiness") return json(route, { mode: "shadow", version: 1, newOrdersPaused: false, newTopupsPaused: false, codeIntegrated: true, criticalCases: 0, staleTopupReviews: 0, verifiedLiveTopups: 1, paymentChannelBlockers: [], canEnable: false });
+      if (p === "/v1/admin/settings") return json(route, { revision: "1", generatedAt: new Date().toISOString(), envPath: "/test/.env", schema: financeSettingsSchema, values: [], pendingRestartKeys: [], unrecognizedKeys: [] });
+      if (p === "/v1/admin/market-finance/readiness") return json(route, { mode: "shadow", topupAvailability: "owner_only", version: 1, newOrdersPaused: false, newTopupsPaused: false, codeIntegrated: true, criticalCases: 0, staleTopupReviews: 0, verifiedLiveTopups: 1, paymentChannelBlockers: [], canEnable: false });
       if (p === "/v1/admin/market-finance/overview") return json(route, overview);
       if (p === "/v1/admin/market-finance/wallet-policy") return json(route, { version: 1, maintenanceFeeBps: 500, transfersEnabled: true, transfersPaused: false, transferMaxMinor: 500000, transferDailyMaxMinor: 500000, balanceRefundable: false, canEdit: true });
       if (p === "/v1/admin/market/trial-policy") return json(route, { version: 1, clientHours: 12, shareHours: 12, shareTokens: 1_000_000, shareValueUsdMicros: "1000000", canEdit: true });
@@ -194,7 +194,7 @@ try {
       if (p === "/v1/admin/market-finance/commission-policy") return json(route, { version: 1, current: { policyVersion: 1, rateBps: 1000, effectiveAt: "2026-01-01T00:00:00Z" }, scheduled: null, increaseNoticeDays: 7, canEdit: true });
       if (p === "/v1/admin/market-finance/c2c/policy") {
         if (request.method() === "PUT") { assert.equal(body.version, policy.version); policy = { ...body, version: policy.version + 1 }; return json(route, policy); }
-        return json(route, { policy, canManage: actor === "owner", canResolve: actor === "owner" || disputeHandlers.some(h => h.enabled && h.userId === actor), });
+        return json(route, { policy, blockers, canManage: actor === "owner", canResolve: actor === "owner" || disputeHandlers.some(h => h.enabled && h.userId === actor) });
       }
       if (p === "/v1/admin/market-finance/c2c/dispute-handlers") {
         assert.equal(actor, "owner");
@@ -338,7 +338,7 @@ try {
   await management.page.goto(`${base}/account/wallet/?c2cSell=1`);
   const managementLink = management.page.getByRole("dialog", { name: "Sell balance", exact: true }).getByRole("link", { name: "Open wallet settings", exact: true });
   await managementLink.waitFor();
-  assert.equal(await managementLink.getAttribute("href"), "/settings/?section=wallet_payments");
+  assert.equal(await managementLink.getAttribute("href"), "/settings/?section=wallet_c2c");
   await managementLink.click();
   await management.page.locator("[data-c2c-admin]").getByText("C2C settings", { exact: true }).waitFor();
   await management.context.close();
@@ -445,16 +445,20 @@ try {
   unpaid.status = "awaiting_payment"; unpaid.version++; unpaid.paymentDeadline = new Date(Date.now() - 30000).toISOString();
   await page.reload(); dialog = page.getByRole("dialog", { name: "Order details" }); await dialog.getByText(/Do not pay now/).waitFor(); assert.equal(await dialog.locator("[data-c2c-description]").count(), 0);
   unpaid.status = "disputed"; unpaid.paidAt = new Date().toISOString(); unpaid.version++;
-  const owner = await open("owner", "en", true); await owner.page.goto(`${base}/settings/?panel=market_finance`);
+  const owner = await open("owner", "en", true);
+  await owner.page.goto(`${base}/operations/?section=finance&view=client-terminations`);
   await terminationPanel(owner.page).getByText("No Client termination records.", { exact: true }).waitFor();
-  const adminPanel = owner.page.locator("[data-c2c-admin]"); await adminPanel.getByText("C2C settings", { exact: true }).waitFor();
+  await owner.page.goto(`${base}/settings/?panel=market_finance`);
+  await owner.page.getByRole("tab", { name: "Basic settings", selected: true }).waitFor();
+  const adminPanel = owner.page.locator("[data-c2c-admin]");
   assert.equal(new URL(owner.page.url()).searchParams.has("panel"), false, "settings shortcut is consumed once");
   await owner.page.getByRole("button", { name: "Overview", exact: true }).click();
   await owner.page.waitForFunction(() => JSON.parse(localStorage.getItem("cc_switch_router_settings_navigation_v2"))?.activeCategory === "overview");
   await owner.page.reload();
   await owner.page.getByRole("button", { name: "Overview", exact: true }).waitFor();
   assert.equal(await adminPanel.isVisible(), false, "refresh preserves a later section choice instead of replaying the shortcut");
-  await owner.page.goto(`${base}/settings/?panel=market_finance`);
+  await owner.page.goto(`${base}/settings/?section=wallet_payments`);
+  await owner.page.getByRole("tab", { name: "C2C trading" }).click();
   await adminPanel.getByText("C2C settings", { exact: true }).waitFor();
   await adminPanel.getByLabel("Opening balance threshold (USD)").fill("150");
   await Promise.all([
@@ -462,7 +466,8 @@ try {
     adminPanel.getByRole("button", { name: "Save", exact: true }).click(),
   ]);
   assert.equal(policy.admissionMinor, 15000);
-  await adminPanel.locator("summary").filter({ hasText: "C2C disputes & late payments" }).click(); await adminPanel.getByRole("button", { name: new RegExp(unpaid.id) }).click();
+  await owner.page.goto(`${base}/operations/?section=finance&view=c2c-orders`);
+  await owner.page.getByRole("button", { name: new RegExp(unpaid.id) }).click();
   const adjudication = owner.page.getByRole("dialog", { name: "Evidence-based resolution" });
   await adjudication.getByRole("button", { name: /Evidence-based resolution/ }).click();
   await adjudication.getByRole("option", { name: "Return reservation to seller", exact: true }).click();
@@ -477,23 +482,27 @@ try {
   for (const width of [320, 375, 414, 768]) { await owner.page.setViewportSize({ width, height: 900 }); await geometry(owner.page, "dialog[open]"); }
   await adjudication.getByRole("button", { name: "Save", exact: true }).click(); await adjudication.getByText("Cancelled", { exact: true }).waitFor(); assert.equal(resolution, 1);
   await adjudication.getByRole("button", { name: "Close", exact: true }).click();
+  await owner.page.goto(`${base}/settings/?section=wallet_c2c`);
   const handlerSection = adminPanel.locator("details").filter({ hasText: "Independent C2C dispute handlers" });
   await handlerSection.locator("summary").click();
   await handlerSection.getByLabel("Administrator email", { exact: true }).fill("handler@example.invalid");
   await handlerSection.getByRole("button", { name: "Authorize", exact: true }).click();
   await handlerSection.getByRole("button", { name: "Revoke", exact: true }).waitFor();
-  const handler = await open("handler", "en", true); await handler.page.goto(`${base}/settings/?panel=market_finance&c2cOrder=${early.id}`);
+  const handler = await open("handler", "en", true);
+  await handler.page.goto(`${base}/settings/?section=wallet_c2c`);
+  assert.equal(await handler.page.locator("[data-c2c-admin]").getByLabel("Opening balance threshold (USD)").isDisabled(), true);
+  await handler.page.goto(`${base}/settings/?panel=market_finance&c2cOrder=${early.id}`);
   let handlerDialog = handler.page.getByRole("dialog", { name: "Evidence-based resolution" });
   await handlerDialog.getByText("In dispute", { exact: true }).waitFor();
   assert.equal(await handlerDialog.getByRole("button", { name: /Evidence-based resolution/ }).isDisabled(), false);
-  assert.equal(await handler.page.locator("[data-c2c-admin]").getByLabel("Opening balance threshold (USD)").isDisabled(), true);
+  assert.equal(new URL(handler.page.url()).pathname, "/operations/");
   await handlerSection.getByRole("button", { name: "Revoke", exact: true }).click();
   await handlerSection.getByText(/Revoked/).waitFor(); await handler.page.reload();
   handlerDialog = handler.page.getByRole("dialog", { name: "Evidence-based resolution" });
   await handlerDialog.getByText(/Only the Owner/).waitFor();
   assert.equal(await handlerDialog.getByRole("button", { name: /Evidence-based resolution/ }).isDisabled(), true); await handler.context.close();
   const ownerTrade = { ...makeOrder({ ...latestQuote, id: "owner-trade" }, "buyer"), sellerId: "owner", status: "disputed", paidAt: new Date().toISOString(), latePaymentReported: true };
-  orders.unshift(ownerTrade); await owner.page.goto(`${base}/settings/?panel=market_finance&c2cOrder=${ownerTrade.id}`);
+  orders.unshift(ownerTrade); await owner.page.goto(`${base}/settings/?c2cOrder=${ownerTrade.id}`);
   const ownerConflict = owner.page.getByRole("dialog", { name: "Evidence-based resolution" });
   await ownerConflict.getByText("You are a party to this order and cannot adjudicate it.", { exact: true }).waitFor();
   assert.equal(await ownerConflict.getByRole("button", { name: /Evidence-based resolution/ }).isDisabled(), true);

@@ -94,7 +94,7 @@ export function MarketFinanceCaseDesk({ refreshKey, onChanged }: { refreshKey: n
       await resolveMarketFinanceCase(selected.id, reason.trim());
       setSelected(null);
       setNotice(t("settings.marketFinance.cases.resolved"));
-      await Promise.all([load(), onChanged()]).catch(() => {});
+      await onChanged();
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 403) {
         setDialogError({ text: t(isCriticalMarketFinanceCase(selected.code) ? "settings.marketFinance.cases.ownerOnlyCritical" : "settings.marketFinance.owner.ownerOnly"), topup: false });

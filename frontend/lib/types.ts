@@ -26,6 +26,7 @@ export type SessionStatus = {
   expiresAt?: string;
   isAdmin: boolean;
   canAuditClientMarket?: boolean;
+  canManageFinance?: boolean;
 };
 
 export type MapViewportSettings = {
@@ -1596,6 +1597,7 @@ export type SettingsCategoryId =
   | "site_access"
   | "accounts_security"
   | "marketplace"
+  | "wallet"
   | "notifications"
   | "monitoring"
   | "data_retention"
@@ -1610,7 +1612,13 @@ export type SettingsPanelId =
   | "announcement"
   | "provision_key"
   | "model_prices"
-  | "market_finance"
+  | "market_orders"
+  | "rental_terms"
+  | "provider_commission"
+  | "wallet_general"
+  | "payment_channels"
+  | "wallet_risk"
+  | "wallet_c2c"
   | "email_health"
   | "telegram_health"
   | "bark_health";

@@ -47,6 +47,10 @@ test("notification links use existing local routes and cannot follow payload URL
   }
   assert.equal(notificationHref({ ...item, payload: { href: "javascript:alert(1)" } }), "/account/wallet/");
   assert.equal(notificationHref({ ...item, eventKind: "c2c_order_updated", payload: { orderId: "one/two?x=1" } }), "/account/wallet/?c2cOrder=one%2Ftwo%3Fx%3D1");
+  for (const role of ["buyer", "seller", "handler"]) {
+    const path = notificationHref({ ...item, eventKind: "c2c_order_updated", payload: { role, orderId: "order-7", href: "https://invalid.test/" } });
+    assert.equal(path, role === "handler" ? "/operations/?section=finance&view=c2c-orders&c2cOrder=order-7" : "/account/wallet/?c2cOrder=order-7");
+  }
   const client = new URL(notificationHref({ ...item, category: "client", objectId: "one&two" }), "https://router.test");
   assert.equal(client.pathname, "/");
   assert.equal(client.searchParams.get("focusId"), "one&two");

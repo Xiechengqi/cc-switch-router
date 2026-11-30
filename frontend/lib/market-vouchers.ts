@@ -1,0 +1,240 @@
+import { authFetch, readAuthState, type AuthState } from "@/lib/auth";
+import { C2CClock } from "@/lib/market-c2c";
+import { ApiError, parseJson } from "@/lib/api";
+
+const USER = "/v1/market-wallet/vouchers";
+const ADMIN = "/v1/admin/market-finance/vouchers";
+export const voucherFaces = [100, 1000, 2000, 5000, 10000] as const;
+export type VoucherPolicy = {
+  version: number;
+  cutover: boolean;
+  issuing: boolean;
+  trading: boolean;
+  exporting: boolean;
+  outstandingMinor: number;
+  paymentMinutes: number;
+};
+export type VoucherAccess = {
+  policy: VoucherPolicy;
+  mintableUnits: string;
+  remainingIssueMinor: number;
+  outflowsOpen: boolean;
+};
+export type Card = {
+  id: string;
+  batchId: string;
+  faceMinor: number;
+  state: string;
+  version: number;
+  frozen: number;
+  listingId: string | null;
+  orderId: string | null;
+  exportId: string | null;
+};
+export type ExportBatch = {
+  id: string;
+  state: string;
+  quantity: number;
+  totalMinor: number;
+  expiresAt: string;
+};
+export type Terms = {
+  priceMinor: number;
+  currency: string;
+  method: string;
+  instructions: string;
+  qr: string | null;
+};
+export type Listing = Pick<Terms, "priceMinor" | "currency" | "method"> & {
+  id: string;
+  faceMinor: number;
+  stock: number;
+  sellerTag: string;
+  version: number;
+};
+export type Order = {
+  id: string;
+  faceMinor: number;
+  quantity: number;
+  priceMinor: number;
+  currency: string;
+  method: string;
+  state: string;
+  deadline: string;
+  createdAt: string;
+  version: number;
+  lateState: string | null;
+  role: "buyer" | "seller" | "handler";
+};
+export type OrderDetail = Order & {
+  restricted: boolean;
+  instructions: string | null;
+  qr: string | null;
+  reference: string;
+  parties?: { buyer: string; seller: string };
+};
+export type OrderEvent = {
+  id: string;
+  action: string;
+  note: string;
+  at: string;
+  role: "buyer" | "seller" | "handler" | "system";
+};
+export type VoucherPage<T> = { items: T[]; next: string | null };
+export type Receipt = {
+  id: string;
+  replayed?: boolean;
+  creditedMinor?: number;
+  codes?: { faceMinor: number; code: string }[];
+  token?: string;
+  expiresAt?: string;
+};
+export type Overview = {
+  issuedMinor: number;
+  redeemedMinor: number;
+  outstandingMinor: number;
+  frozenMinor: number;
+  sales: { currency: string; agreedMinor: string }[];
+};
+export type VoucherCommand =
+  | { action: "issue"; faceMinor: number; quantity: number }
+  | { action: "redeemCard"; cardId: string }
+  | { action: "redeemCode"; code: string }
+  | { action: "prepareExport"; cardIds: string[] }
+  | { action: "activateExport"; exportId: string; token: string }
+  | { action: "cancelExport"; exportId: string }
+  | { action: "publish"; cardIds: string[]; terms: Terms }
+  | { action: "editListing"; listingId: string; version: number; terms: Terms }
+  | { action: "delist"; listingId: string; version: number }
+  | { action: "buy"; listingId: string; version: number; quantity: number }
+  | {
+      action: "order";
+      orderId: string;
+      version: number;
+      operation: "paid" | "cancel" | "deliver" | "dispute" | "note" | "late";
+      note?: string;
+    }
+  | ({ action: "policy" } & VoucherPolicy)
+  | { action: "freeze"; cardId: string; version: number; frozen: boolean; reason: string }
+  | {
+      action: "resolve";
+      orderId: string;
+      version: number;
+      decision: "deliver" | "return" | "falsePayment" | "closeLate" | "clearRestriction";
+      reason: string;
+    };
+
+const clock = new C2CClock();
+export const voucherNow = () => clock.now();
+const voucherId = (v: unknown): v is string => typeof v === "string" && /^[a-f0-9]{48}$/.test(v);
+function validReceipt(value: Receipt, command?: VoucherCommand) {
+  if (!value || !(voucherId(value.id) || (value.id === "wallet" && (!command || command.action === "policy"))))
+    throw new Error("Missing voucher receipt. Retry to check the transaction.");
+  if (
+    (command?.action === "redeemCode" || command?.action === "redeemCard") &&
+    !voucherFaces.some((face) => face === value.creditedMinor)
+  )
+    throw new Error("Missing redemption amount. Retry to check the receipt.");
+  if (
+    command?.action === "prepareExport" &&
+    !value.replayed &&
+    (!Array.isArray(value.codes) ||
+      value.codes.length !== command.cardIds.length ||
+      !Number.isFinite(Date.parse(value.expiresAt || "")) ||
+      !value.codes.every(
+        (v) => v && voucherFaces.some((f) => f === v.faceMinor) && /^VC-[A-F0-9]{48}$/.test(v.code),
+      ) ||
+      !/^ACK-[A-F0-9]{48}$/.test(value.token || ""))
+  )
+    throw new Error("Incomplete export receipt. Check the inactive draft before continuing.");
+  return value;
+}
+export async function voucherRead<T>(
+  view: string,
+  query: Record<string, string> = {},
+  admin = false,
+  context: AuthState = readAuthState(),
+): Promise<T> {
+  const start = performance.now();
+  const response = await authFetch(
+    (admin ? ADMIN : USER) + "?" + new URLSearchParams({ view, ...query }),
+    { cache: "no-store" },
+    context,
+  );
+  clock.update(response.headers.get("x-router-server-time"), start, performance.now());
+  if (!response.ok) return parseJson<T>(response);
+  // Invalid or truncated success responses must never be reported as a committed write.
+  const data = await response.json();
+  if (!data || typeof data !== "object") throw new Error("Invalid voucher response");
+  if (view === "receipt") validReceipt(data);
+  if (
+    view === "policy" &&
+    (!Number.isSafeInteger(data.remainingIssueMinor) ||
+      !data.policy ||
+      typeof data.policy.cutover !== "boolean" ||
+      !/^\d+$/.test(data.mintableUnits))
+  )
+    throw new Error("Invalid voucher settings");
+  if (
+    ["listings", "myListings", "cards", "orders", "cases", "exports", "events"].includes(view) &&
+    (!Array.isArray(data.items) || (data.next !== null && typeof data.next !== "string"))
+  )
+    throw new Error("Invalid voucher page");
+  if (
+    (view === "order" || view === "listing") &&
+    (!voucherId(data.id) || data.id !== query.id || !Number.isSafeInteger(data.version))
+  )
+    throw new Error("Invalid voucher record");
+  return data as T;
+}
+export async function voucherWrite(actor: string, command: VoucherCommand, admin = false): Promise<Receipt> {
+  const context = readAuthState();
+  const body = JSON.stringify({ actor, command });
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body));
+  const hash = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  // Only opaque intent IDs are persisted. Payment instructions, activation
+  // secrets and bearer codes never enter browser storage.
+  const slot = ["walletVoucher", actor, admin ? "owner" : "user", hash].join(".");
+  const prior = sessionStorage.getItem(slot);
+  const key = prior || crypto.randomUUID();
+  if (prior) {
+    try {
+      const receipt = validReceipt(await voucherRead<Receipt>("receipt", { id: key }, false, context), command);
+      sessionStorage.removeItem(slot);
+      return receipt;
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === 404)) throw error;
+    }
+  }
+  sessionStorage.setItem(slot, key);
+  const response = await authFetch(
+    (admin ? ADMIN : USER) + "/actions",
+    {
+      method: "POST",
+      cache: "no-store",
+      headers: { "Content-Type": "application/json", "Idempotency-Key": key },
+      body,
+    },
+    context,
+  );
+  if ([400, 401, 403, 404, 409, 410, 422, 429].includes(response.status)) sessionStorage.removeItem(slot);
+  const result = validReceipt(await parseJson<Receipt>(response), command);
+  sessionStorage.removeItem(slot);
+  return result;
+}
+export function money(minor: number | bigint, currency = "USD") {
+  if (typeof minor === "number" && !Number.isSafeInteger(minor)) return "—";
+  const cents = BigInt(minor);
+  if (cents < 0n) return "—";
+  return `${currency} ${(cents / 100n).toLocaleString("en-US")}.${(cents % 100n).toString().padStart(2, "0")}`;
+}
+export function downloadCodes(codes: string[], id: string) {
+  const url = URL.createObjectURL(new Blob([codes.join("\n") + "\n"], { type: "text/plain;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "vouchers-" + id + ".txt";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}

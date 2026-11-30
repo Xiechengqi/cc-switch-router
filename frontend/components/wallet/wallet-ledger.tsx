@@ -9,8 +9,8 @@ import type { MarketTopupBuyerState, MarketWalletTopup, MarketWalletTransaction 
 import { formatMinorUsd, formatWalletUnits, walletTopupCheckoutHref } from "@/lib/market-wallet-money";
 import { cn } from "@/lib/utils";
 
-export type LedgerFilter = "all" | "topup" | "transfer" | "c2c" | "market";
-const FILTERS: LedgerFilter[] = ["all", "topup", "transfer", "c2c", "market"];
+export type LedgerFilter = "all" | "topup" | "transfer" | "c2c" | "voucher" | "market";
+const FILTERS: LedgerFilter[] = ["all", "topup", "transfer", "c2c", "voucher", "market"];
 /** Rows per page. Every row is h-16, so the card never changes size. */
 export const LEDGER_PAGE_SIZE = 8;
 const ROW = "flex h-16 min-w-0 items-center gap-3";
@@ -23,6 +23,7 @@ function big(raw: string) {
 }
 
 function category(entry: MarketWalletTransaction): Exclude<LedgerFilter, "all" | "topup"> | "topup" {
+  if (entry.sourceKind === "voucher") return "voucher";
   if (entry.c2cOrderId) return "c2c";
   if (entry.sourceKind.startsWith("wallet_transfer")) return "transfer";
   if (entry.sourceKind === "topup" || entry.sourceKind.startsWith("topup")) return "topup";
@@ -31,6 +32,7 @@ function category(entry: MarketWalletTransaction): Exclude<LedgerFilter, "all" |
 
 /** Entry label keys stay compatible with the existing ledger vocabulary. */
 function entryKey(entry: MarketWalletTransaction): MessageKey {
+  if (entry.sourceKind === "voucher") return entry.action === "issue" ? "marketWallet.entry.voucherIssue" : "marketWallet.entry.voucherRedeem";
   if (entry.c2cOrderId) {
     if (entry.action.startsWith("reserve:")) return "marketWallet.entry.c2cHold";
     if (entry.sourceKind === "hold" || entry.action === "release_hold") return "marketWallet.entry.c2cReleaseHold";

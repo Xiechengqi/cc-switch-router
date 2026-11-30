@@ -35,6 +35,7 @@ export function CopyableCodeField({
           {value}
         </pre>
         <Button
+          type="button"
           variant="outline"
           size="sm"
           isIconOnly

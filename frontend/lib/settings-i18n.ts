@@ -19,6 +19,7 @@ const CATEGORY_SLUG: Record<string, string> = {
   site_access: "siteAccess",
   accounts_security: "accountsSecurity",
   marketplace: "marketplace",
+  wallet: "wallet",
   notifications: "notifications",
   monitoring: "monitoring",
   data_retention: "dataRetention",
@@ -40,6 +41,10 @@ export function settingsCategoryDescription(t: TranslateFn, category?: SettingsC
 
 export function settingsSectionLabel(t: TranslateFn, section: SettingsSection) {
   return translateSettings(t, `settings.section.${section.id}` as MessageKey, section.label);
+}
+
+export function settingsSectionKeywords(t: TranslateFn, section: SettingsSection) {
+  return translateSettings(t, `settings.keywords.${section.id}` as MessageKey, "");
 }
 
 export function settingsFieldLabel(t: TranslateFn, field: SettingsField) {

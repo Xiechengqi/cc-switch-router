@@ -46,6 +46,7 @@ for (const category of [
   "SiteAccess",
   "AccountsSecurity",
   "Marketplace",
+  "Wallet",
   "Notifications",
   "Monitoring",
   "DataRetention",

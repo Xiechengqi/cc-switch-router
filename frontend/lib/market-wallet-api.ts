@@ -2,6 +2,7 @@ import { authFetch } from "@/lib/auth";
 import { parseJson } from "@/lib/api";
 
 export type MarketFinanceReadiness = {
+  topupAvailability: "disabled" | "paused" | "circuit_open" | "approval_required" | "no_channel" | "owner_only" | "public";
   mode: "disabled" | "shadow" | "enabled";
   version: number;
   newOrdersPaused: boolean;
@@ -26,6 +27,8 @@ export type MarketWallet = {
   mode: "disabled" | "shadow" | "enabled";
   canTopup: boolean;
   hasWalletActivity: boolean;
+  voucherMarket?: boolean;
+  pendingVoucherOrders?: number;
 };
 
 export type MarketWalletPage<T> = { items: T[]; nextCursor: string | null };
@@ -566,17 +569,14 @@ export async function setMarketFinanceMode(mode: MarketFinanceReadiness["mode"],
 }
 
 export async function setMarketFinancePause(
-  newOrdersPaused: boolean,
+  changes: { newOrdersPaused: boolean } | { newTopupsPaused: boolean },
   expectedVersion: number,
-  newTopupsPaused?: boolean,
 ) {
-  return parseJson<{ newOrdersPaused: boolean; newTopupsPaused?: boolean }>(
+  return parseJson<{ newOrdersPaused: boolean; newTopupsPaused: boolean }>(
     await authFetch("/v1/admin/market-finance/pause", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(newTopupsPaused === undefined
-        ? { newOrdersPaused, expectedVersion }
-        : { newOrdersPaused, newTopupsPaused, expectedVersion }),
+      body: JSON.stringify({ ...changes, expectedVersion }),
     }),
   );
 }
@@ -662,6 +662,7 @@ export async function rewrapMarketPaymentChannelSecrets() {
 
 export const MARKET_CRITICAL_CASE_CODES = [
   "wallet_projection_mismatch", "provider_liability_mismatch", "period_unfulfilled_mismatch",
+  "voucher_card_mismatch", "voucher_order_mismatch", "voucher_batch_mismatch", "voucher_export_mismatch", "voucher_orphan_journal",
   "journal_unsealed", "credited_topup_missing_evidence", "paid_payout_missing_evidence",
   "wallet_transfer_missing_evidence", "wallet_transfer_orphan_journal",
   "commission_evidence_mismatch", "commission_orphan_journal",
@@ -689,6 +690,7 @@ export async function resolveMarketFinanceCase(id: string, reasonCode: string) {
 export type MarketFinanceOverview = {
   walletPostedUnits: string;
   walletHeldUnits: string;
+  voucherOutstandingUnits?: string;
   unfulfilledUnits: string;
   providerPendingUnits: string;
   providerAvailableUnits: string;

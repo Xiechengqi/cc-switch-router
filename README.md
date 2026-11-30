@@ -82,7 +82,7 @@ API 路由按域分组概览如下,协议细节见 [PROTOCOL.md](PROTOCOL.md)。
 |---|---:|---|---|
 | `/v1/client-market/*` | 36 | 用户 Session | `hosts`、`quotes`、`quotes/:id/commit`、`providers`、`my-rentals`、`terminal/ws` |
 | `/v1/admin/*`（不含下方财务组） | 约 44 | Session + admin 判定 | `settings`、`settings/validate`、`version`、`upgrade`、`metrics/*`、`alerting/*`、`audit`、`proxy/share-requests/force-release`、`logs/router/tail`、`share-market/control-operations/*` |
-| `/v1/admin/market-finance/*`、`/v1/admin/market-payment-channels/*` | 31 | Session；写操作多数仅 Router Owner | 财务模式与切换 `mode`/`readiness`、`pause`、充值异常与 `manual-credit`/`reverse`、对账 `cases`、收入冻结与服务结算调整、`wallet-policy`、`commission-policy`；充值渠道创建/验证/轮换/启停/归档与 `rewrap`；不提供余额现金退款 |
+| `/v1/admin/market-finance/*`、`/v1/admin/market-payment-channels/*` | 33 | Session；写操作多数仅 Router Owner | 财务模式与切换 `mode`/`readiness`、`pause`、充值异常与 `manual-credit`/`reverse`、对账 `cases`、收入冻结与服务结算调整、`wallet-policy`、`commission-policy`；充值渠道创建/验证/轮换/启停/归档与 `rewrap`；不提供余额现金退款 |
 | `/v1/shares/*` | 26 | Ed25519 签名 / 用户 Session | Server 侧：`claim-subdomain`、`sync`、`batch-sync`、`descriptor-batch-sync`、`pending-edits`、`edit-ack`、`edit-events`、`runtime-refresh`、`heartbeat`、`prune`；Dashboard 侧：`:share_id/settings`、`request-logs`、`model-health-calendar`、`test-connection`、`client-bans` |
 | `/v1/installations/*` | 15 | Ed25519 签名 / bearer | `register`、`heartbeat`、`audit-events/batch`、`setup-completed`、`report-status`、`client-tunnel`、`client-tunnel/claim`、`bind-owner-email`、`upgrade-task-report`、`client-subdomain-takeover` |
 | `/v1/server-logs/*` | 4 | 公开读 / 用户 Session / Router owner | `meta`、`events`、`export`、`clients/:installation_id/live-tail`；匿名只读最近 5 分钟公开投影，用户读取自有 Client，Router owner 读取全部 Client 并可按需拉取在线诊断 |
@@ -92,7 +92,7 @@ API 路由按域分组概览如下,协议细节见 [PROTOCOL.md](PROTOCOL.md)。
 | `/v1/markets*`、`/v1/market/*`（不含 config）、`/_market/proxy/*` | 退役 | 无 | 统一返回 `410 Gone`；不会创建旧 Market session、host 或 proxy |
 | /v1/share-market/* | 17 | 公开 catalog / Session | 挂牌、钱包报价与租用、释放与回收；合同价格冻结 |
 | /v1/market/config | 1 | 公开 | 展示汇率、来源与新鲜度，不依赖支付配置 |
-| `/v1/market-wallet/*` | 23 | 用户 Session | 平台钱包：余额与 `transactions`、`channels`、`topup-quotes`、`topups/*`（含 `payment-instructions`、`stop`、`cancel`、`recheck`）、`transfer-quotes`/`transfers`、`contracts/:id/renewal`、`service-disputes`、`policy`、`commission-policy`；不提供现金退款接口 |
+| `/v1/market-wallet/*` | 25 | 用户 Session | 平台钱包：余额与 `transactions`、`channels`、`topup-quotes`、`topups/*`（含 `payment-instructions`、`stop`、`cancel`、`recheck`）、`transfer-quotes`/`transfers`、`vouchers`、`vouchers/actions`、`contracts/:id/renewal`、`service-disputes`、`policy`、`commission-policy`；不提供现金退款接口 |
 | `/v1/market-provider-finance/*` | 10 | 用户 Session | Provider 收入（`me`、`earnings`、`holds`）及到账历史只读；收益沉淀后自动计入余额，不再提供提现、地址或手动收益转入接口 |
 | `/v1/payment-webhooks/dujiaopay` | 2 | 网关签名或仅唤醒查单 | DujiaoPay 回调；固定 URL 与旧带渠道 ID 的 URL，入账始终以认证查单为准 |
 | `/v1/market-notifications*` | 3 | 用户 Session | 钱包与 Provider 站内通知、已读与偏好 |
@@ -112,7 +112,13 @@ API 路由按域分组概览如下,协议细节见 [PROTOCOL.md](PROTOCOL.md)。
 
 Router 升级进度在「版本」卡片下方以固定高度的浅色面板显示，刷新后恢复，结束后可关闭。准备、下载和校验阶段可中断，安装与重启阶段不可中断；新进程确认目标程序及服务就绪后才显示成功。见 [升级进度、中断与故障恢复](docs/router-upgrade-progress-and-cancellation.md)。
 
-管理员页面按职责拆分为两个入口：`/settings/` 只管理配置，`/operations/` 承载版本与服务控制、财务处理（余额、案件、收益冻结、充值补单、争议）、Router 日志、通知投递历史和管理员审计。Settings 按管理任务分为八个分类：站点与访问、账号与安全、市场与计费、通知、运行与监控、数据与保留、连接与性能、部署信息；每个分类下的标签页（section）、所含字段分组和非 `.env` 面板（地图、公告、模型价格、钱包与支付、渠道状态等）都由后端 `SETTINGS_SECTIONS` 定义。字段分为四层：常用（直接显示）、高级（折叠）、部署（只读，API 拒绝修改，须改 `.env` 后重启）和托管（Router 自行维护，不显示）。概览会列出 `.env` 中已无任何代码读取的 `CC_SWITCH_ROUTER_*` 遗留项，可经确认后移除。
+管理员在 `/settings/` 管理配置，在 `/operations/` 查看运行情况和处理案件。设置侧栏有九个分类，包括站点与访问、账号与安全、市场与计费、钱包与支付、通知、运行与监控、数据与保留、连接与性能、部署信息。后端 `SETTINGS_SECTIONS` 定义各分类的标签、字段组和独立面板。
+
+- **钱包与支付**分为「基本设置」「支付渠道」「限额与风控」「卡密市场」。基本设置展示普通用户的充值可用状态，并管理维护费和余额转出。限额与风控仅对财务 Owner 可见。
+- **市场与计费**管理市场规则、模型价格、试用与退租、Provider 平台服务费。
+- **运维 → 财务处理**按事项查看财务总览、对账与充值补单、账户与收益冻结、服务争议、卡密订单与库存、历史 C2C 订单与卖家、Client 退租记录。发给争议处理人的订单通知可直达案件。
+
+设置字段分为常用、高级、部署和托管四层。常用字段直接显示，高级字段默认折叠，部署字段须修改 `.env` 后重启，托管字段由 Router 维护。概览列出 `.env` 中已无代码读取的 `CC_SWITCH_ROUTER_*` 遗留项，可经确认后移除。
 
 Settings 使用 revision 化的三段式 API：`GET /v1/admin/settings` 返回 schema、持久化值、运行时有效值和 revision；`POST /v1/admin/settings/validate` 在不写盘的情况下校验整组修改；`PATCH /v1/admin/settings` 要求相同的 `expectedRevision` 后才原子替换 `.env`；`POST /v1/admin/settings/unrecognized-keys/remove` 以同一 revision 删除遗留项，并拒绝任何仍被读取的键。并发修改返回 `SETTINGS_REVISION_CONFLICT`，前端会加载最新版本并保留待复核草稿。地图与公告也有各自的 revision，避免多个管理员互相覆盖。
 
@@ -395,11 +401,13 @@ Router 还会并发读取三路 HTTPS `Date` 响应,以两路仲裁和 RTT 中�
 
 Share Market 与 Client Market 按产品和价格类型执行四项独立准入策略。准入只决定能否购买，不再配置授信、公共额度或每个 Provider 的预存。
 
-所有付费租用只使用平台钱包。官方充值 disabled / shadow / enabled 模式只控制新的网关充值，不影响已有余额消费、转出与按独立规则启用的 C2C。Owner 配置 DujiaoPay 渠道，用户端统一选择「加密货币」；每种方式仅能新启用一个渠道。用户填写希望到账的 1–1,000 美元，另付动态维护费，只有认证查单及回执核验通过才入账。导航栏余额提供充值、C2C 购入、转出快捷弹窗，完整钱包保留历史与订单处理。
+所有付费租用只使用平台钱包。官方充值 disabled / shadow / enabled 模式只控制新的网关充值，已有余额仍可消费、转出及按独立策略发行卡密。Owner 配置 DujiaoPay 渠道，用户端统一选择「加密货币」。每种方式仅能新启用一个渠道。官方单笔充值的标准到账本金为 5–1,000 美元，渠道已有更窄限额时取两者交集。维护费另付，认证查单及回执核验通过后入账。导航栏余额提供充值和兑卡入口，完整钱包提供交易和历史订单。
+
+可制卡余额达到 $1 即可发行，支持 $1、$10、$20、$50、$100 五种面额。卖家可自行定价挂售，或下载并启用通用卡密后在第三方出售。Owner 切换后停止 C2C 新单。见[卡密交易与运维](docs/market-voucher-market.md)。
 
 提交购买时冻结余额，服务确认开通后才扣款。授权或 Host 清理不确定时保留冻结，确认清理后幂等释放。取消已付款月租只关闭续费，服务保留到期；试用、按秒及暂停服务可立即发起清理。未履约款只回到平台余额，不提供现金退款或提现。
 
-Provider 净收益沉淀七天后自动计入同一余额，可消费、转出或 C2C 出售；明细位于「账户 → 市场交易 → 供应商中心 → 收入」。账户 Share／Client 交易使用可展开表格，Client 退租结算随对应租约显示，不再单列在钱包或收入页。旧商家直付运行代码和界面已删除，历史资金不自动转换或删除。入口与验收见 [账户市场交互契约](docs/account-market-ux.md)，资金边界见 [市场支付清理契约](docs/market-wallet-retirement.md)。
+Provider 净收益沉淀七天后自动计入同一余额，可消费、转出或发行卡密；明细位于「账户 → 市场交易 → 供应商中心 → 收入」。账户 Share／Client 交易使用可展开表格，Client 退租结算随对应租约显示，不再单列在钱包或收入页。旧商家直付运行代码和界面已删除，历史资金不自动转换或删除。入口与验收见 [账户市场交互契约](docs/account-market-ux.md)，资金边界见 [市场支付清理契约](docs/market-wallet-retirement.md)。
 
 Client 公开聊天室与 `installation.id` 一一对应,只为已验证 Owner 的 Client 建立；同一 Client 下的所有 Share 共用这一房间,不存在 Share 独立聊天室。历史消息公开可读,发送真人消息必须使用 Router 登录 Session;普通用户 API Token 不能发送。匿名访客的最近聊天室和已读游标只保存在当前浏览器,登录后会一次性合并到服务端用户记录。非 Owner 真人消息在同一聊天室内从第一条消息开始使用固定 60 秒窗口聚合,窗口内每条消息都完整写入同一封 Owner 邮件;Owner 自己的消息和系统消息不会触发聊天邮件。消息与邮件事件在同一业务库事务落库,后台使用固定 Resend 幂等键、claim lease、重试和 dead-letter。Client 被清理后聊天室转为公开只读归档并保留 60 天,同一 Client 在期限内恢复时沿用原房间。
 

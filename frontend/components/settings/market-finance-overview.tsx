@@ -32,6 +32,10 @@ export function MarketFinanceOverviewSection({ refreshKey }: { refreshKey: numbe
   const stats: Stat[] = [
     { key: "settings.marketFinance.overview.walletPosted", value: units(overview.walletPostedUnits) },
     { key: "settings.marketFinance.overview.walletHeld", value: units(overview.walletHeldUnits) },
+    ...(overview.voucherOutstandingUnits !== undefined ? [{
+      key: "settings.marketFinance.overview.voucherOutstanding" as const,
+      value: units(overview.voucherOutstandingUnits),
+    }] : []),
     { key: "settings.marketFinance.overview.unfulfilled", value: units(overview.unfulfilledUnits) },
     ...(positive(overview.buyerRefundHeldUnits) ? [{ key: "settings.marketFinance.overview.buyerRefundHeld" as MessageKey, value: units(overview.buyerRefundHeldUnits) }] : []),
     { key: "settings.marketFinance.overview.providerPending", value: units(overview.providerPendingUnits) },

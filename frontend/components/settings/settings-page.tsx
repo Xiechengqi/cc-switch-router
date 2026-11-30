@@ -19,6 +19,7 @@ import {
   ShoppingBag,
   Trash2,
   Wifi,
+  Wallet,
 } from "lucide-react";
 import { Alert, Button, Chip, Input, Switch, TextArea } from "@heroui/react";
 import * as React from "react";
@@ -31,6 +32,15 @@ import { EmailChannelPanel } from "@/components/settings/email-channel-panel";
 import { AnnouncementPanel } from "@/components/settings/announcement-panel";
 import { MapDisplayPanel } from "@/components/settings/map-display-panel";
 import { ModelPricesPanel } from "@/components/settings/model-prices-panel";
+import { OfficialTopupSettings, useFinanceReadiness } from "./official-topup-settings";
+import { WalletPolicySettings } from "./wallet-policy-settings";
+import { WalletRiskPolicySettings } from "./wallet-risk-policy-settings";
+import { MarketTrialSettings } from "./market-trial-settings";
+import { ClientTerminationSettings } from "./client-termination-settings";
+import { ShareTerminationSettings } from "./share-termination-settings";
+import { CommissionPolicySettings } from "./commission-policy-settings";
+import { VoucherFinanceSettings } from "./voucher-finance";
+import { financeDeskHref, financeDeskLocation } from "@/lib/finance-navigation";
 import { MarketPaymentChannelsPanel } from "@/components/settings/market-payment-channels-panel";
 import { usePersistentState } from "@/lib/use-persistent-state";
 import {
@@ -41,6 +51,7 @@ import {
   settingsFieldPlaceholder,
   settingsGroupLabel,
   settingsSectionLabel,
+  settingsSectionKeywords,
   settingsValueSource,
 } from "@/lib/settings-i18n";
 import {
@@ -90,14 +101,14 @@ type ClientServerReleaseCheck = {
 };
 
 const CLIENT_SERVER_RELEASE_KEY = "CC_SWITCH_ROUTER_CLIENT_SERVER_RELEASE";
-// Wallet links from the Share market and C2C seller pages land on this tab.
-const LEGACY_PANEL_SECTIONS: Record<string, string> = { market_finance: "wallet_payments" };
+const LEGACY_WALLET_SECTION = "wallet_payments";
 const MAP_SECTION = "map";
 
 const CATEGORY_ICONS: Record<SettingsCategoryId, React.ComponentType<{ className?: string }>> = {
   site_access: Globe,
   accounts_security: KeyRound,
   marketplace: ShoppingBag,
+  wallet: Wallet,
   notifications: Bell,
   monitoring: CircleGauge,
   data_retention: Database,
@@ -113,13 +124,18 @@ type SettingsNavigation = {
 function settingsNavigation(value: unknown): SettingsNavigation {
   const saved = value && typeof value === "object" ? value as Partial<SettingsNavigation> : {};
   const category = saved.activeCategory;
-  const activeCategory = typeof category === "string" && (category === "overview" || Object.hasOwn(CATEGORY_ICONS, category))
+  let activeCategory = typeof category === "string" && (category === "overview" || Object.hasOwn(CATEGORY_ICONS, category))
     ? category as ActiveCategory
     : "overview";
   const activeSections = saved.activeSections && typeof saved.activeSections === "object"
     ? Object.fromEntries(Object.entries(saved.activeSections).filter(([key, id]) =>
       Object.hasOwn(CATEGORY_ICONS, key) && typeof id === "string"))
     : {};
+  if (activeSections.marketplace === LEGACY_WALLET_SECTION) {
+    delete activeSections.marketplace;
+    activeSections.wallet ??= "wallet_general";
+    if (activeCategory === "marketplace") activeCategory = "wallet";
+  }
   return { activeCategory, activeSections };
 }
 
@@ -128,16 +144,26 @@ function isVisible(field: SettingsField) {
 }
 
 export function SettingsPage() {
+  const { session } = useAuth();
+  return <SettingsWorkspace key={`${session?.user?.id ?? "signed-out"}:${session?.canManageFinance === true}`} />;
+}
+
+function SettingsWorkspace() {
   const { session, loading } = useAuth();
   const { t } = useLocaleText();
-  const [snapshot, setSnapshot] = React.useState<SettingsSnapshot | null>(null);
+  const canManageFinance = session?.canManageFinance === true;
+  const [fullSnapshot, setSnapshot] = React.useState<SettingsSnapshot | null>(null);
+  const snapshot = React.useMemo(() => fullSnapshot && ({
+    ...fullSnapshot,
+    schema: { ...fullSnapshot.schema, sections: fullSnapshot.schema.sections.filter(section => section.id !== "wallet_risk" || canManageFinance) },
+  }), [fullSnapshot, canManageFinance]);
   const [savedNavigation, setSavedNavigation, navigationReady] = usePersistentState<unknown>(
     "cc_switch_router_settings_navigation_v2", null,
   );
   const { activeCategory, activeSections } = settingsNavigation(savedNavigation);
   // A deep link (`?section=` or the older `?panel=`) wins over the remembered
   // tab once, after the schema is known; later choices stay user-owned.
-  const deepLinkApplied = React.useRef(false);
+  const [navigationResolved, setNavigationResolved] = React.useState(false);
   const [query, setQuery] = React.useState("");
   const [dirty, setDirty] = React.useState<Record<string, DirtyValue>>({});
   const [fieldErrors, setFieldErrors] = React.useState<Record<string, string[]>>({});
@@ -152,7 +178,9 @@ export function SettingsPage() {
   const [expandedGroups, setExpandedGroups] = React.useState<Set<string>>(() => new Set());
   // Panels mount on first visit and stay mounted while their category is open,
   // so unsaved panel drafts survive tab switches without loading every panel.
-  const [visitedSections, setVisitedSections] = React.useState<Set<string>>(() => new Set());
+  const [visitedSections, setVisitedSections] = React.useState<{ category: ActiveCategory; ids: Set<string> }>(
+    () => ({ category: "overview", ids: new Set() }),
+  );
   const [clientServerReleaseCheck, setClientServerReleaseCheck] = React.useState<ClientServerReleaseCheck>({
     release: "",
     phase: "idle",
@@ -222,13 +250,24 @@ export function SettingsPage() {
   }, [isAdmin, loadMap, loadSettings]);
 
   React.useEffect(() => {
-    if (!navigationReady || !snapshot || deepLinkApplied.current) return;
-    deepLinkApplied.current = true;
+    if (!navigationReady || !snapshot || navigationResolved) return;
     const url = new URL(window.location.href);
     const panel = url.searchParams.get("panel");
-    const requested = url.searchParams.get("section") || (panel ? LEGACY_PANEL_SECTIONS[panel] : null);
-    const target = snapshot.schema.sections.find((section) => section.id === requested);
-    if (!target) return;
+    const section = url.searchParams.get("section");
+    const legacy = section === LEGACY_WALLET_SECTION || (!section && panel === "market_finance");
+    const { orderId } = financeDeskLocation(url.searchParams);
+    // The old settings page consumed its panel selector but left the order ID in the address bar.
+    if (orderId && (legacy || (!panel && !section))) {
+      window.location.replace(financeDeskHref("c2c-orders", orderId));
+      return;
+    }
+    const requested = legacy || (section === "wallet_risk" && !canManageFinance) ? "wallet_general" : section;
+    const target = snapshot.schema.sections.find(item => item.id === requested);
+    setNavigationResolved(true);
+    if (!target) {
+      setSavedNavigation((current: unknown) => settingsNavigation(current));
+      return;
+    }
     setSavedNavigation((current: unknown) => {
       const navigation = settingsNavigation(current);
       return {
@@ -240,7 +279,7 @@ export function SettingsPage() {
     url.searchParams.delete("panel");
     url.searchParams.delete("section");
     window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
-  }, [navigationReady, setSavedNavigation, snapshot]);
+  }, [navigationReady, navigationResolved, setSavedNavigation, snapshot, canManageFinance]);
 
   React.useEffect(() => {
     if (!isAdmin || !clientServerReleaseField) {
@@ -297,12 +336,19 @@ export function SettingsPage() {
     : (schema?.sections || []).filter((section) => section.category === activeCategory);
   const activeSection = categorySections.find((section) => section.id === activeSections[activeCategory as SettingsCategoryId])
     || categorySections[0];
-  const activeSectionId = activeSection?.id;
+  const activeSectionId = navigationResolved ? activeSection?.id : undefined;
+  const finance = useFinanceReadiness(isAdmin && !query.trim() && activeSectionId && ["share_market", "wallet_general", "payment_channels"].includes(activeSectionId) ? activeSectionId : undefined);
 
   React.useEffect(() => {
-    if (!activeSectionId) return;
-    setVisitedSections((current) => current.has(activeSectionId) ? current : new Set(current).add(activeSectionId));
-  }, [activeSectionId]);
+    if (!navigationResolved || query.trim()) return;
+    setVisitedSections(current => {
+      if (current.category !== activeCategory) {
+        return { category: activeCategory, ids: new Set(activeSectionId ? [activeSectionId] : []) };
+      }
+      if (!activeSectionId || current.ids.has(activeSectionId)) return current;
+      return { category: activeCategory, ids: new Set(current.ids).add(activeSectionId) };
+    });
+  }, [activeCategory, activeSectionId, navigationResolved, query]);
 
   if (loading || (isAdmin && !navigationReady)) {
     return <main className="mx-auto w-[calc(100%-2rem)] max-w-7xl py-12 text-muted-foreground">{t("common.loadingSession")}</main>;
@@ -330,10 +376,13 @@ export function SettingsPage() {
     ].some((value) => value.toLocaleLowerCase().includes(normalizedQuery));
   });
   const shownFields = matchingFields.filter((field) => dependenciesSatisfied(field, schema?.fields || [], values, dirty));
+  const matchingSections = searching ? (schema?.sections ?? []).filter(section => section.panels.length && [
+    settingsSectionLabel(t, section), settingsCategoryLabel(t, schema?.categories.find(item => item.id === section.category)), settingsSectionKeywords(t, section),
+  ].some(value => value.toLocaleLowerCase().includes(normalizedQuery))) : [];
   const groupedFields = groupFields(shownFields, searching ? undefined : activeSection?.groups);
   const category = schema?.categories.find((item) => item.id === activeCategory);
   const panelsToMount = categorySections.flatMap((section) =>
-    visitedSections.has(section.id) || section.id === activeSectionId
+    (visitedSections.category === activeCategory && visitedSections.ids.has(section.id)) || (!searching && section.id === activeSectionId)
       ? section.panels.map((panel) => ({ section, panel }))
       : []);
 
@@ -426,7 +475,7 @@ export function SettingsPage() {
                 </h2>
                 <p className="mt-2 text-sm text-muted-foreground">
                   {searching
-                    ? t("settings.searchResultCount", { count: shownFields.length })
+                    ? t("settings.searchResultCount", { count: shownFields.length + matchingSections.length })
                     : settingsCategoryDescription(t, category)}
                 </p>
               </div>
@@ -484,7 +533,13 @@ export function SettingsPage() {
                   />
                 ))}
 
-                {!shownFields.length && searching ? (
+                {matchingSections.length > 0 && <nav className="grid gap-1" aria-label={t("settings.groupsAria")}>
+                  {matchingSections.map(section => <button type="button" key={section.id} onClick={() => { setQuery(""); selectSection(section.category, section.id); }}
+                    className="flex items-center justify-between rounded-md border border-border px-3 py-3 text-left text-sm hover:bg-muted">
+                    <span>{settingsCategoryLabel(t, schema?.categories.find(item => item.id === section.category))} · {settingsSectionLabel(t, section)}</span><ChevronRight className="size-4" />
+                  </button>)}
+                </nav>}
+                {!shownFields.length && !matchingSections.length && searching ? (
                   <div className="rounded-md bg-muted/30 py-14 text-center text-sm text-muted-foreground">{t("settings.noSearchResults")}</div>
                 ) : null}
 
@@ -534,8 +589,20 @@ export function SettingsPage() {
         return <InstantPanel><AnnouncementPanel /></InstantPanel>;
       case "model_prices":
         return <InstantPanel><ModelPricesPanel /></InstantPanel>;
-      case "market_finance":
-        return <InstantPanel><MarketPaymentChannelsPanel /></InstantPanel>;
+      case "market_orders":
+        return <OfficialTopupSettings marketOrders source={finance} canEdit={canManageFinance} onSection={id => selectSection("wallet", id)} />;
+      case "rental_terms":
+        return <div className="grid gap-4"><MarketTrialSettings /><ClientTerminationSettings /><ShareTerminationSettings /></div>;
+      case "provider_commission":
+        return <CommissionPolicySettings />;
+      case "wallet_general":
+        return <div className="grid gap-4"><OfficialTopupSettings source={finance} canEdit={canManageFinance} onSection={id => selectSection("wallet", id)} /><WalletPolicySettings canManageFinance={canManageFinance} /></div>;
+      case "payment_channels":
+        return <MarketPaymentChannelsPanel canEdit={canManageFinance} active={activeSectionId === "payment_channels" && !searching} source={finance} />;
+      case "wallet_risk":
+        return canManageFinance ? <WalletRiskPolicySettings active={activeSectionId === "wallet_risk" && !searching} /> : null;
+      case "wallet_c2c":
+        return <VoucherFinanceSettings active={activeSectionId === "wallet_c2c" && !searching} onWallet={() => selectSection("wallet", "wallet_general")} />;
       case "email_health":
         return (
           <EmailChannelPanel
@@ -979,7 +1046,7 @@ function SettingsOverview({
                     </span>
                   ) : null}
                 </span>
-                <span className="text-xs tabular-nums text-muted-foreground">{t("settings.fieldCount", { count: category.fieldCount })}</span>
+                <span className="text-xs tabular-nums text-muted-foreground">{category.fieldCount ? t("settings.fieldCount", { count: category.fieldCount }) : t("settings.wallet.sectionCount", { count: sections.length })}</span>
               </button>
             );
           })}

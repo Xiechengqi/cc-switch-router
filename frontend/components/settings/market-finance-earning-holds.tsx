@@ -58,7 +58,7 @@ export function MarketFinanceEarningHolds({ refreshKey, onChanged }: { refreshKe
       });
       setReleasing(null);
       setNotice(t("settings.marketFinance.holds.released"));
-      await Promise.all([load(), onChanged()]).catch(() => {});
+      await onChanged();
     } catch (cause) {
       setDialogError(ownerErrorText(t, cause));
     } finally {
@@ -78,7 +78,7 @@ export function MarketFinanceEarningHolds({ refreshKey, onChanged }: { refreshKe
       setContractId("");
       setPlaceReason("");
       setNotice(t("settings.marketFinance.holds.placed"));
-      await Promise.all([load(), onChanged()]).catch(() => {});
+      await onChanged();
     } catch (cause) {
       setError(ownerErrorText(t, cause));
     } finally {

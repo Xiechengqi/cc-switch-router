@@ -16,8 +16,8 @@
 - 只有当前登录者需要处理时，原 Host 对应行才显示红色入口：Provider 待答复或需要重试清理时显示“退租处理”，正式答复后需 Owner 裁定时向 Router owner 显示“退租裁决”。多笔待办附带数量，待答复时显示截止时间；已完成、自动处理中、等待对方或等待超时自动减免时不显示入口。不把退租处理混入当前租户的控制菜单。
 - Provider 直接在共享弹窗中全部／部分减免或正式答复；Router 财务 Owner 在需要裁决时通过同一弹窗处理。兼有多种身份时可切换处理身份。普通管理员没有财务裁决权限。
 - 弹窗按不可变的 `terminationId` 加载原租户、原 Provider、资金状态和分页处理历史。Host 再次出租、转给另一 Provider、下架或删除，不会改写旧退租身份，也不授权新租户／新 Provider 查看旧争议。
-- 页面顶部不再展示独立的“退租待办”区域。历史和已删除 Host 的事项仍可经通知深链、账户 Client 租约／财务设置中的退租记录以及 Owner 的租用审计详情进入。普通无争议退租自动清理、结算，不新增 Provider 确认或 Owner 审批步骤。
-- 市场行、账户租约、财务设置共用同一详情／处理弹窗，账户页只挂一个页面级处理弹窗，不因列表轮询关闭重开。站内通知和新增退租邮件中的链接直接定位 `/client-market/?terminationId=...`；缺少旧 case ID 的邮件降级到对应身份的账户 Client 页。新增普通退租及待裁决提醒仅使用去重站内通知，不额外增加邮件。
+- 页面顶部不再展示独立的“退租待办”区域。历史和已删除 Host 的事项仍可经通知深链、账户 Client 租约、「运维 → 财务处理」中的 Client 退租记录以及 Owner 的租用审计详情进入。普通无争议退租自动清理、结算，不新增 Provider 确认或 Owner 审批步骤。
+- 市场行、账户租约、运维退租记录共用同一详情／处理弹窗，账户页只挂一个页面级处理弹窗，不因列表轮询关闭重开。站内通知和新增退租邮件中的链接直接定位 `/client-market/?terminationId=...`；缺少旧 case ID 的邮件降级到对应身份的账户 Client 页。新增普通退租及待裁决提醒仅使用去重站内通知，不额外增加邮件。
 - 提交后保留弹窗并刷新权威状态；编辑期间不自动刷新覆盖输入，版本冲突须重新核对，不能重复提交旧裁决。加载更多的处理历史和待办不会被轮询重置为第一页。
 - 清理回执须绑定本次租约与物理 installation。财务异常进入账务核对。离线满 24 小时的先行退款沿用原退租记录，迟到的清理回执只补全相应状态。
 
@@ -48,7 +48,7 @@ F = R - C
 
 Client 正式租金扣款成功后已恢复下一次租用的试用资格。退租补偿是否收取、部分／全部减免、争议超时、剩余租金返还平台余额均不取消或再次发放该资格。未付费的纯试用退租继续共用原轮次剩余时间，不能仅凭选择 Provider／平台问题重置。资格不影响当前付费、财务结算或 Host 安全清理，详见 [Client 试用规则](market-client-trials.md)。
 
-Owner 在“设置 → 市场 → 平台钱包 → Client Market 退租规则”中设置比例，默认 10%，范围 0–100%，支持两位小数。
+Owner 在“设置 → 市场与计费 → 试用与退租”中设置比例，默认 10%，范围 0–100%，支持两位小数。
 
 - 新报价冻结规则，购买时继承到合约，付费开始时继承到首个周期。
 - 后续周期冻结周期开始时有效的规则；当前周期不会跟随设置变化。
@@ -121,7 +121,7 @@ Provider 收入汇总及分页同时包含服务收入和补偿，但明确标�
 - `POST /v1/client-market/online/leases/:leaseId/end`（携带 previewId、reason、claim）
 - `GET /v1/client-market/clients/:leaseId/termination`
 - `GET /v1/client-market/terminations?provider=false|true&cursor=...`
-- `GET /v1/client-market/termination-workspace`（仅当前身份可在市场行内处理的 Host 待办摘要、总数和服务端时间；财务核对事项保留在完整记录与财务设置中）
+- `GET /v1/client-market/termination-workspace`（仅当前身份可在市场行内处理的 Host 待办摘要、总数和服务端时间；财务核对事项保留在完整记录与运维财务处理中）
 - `GET /v1/client-market/termination-workspace/records?hostId=...&pendingOnly=true&cursor=...`（Provider／Owner 独立工作队列，每页 50 条）
 - `GET /v1/client-market/terminations/:id?eventCursor=...`（原买家／原 Provider／财务 Owner 的详情、操作能力与分页时间线）
 - `POST /v1/client-market/terminations/:id/dispute`

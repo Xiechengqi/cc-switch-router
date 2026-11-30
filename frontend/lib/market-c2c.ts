@@ -5,7 +5,7 @@ import { parseNonNegativeUsdMinor } from "@/lib/market-wallet-money";
 
 export const C2C_TERMS_VERSION = 3;
 export type C2CPolicy = { version: number; enabled: boolean; admissionMinor: number; minMinor: number; maxMinor: number; paymentMinutes: number };
-export const C2C_BLOCKERS = ["C2C_DISABLED", "C2C_TRANSFERS_DISABLED", "C2C_TRANSFERS_PAUSED", "C2C_ACCOUNT_INACTIVE", "C2C_IDENTITY", "C2C_FINANCE_HOLD", "C2C_SUSPENDED", "C2C_ADMISSION", "C2C_OVERDUE_ORDERS"] as const;
+export const C2C_BLOCKERS = ["C2C_RETIRED", "C2C_DISABLED", "C2C_TRANSFERS_DISABLED", "C2C_TRANSFERS_PAUSED", "C2C_ACCOUNT_INACTIVE", "C2C_IDENTITY", "C2C_FINANCE_HOLD", "C2C_SUSPENDED", "C2C_ADMISSION", "C2C_OVERDUE_ORDERS"] as const;
 export type C2CBlocker = (typeof C2C_BLOCKERS)[number];
 export type C2CPolicyView = { buyerMaxMinor?: number; buyerLimits?: { maxMinor: number; maxActive: number; tier: "new" | "regular" | "established"; blockedUntil: string | null; suspended: boolean }; policy: C2CPolicy; available: boolean; blockers: C2CBlocker[]; canManagePolicy: boolean; verified: boolean; termsVersion: number; claimGraceSeconds: number; firstPurchaseMaxMinor: number; independentDisputeHandlerAvailable: boolean };
 export type C2CSeller = {
@@ -229,7 +229,7 @@ export const getC2COrder = async (orderId: string) => { const o = validC2COrder(
 export const getC2CEvents = async (orderId: string, before = "", admin = false) => validPage(await request<C2CPage<C2CEvent>>(`${admin ? ADMIN : BASE}/orders/${encodeURIComponent(orderId)}/events?before=${encodeURIComponent(before)}`), validC2CEvent);
 export const actC2C = async (o: C2COrder, action: "accept" | "reject" | "paid" | "cancel" | "dispute" | "late-payment" | "notes" | "nonreceipt" | "payment-evidence", note = "") => matchC2COrder(o, await request<C2COrder>(`${BASE}/orders/${o.id}/${action}`, { expectedVersion: o.version, note, ...(action === "cancel" ? { acknowledgeUnpaid: true } : {}) }));
 export const releaseC2C = async (o: C2COrder) => matchC2COrder(o, await request<C2COrder>(`${BASE}/orders/${o.id}/release`, { expectedVersion: o.version, acknowledgeReceived: true }));
-export const getAdminC2CPolicy = async () => { const p = await request<{ policy: C2CPolicy; canManage: boolean }>(`${ADMIN}/policy`); validC2CPolicy(p?.policy); if (typeof p.canManage !== "boolean") invalid(); return p; };
+export const getAdminC2CPolicy = async () => { const p = await request<{ policy: C2CPolicy; canManage: boolean; blockers: C2CBlocker[] }>(`${ADMIN}/policy`); validC2CPolicy(p?.policy); if (typeof p.canManage !== "boolean" || !Array.isArray(p.blockers) || !p.blockers.every(code => C2C_BLOCKERS.includes(code))) invalid(); return p; };
 export const saveAdminC2CPolicy = async (p: C2CPolicy) => validC2CPolicy(await request<C2CPolicy>(`${ADMIN}/policy`, p, "PUT"));
 export const getAdminC2COrder = async (orderId: string) => { const p = await request<{ order: C2COrder; events: C2CPage<C2CEvent>; evidenceValid: boolean; canResolve: boolean; buyerRestriction?: {decisionId:string;buyerId:string;createdAt:string;clearedAt:string|null}|null }>(`${ADMIN}/orders/${orderId}`); validC2COrder(p?.order); validPage(p.events, validC2CEvent); if (p.order.id !== orderId || typeof p.evidenceValid !== "boolean" || typeof p.canResolve !== "boolean") invalid(); return p; };
 export const resolveC2C = async (o: C2COrder, action: string, evidence: string) => matchC2COrder(o, await request<C2COrder>(`${ADMIN}/orders/${o.id}/resolve`, { expectedVersion: o.version, action, evidence, attestExternalEvidence: true }));
@@ -260,7 +260,7 @@ export function c2cDefinitelyRejected(cause: unknown) {
 }
 export function c2cBlockerKey(code: C2CBlocker): MessageKey {
   const keys: Record<C2CBlocker, MessageKey> = {
-    C2C_DISABLED: "c2c.error.disabled", C2C_TRANSFERS_DISABLED: "c2c.error.transfersDisabled", C2C_TRANSFERS_PAUSED: "c2c.error.transfersPaused",
+    C2C_RETIRED: "c2c.error.retired", C2C_DISABLED: "c2c.error.disabled", C2C_TRANSFERS_DISABLED: "c2c.error.transfersDisabled", C2C_TRANSFERS_PAUSED: "c2c.error.transfersPaused",
     C2C_ACCOUNT_INACTIVE: "c2c.error.inactive", C2C_IDENTITY: "c2c.error.identity", C2C_FINANCE_HOLD: "c2c.error.hold",
     C2C_SUSPENDED: "c2c.error.suspended", C2C_ADMISSION: "c2c.error.admission", C2C_OVERDUE_ORDERS: "c2c.error.overdue",
   };

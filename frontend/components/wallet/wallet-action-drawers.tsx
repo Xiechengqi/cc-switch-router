@@ -74,7 +74,8 @@ export function WalletTransferDrawer({ open, onClose, prefill, walletVersion, on
 
 const C2C_VIEWS: C2CView[] = ["buy", "sell", "orders"];
 
-export function WalletC2CDrawer({ open, onClose, actor, view, onViewChange, orderId, onOrderChange, onActiveCountChange }: {
+export function WalletC2CDrawer({ open, onClose, actor, view, onViewChange, orderId, onOrderChange, onActiveCountChange, historyOnly = false }: {
+  historyOnly?: boolean;
   open: boolean;
   onClose: () => void;
   actor: string;
@@ -87,20 +88,20 @@ export function WalletC2CDrawer({ open, onClose, actor, view, onViewChange, orde
   const { t } = useLocaleText();
   const [busy, setBusy] = React.useState(false);
   return (
-    <WalletDrawer open={open} onClose={onClose} busy={busy} title={t("walletPage.c2c")}>
+    <WalletDrawer open={open} onClose={onClose} busy={busy} title={t(historyOnly ? "walletPage.legacyC2C" : "walletPage.c2c")}>
       {open ? (
         <div className="grid min-w-0 gap-4">
-          <UnderlineTabs
+          {!historyOnly && <UnderlineTabs
             value={view}
             onChange={onViewChange}
             ariaLabel={t("c2c.mode")}
             disabled={busy}
             items={C2C_VIEWS.map((item) => ({ id: item, ariaLabel: t(`c2c.tab.${item}`), label: t(`c2c.tab.${item}`) }))}
-          />
-          {view === "buy" ? (
+          />}
+          {!historyOnly && view === "buy" ? (
             <C2CBuyPanel key={`${actor}:buy`} actor={actor} onBusyChange={setBusy} onOrder={(order) => { onViewChange("orders"); onOrderChange(order.id); }} />
           ) : null}
-          <C2COrdersPanel key={actor} actor={actor} selectedId={orderId} onSelect={onOrderChange} view={view} onActiveCountChange={onActiveCountChange} />
+          <C2COrdersPanel key={actor} actor={actor} selectedId={orderId} onSelect={onOrderChange} view={historyOnly ? "orders" : view} onActiveCountChange={onActiveCountChange} />
         </div>
       ) : null}
     </WalletDrawer>

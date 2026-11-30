@@ -1,4 +1,4 @@
-import { installFinancialBrowserIdentity } from "./financial-browser-fixture.mjs";
+import { financeSettingsSchema, installFinancialBrowserIdentity } from "./financial-browser-fixture.mjs";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
@@ -749,15 +749,13 @@ try {
   let commissionPolicy = { version: 1, current: { policyVersion: 1, rateBps: 1000, effectiveAt: "2026-01-01T00:00:00Z" }, scheduled: null, increaseNoticeDays: 7, canEdit: true };
   let commissionWrites = 0;
   let conflictCommission = false;
-  const categories = [{ id: "marketplace", label: "Market & Billing", description: "Market & Billing", fieldCount: 0 }];
-  const sections = [{ id: "share_market", category: "marketplace", label: "Share Market", groups: [], panels: [] }, { id: "wallet_payments", category: "marketplace", label: "Wallet & payments", groups: [], panels: ["market_finance"] }];
-  const overview = Object.fromEntries(["walletPostedUnits", "walletHeldUnits", "unfulfilledUnits", "providerPendingUnits",
+  const overview = Object.fromEntries(["walletPostedUnits", "walletHeldUnits", "voucherOutstandingUnits", "unfulfilledUnits", "providerPendingUnits",
     "providerAvailableUnits", "providerHeldUnits", "buyerRefundHeldUnits", "ownerLossUnits", "maintenanceRevenueUnits"].map((key) => [key, "0"]));
   Object.assign(overview, { estimatedGatewayCostMinor: 0, creditedTopupMinor: 0, grossTopupMinor: 0,
     openCases: 0, openCriticalCases: 0, heldEarningLots: 0 });
   await page.context().route("**/v1/auth/session/me", async (route) => {
     await route.fulfill({ contentType: "application/json", body: JSON.stringify({
-      authenticated: true, isAdmin: true, user: { id: "buyer", email: "buyer@example.invalid" },
+      authenticated: true, isAdmin: true, canManageFinance: policy.canEdit, user: { id: "buyer", email: "buyer@example.invalid" },
     }) });
   });
   await page.context().route("**/v1/map-display", async (route) => {
@@ -769,14 +767,14 @@ try {
     const path = new URL(route.request().url()).pathname;
     let data = [];
     if (path === "/v1/admin/settings") data = { revision: "1", generatedAt: new Date().toISOString(),
-      envPath: "/test/.env", schema: { categories, sections, fields: [], groups: [] }, values: [], pendingRestartKeys: [], unrecognizedKeys: [] };
-    else if (path === "/v1/admin/market-finance/readiness") data = { mode: "enabled", version: 1,
+      envPath: "/test/.env", schema: financeSettingsSchema, values: [], pendingRestartKeys: [], unrecognizedKeys: [] };
+    else if (path === "/v1/admin/market-finance/readiness") data = { mode: "enabled", topupAvailability: "public", version: 1,
       newOrdersPaused: false, newTopupsPaused: false, codeIntegrated: true,
       criticalCases: 0, staleTopupReviews: 0, verifiedLiveTopups: 1,
       paymentChannelBlockers: [], canEnable: false };
     else if (path === "/v1/admin/market-finance/overview") data = overview;
     else if (path === "/v1/admin/market-finance/c2c/policy") data = { policy: { version: 1, enabled: false,
-      admissionMinor: 10000, minMinor: 100, maxMinor: 500000, paymentMinutes: 30 }, canManage: true, canResolve: true, };
+      admissionMinor: 10000, minMinor: 100, maxMinor: 500000, paymentMinutes: 30 }, blockers: ["C2C_DISABLED"], canManage: policy.canEdit, canResolve: true };
     else if (path === "/v1/admin/market-finance/c2c/orders" || path === "/v1/admin/market-finance/c2c/sellers") data = { items: [], next: null };
     else if (path === "/v1/admin/market/client-termination-policy") data = { version: 1, rateBps: 1000, canEdit: true };
     else if (path === "/v1/admin/market/client-terminations") data = { items: [], nextCursor: null };
@@ -840,27 +838,44 @@ try {
   // the buyer's balance page. Saving is a signed finance write with CAS.
   let risk = { version: 1, topupUserDayMinor: 200000, topupChannelDayMinor: 2000000,
     topupGlobalDayMinor: 5000000, topupGlobalHourMinor: 1000000, incomingUserDayMinor: 1000000,
-    chainVerificationRequired: false, topupCircuitOpen: true };
-  let riskWrites = 0, rejectRisk = true;
+    chainVerificationRequired: false, topupCircuitOpen: false };
+  let riskReads = 0, riskWrites = 0, rejectRisk = true;
   await page.context().route("**/v1/admin/market-finance/risk-policy", async (route) => {
+    assert.equal(policy.canEdit, true, "read-only administrators never request the Owner risk policy");
+    if (route.request().method() === "GET") riskReads++;
     if (route.request().method() === "PUT") {
       riskWrites++;
       assert.ok(route.request().headers()["x-router-request-signature"]);
       const input = route.request().postDataJSON();
+      assert.deepEqual(Object.keys(input).sort(), ["topupUserDayMinor", "version"]);
       assert.equal(input.version, risk.version);
       if (rejectRisk) {
-        rejectRisk = false; risk = { ...risk, version: 2 };
-        return route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ message: "risk policy changed; reload" }) });
+        rejectRisk = false; risk = { ...risk, version: 2, topupUserDayMinor: 210000, topupCircuitOpen: true };
+        return route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ code: "WALLET_RISK_POLICY_CHANGED", message: "risk policy changed" }) });
       }
-      risk = { ...input, version: risk.version + 1 };
+      risk = { ...risk, ...input, version: risk.version + 1 };
     }
     await route.fulfill({ contentType: "application/json", body: JSON.stringify(risk) });
   });
+  await page.context().route("**/v1/admin/market-finance/risk-policy/circuit", async route => {
+    assert.equal(route.request().method(), "PUT");
+    assert.ok(route.request().headers()["x-router-request-signature"]);
+    assert.deepEqual(route.request().postDataJSON(), { version: risk.version, open: false });
+    risk = { ...risk, topupCircuitOpen: false, version: risk.version + 1 };
+    await route.fulfill({ json: risk });
+  });
+  const openSettings = section => page.goto(`${baseUrl}/settings/?section=${section}`);
+  await page.evaluate(() => localStorage.setItem("cc_switch_router_settings_navigation_v2", JSON.stringify({
+    activeCategory: "marketplace", activeSections: { marketplace: "wallet_payments" },
+  })));
   await page.goto(`${baseUrl}/settings/`);
-  await page.getByRole("button", { name: "Market & Billing", exact: true }).click();
-  await page.getByRole("tab", { name: /^Wallet & payments/ }).click();
-  await page.getByRole("region", { name: "Client rental terminations", exact: true }).getByText("No Client termination records.", { exact: true }).waitFor();
-  const policyPanel = page.locator("section").filter({ has: page.getByRole("heading", { name: "Balance & sending", exact: true }) }).last();
+  await page.getByRole("tab", { name: "Basic settings", selected: true }).waitFor();
+  await page.waitForFunction(() => {
+    const saved = JSON.parse(localStorage.getItem("cc_switch_router_settings_navigation_v2"));
+    return saved?.activeCategory === "wallet" && saved.activeSections.wallet === "wallet_general";
+  });
+  await openSettings("rental_terms");
+  const policyPanel = page.getByRole("region", { name: "Balance & sending", exact: true });
   const feeInput = policyPanel.getByLabel("Top-up maintenance fee (%)", { exact: true });
   const trialPanel = page.locator("section").filter({ has: page.getByRole("heading", { name: "Market trial rules", exact: true }) }).last();
   const trialInput = trialPanel.getByLabel("Default Client trial (hours)", { exact: true });
@@ -880,12 +895,15 @@ try {
   assert.equal(await trialPanel.getByRole("button", { name: "Save", exact: true }).isEnabled(), false);
   await trialPanel.getByRole("button", { name: "Refresh", exact: true }).click();
   await page.waitForFunction(() => document.querySelector('input[aria-label="Default Share trial (hours)"]')?.value === "6");
+  await openSettings("wallet_general");
   await feeInput.fill("5.25");
+  await page.getByRole("tab", { name: "Payment channels" }).click();
+  await page.getByRole("tab", { name: "Basic settings" }).click();
+  assert.equal(await feeInput.inputValue(), "5.25", "switching wallet tabs retains the fee draft");
   await policyPanel.getByRole("button", { name: "Save", exact: true }).click();
   await policyPanel.getByRole("status").filter({ hasText: /Saved/ }).waitFor();
   assert.equal(policyWrites, 1);
   assert.equal(trialPolicy.clientHours, 0);
-  assert.equal(await trialInput.inputValue(), "0");
   conflictPolicy = true;
   await feeInput.fill("6");
   assert.equal(await policyPanel.getByRole("status").count(), 0, "editing clears stale saved feedback");
@@ -895,6 +913,7 @@ try {
   await page.waitForFunction(() => [...document.querySelectorAll("input")].some((input) => input.value === "7"));
   assert.equal(await feeInput.inputValue(), "7");
   assert.equal(policyWrites, 2);
+  await openSettings("provider_commission");
   const commissionPanel = page.locator("section").filter({ has: page.getByRole("heading", { name: "Provider service fee", exact: true }) }).last();
   const commissionInput = commissionPanel.getByLabel("Platform service fee (%)", { exact: true });
   for (const width of [320, 375, 414, 768]) {
@@ -931,27 +950,32 @@ try {
   await commissionPanel.getByRole("button", { name: "Retry", exact: true }).click();
   await page.waitForFunction(() => [...document.querySelectorAll("input")].some((input) => input.value === "10.25" && !input.disabled));
   assert.equal(await commissionInput.inputValue(), "10.25");
-  const riskPanel = () => page.locator("section").filter({ has: page.getByRole("heading", { name: "Aggregate credit limits", exact: true }) }).last();
+  assert.equal(riskReads, 0, "other market and wallet tabs never fetch the Owner risk policy");
+  await openSettings("wallet_risk");
+  const riskPanel = () => page.getByRole("form", { name: "Aggregate credit limits", exact: true });
   await riskPanel().getByLabel("Top-ups per user / 24 hours (USD)", { exact: true }).fill("2500");
   await riskPanel().getByRole("button", { name: "Save risk policy", exact: true }).click();
   await riskPanel().getByRole("alert").filter({ hasText: "risk policy changed" }).waitFor();
   assert.equal(await riskPanel().getByLabel("Top-ups per user / 24 hours (USD)", { exact: true }).inputValue(), "2500", "a conflict keeps the Owner's draft");
-  // The panel has no in-place reload; a page reload reads the current version.
-  await page.reload();
-  await riskPanel().getByLabel("Top-ups per user / 24 hours (USD)", { exact: true }).waitFor();
-  await riskPanel().getByLabel("Top-ups per user / 24 hours (USD)", { exact: true }).fill("2500");
-  await riskPanel().getByLabel("Pause new top-ups and automatic credits", { exact: true }).uncheck();
+  assert.equal(await riskPanel().getByRole("button", { name: "Save risk policy" }).isDisabled(), true);
+  await riskPanel().getByRole("button", { name: "Keep my input" }).click();
   await riskPanel().getByRole("button", { name: "Save risk policy", exact: true }).click();
   await riskPanel().getByRole("status").filter({ hasText: "Saved" }).waitFor();
   assert.equal(riskWrites, 2);
   assert.equal(risk.topupUserDayMinor, 250000);
+  assert.equal(risk.topupCircuitOpen, true);
+  await page.getByRole("button", { name: "Release circuit breaker" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Release circuit breaker" }).click();
+  await page.getByRole("button", { name: "Trip circuit breaker" }).waitFor();
   assert.equal(risk.topupCircuitOpen, false);
   policy = { ...policy, canEdit: false };
   commissionPolicy = { ...commissionPolicy, canEdit: false };
-  await page.reload();
+  await openSettings("wallet_risk");
   await policyPanel.getByText("Only the Router owner can change this policy.", { exact: true }).waitFor();
   assert.equal(await feeInput.isDisabled(), true);
-  assert.equal(await policyPanel.getByRole("button", { name: "Save", exact: true }).isDisabled(), true);
+  assert.equal(await policyPanel.getByRole("button", { name: "Save", exact: true }).count(), 0);
+  assert.equal(await page.getByRole("tab", { name: "Limits & risk" }).count(), 0);
+  await openSettings("provider_commission");
   assert.equal(await commissionInput.isDisabled(), true);
   assert.equal(await commissionPanel.getByRole("button", { name: "Save", exact: true }).isDisabled(), true);
 

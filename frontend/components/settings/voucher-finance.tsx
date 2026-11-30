@@ -1,0 +1,415 @@
+"use client";
+
+import * as React from "react";
+import Link from "next/link";
+import { useAuth } from "@/components/auth/auth-provider";
+import { UnderlineTabs } from "@/components/common/underline-tabs";
+import {
+  action,
+  field,
+  panel,
+  primary,
+  Feedback,
+  PageEnd,
+  useStatus,
+  useVoucherActions,
+  useVoucherList,
+  useVText,
+  type Actions,
+} from "@/components/wallet/voucher-controls";
+import { VoucherOrders } from "@/components/wallet/voucher-orders";
+import { financeDeskHref } from "@/lib/finance-navigation";
+import { parseNonNegativeUsdMinor } from "@/lib/market-wallet-money";
+import {
+  money,
+  voucherRead,
+  type VoucherAccess,
+  type VoucherPolicy,
+  type Card,
+  type Overview,
+} from "@/lib/market-vouchers";
+import { C2CFinanceSettings } from "./c2c-finance-settings";
+
+export function VoucherFinanceSettings({ active, onWallet }: { active: boolean; onWallet: () => void }) {
+  const { session } = useAuth();
+  if (!session?.authenticated || !session.user?.id || !active) return null;
+  return (
+    <VoucherSettings
+      key={session.user.id}
+      actor={session.user.id}
+      owner={session.canManageFinance === true}
+      onWallet={onWallet}
+    />
+  );
+}
+
+function VoucherSettings({ actor, owner, onWallet }: { actor: string; owner: boolean; onWallet: () => void }) {
+  const t = useVText(),
+    work = useVoucherActions(actor, true);
+  const [current, setCurrent] = React.useState<VoucherPolicy | null>(null);
+  const [draft, setDraft] = React.useState<VoucherPolicy | null>(null);
+  const [limit, setLimit] = React.useState(""),
+    [minutes, setMinutes] = React.useState("");
+  const [ack, setAck] = React.useState(false),
+    [error, setError] = React.useState("");
+  React.useEffect(() => {
+    let live = true;
+    voucherRead<VoucherAccess>("policy")
+      .then(({ policy }) => {
+        if (!live) return;
+        setCurrent(policy);
+        setDraft(policy);
+        setLimit(String(policy.outstandingMinor / 100));
+        setMinutes(String(policy.paymentMinutes));
+        setAck(false);
+        setError("");
+      })
+      .catch((e) => {
+        if (live) setError(String(e));
+      });
+    return () => {
+      live = false;
+    };
+  }, [work.revision]);
+  const minor = parseNonNegativeUsdMinor(limit),
+    windowMinutes = Number(minutes);
+  const switching = !!draft?.cutover && !current?.cutover;
+  const valid =
+    !!draft &&
+    minor !== null &&
+    minor >= 100 &&
+    minor <= 100000000 &&
+    Number.isInteger(windowMinutes) &&
+    windowMinutes >= 5 &&
+    windowMinutes <= 60 &&
+    (!switching || ack);
+  const changed =
+    !!current &&
+    !!draft &&
+    (minor !== current.outstandingMinor ||
+      windowMinutes !== current.paymentMinutes ||
+      (["cutover", "issuing", "trading", "exporting"] as const).some((k) => draft[k] !== current[k]));
+  const toggle = (key: "issuing" | "trading" | "exporting", en: string, zh: string) =>
+    draft && (
+      <label className="flex items-center gap-2">
+        <input
+          type="checkbox"
+          checked={draft[key]}
+          disabled={!owner || !draft.cutover || work.busy}
+          onChange={(e) => setDraft({ ...draft, [key]: e.target.checked })}
+        />
+        {t(en, zh)}
+      </label>
+    );
+  return (
+    <div className="grid min-w-0 gap-5">
+      <section className={panel}>
+        <header className="flex flex-wrap items-center justify-between gap-3">
+          <h3 className="font-semibold">{t("Voucher market settings", "卡密市场设置")}</h3>
+          <button type="button" className={action} disabled={work.busy} onClick={work.refresh}>
+            {t("Reload saved settings", "重新载入已保存设置")}
+          </button>
+        </header>
+        <Feedback work={work} />
+        {error && <p role="alert">{error}</p>}
+        {!draft && !error && <p role="status">{t("Loading…", "加载中…")}</p>}
+        {draft && (
+          <form
+            className="grid gap-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (owner && valid && changed && minor !== null)
+                void work.run({
+                  ...draft,
+                  action: "policy",
+                  outstandingMinor: minor,
+                  paymentMinutes: windowMinutes,
+                });
+            }}
+          >
+            {current?.cutover ? (
+              <p className="text-sm">
+                {t(
+                  "New sales use vouchers. Existing C2C orders remain in order history.",
+                  "新交易已切换到卡密市场，历史 C2C 订单仍可处理。",
+                )}
+              </p>
+            ) : (
+              <label className="flex items-start gap-2">
+                <input
+                  type="checkbox"
+                  disabled={!owner || work.busy}
+                  checked={draft.cutover}
+                  onChange={(e) => {
+                    setAck(false);
+                    setDraft({
+                      ...draft,
+                      cutover: e.target.checked,
+                      issuing: e.target.checked,
+                      trading: e.target.checked,
+                      exporting: e.target.checked,
+                    });
+                  }}
+                />
+                {t("Replace new C2C sales with the voucher market", "启用卡密市场，替代 C2C 新单")}
+              </label>
+            )}
+            <fieldset disabled={!owner || work.busy} className="flex flex-wrap gap-4">
+              <legend className="mb-2 text-sm text-muted-foreground">
+                {t("Accept new operations", "开放新业务")}
+              </legend>
+              {toggle("issuing", "Issue cards", "发行卡密")}
+              {toggle("trading", "Marketplace sales", "站内挂售交易")}
+              {toggle("exporting", "Export codes", "导出通用卡密")}
+            </fieldset>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label>
+                {t("Unredeemed face value per issuer (USD)", "每人未兑发卡面额上限（USD）")}
+                <input
+                  className={field}
+                  inputMode="decimal"
+                  required
+                  value={limit}
+                  disabled={!owner || work.busy}
+                  onChange={(e) => setLimit(e.target.value)}
+                />
+              </label>
+              <label>
+                {t("Payment window (5–60 minutes)", "付款时限（5–60 分钟）")}
+                <input
+                  type="number"
+                  required
+                  min={5}
+                  max={60}
+                  className={field}
+                  value={minutes}
+                  disabled={!owner || work.busy}
+                  onChange={(e) => setMinutes(e.target.value)}
+                />
+              </label>
+            </div>
+            {switching && (
+              <label className="flex items-start gap-2 rounded-lg border border-border p-3">
+                <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} />
+                {t(
+                  "I understand that switching permanently closes new C2C orders. Existing orders keep their original payment and delivery terms.",
+                  "我确认永久关闭 C2C 新单。已有订单继续按原收款及交付条款处理。",
+                )}
+              </label>
+            )}
+            {owner && (
+              <button className={primary + " justify-self-start"} disabled={!valid || !changed || work.busy}>
+                {switching ? t("Confirm market switch", "确认切换市场") : t("Save settings", "保存设置")}
+              </button>
+            )}
+          </form>
+        )}
+        <Link className="justify-self-start text-sm underline" href={financeDeskHref("vouchers")}>
+          {t("Open voucher operations", "打开卡密财务工作台")}
+        </Link>
+      </section>
+      <C2CFinanceSettings key={String(current?.cutover)} active onWallet={onWallet} />
+    </div>
+  );
+}
+
+export function VoucherOperations({
+  actor,
+  owner,
+  initialId,
+  onSelect,
+  refreshKey,
+}: {
+  actor: string;
+  owner: boolean;
+  initialId: string;
+  onSelect: (id: string) => void;
+  refreshKey: number;
+}) {
+  const t = useVText(),
+    work = useVoucherActions(actor, true);
+  const [view, setView] = React.useState<"cases" | "all" | "inventory">("cases");
+  const revision = work.revision + refreshKey;
+  return (
+    <div className="grid min-w-0 gap-4">
+      <Feedback work={work} />
+      {owner && (
+        <UnderlineTabs
+          value={view}
+          ariaLabel={t("Voucher operations", "卡密财务工作台")}
+          disabled={work.busy}
+          onChange={(v) => {
+            onSelect("");
+            setView(v);
+          }}
+          items={[
+            { id: "cases", label: t("Needs review", "待复核") },
+            { id: "all", label: t("All orders", "全部订单") },
+            { id: "inventory", label: t("Card inventory", "库存与负债") },
+          ]}
+        />
+      )}
+      {view === "inventory" && owner ? (
+        <OwnerInventory work={work} revision={revision} />
+      ) : (
+        <VoucherOrders
+          key={view}
+          work={{ ...work, revision }}
+          admin
+          casesOnly={view === "cases"}
+          initialId={initialId}
+          onSelect={onSelect}
+        />
+      )}
+    </div>
+  );
+}
+
+function OwnerInventory({ work, revision }: { work: Actions; revision: number }) {
+  const t = useVText(),
+    status = useStatus();
+  const [overview, setOverview] = React.useState<Overview | null>(null),
+    [error, setError] = React.useState("");
+  const [query, setQuery] = React.useState(""),
+    [search, setSearch] = React.useState("");
+  const [selected, setSelected] = React.useState<Card | null>(null),
+    [reason, setReason] = React.useState("");
+  const list = useVoucherList<Card>("cards", revision, search, true);
+  React.useEffect(() => {
+    let live = true;
+    voucherRead<Overview>("overview", {}, true)
+      .then((v) => {
+        if (live) {
+          setOverview(v);
+          setError("");
+        }
+      })
+      .catch((e) => {
+        if (live) setError(String(e));
+      });
+    return () => {
+      live = false;
+    };
+  }, [revision]);
+  return (
+    <>
+      {error && <p role="alert">{error}</p>}
+      {overview && (
+        <section className={panel}>
+          <h3 className="font-semibold">{t("Funded voucher value", "卡密资金")}</h3>
+          <dl className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+            {[
+              [t("Issued", "累计发行"), overview.issuedMinor],
+              [t("Redeemed", "已兑余额"), overview.redeemedMinor],
+              [t("Outstanding", "未兑负债"), overview.outstandingMinor],
+              [t("Frozen", "冻结面额"), overview.frozenMinor],
+            ].map(([label, value]) => (
+              <div key={label}>
+                <dt className="text-sm text-muted-foreground">{label}</dt>
+                <dd className="font-semibold tabular-nums">{money(Number(value))}</dd>
+              </div>
+            ))}
+          </dl>
+          {!!overview.sales.length && (
+            <div className="text-sm">
+              <p>{t("Agreed offline prices of delivered orders", "已交卡订单的线下约定总价")}</p>
+              {overview.sales.map((s) => (
+                <span key={s.currency} className="mr-4">
+                  {money(BigInt(s.agreedMinor), s.currency)}
+                </span>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+      <section className={panel}>
+        <h3 className="font-semibold">{t("Card inventory", "卡密库存")}</h3>
+        <form
+          className="flex flex-wrap items-end gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            setSelected(null);
+            setSearch(query.trim());
+          }}
+        >
+          <label className="min-w-0 flex-1">
+            {t("Card, batch, export or order ID", "卡号、批次、导出或订单编号")}
+            <input value={query} maxLength={100} className={field} onChange={(e) => setQuery(e.target.value)} />
+          </label>
+          <button className={action}>{t("Find", "查询")}</button>
+        </form>
+        <ul className="divide-y divide-border">
+          {list.items.map((c) => (
+            <li key={c.id} className="flex min-w-0 flex-wrap items-center justify-between gap-2 py-3">
+              <div className="min-w-0">
+                <strong>{money(c.faceMinor)}</strong> · {status(c.state)}{" "}
+                {c.frozen ? t("· Frozen", "· 已冻结") : ""}
+                <small className="block break-all text-muted-foreground">{c.id}</small>
+              </div>
+              {c.state !== "redeemed" && (
+                <button
+                  className={action}
+                  disabled={work.busy}
+                  onClick={() => {
+                    setSelected(c);
+                    setReason("");
+                  }}
+                >
+                  {c.frozen ? t("Unfreeze", "解冻") : t("Freeze", "冻结")}
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+        {!list.items.length && !list.loading && !list.error && (
+          <p>{t("No matching cards.", "没有符合条件的卡密。")}</p>
+        )}
+        <PageEnd list={list} />
+        {selected && (
+          <form
+            className="grid gap-2 border-t border-border pt-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (reason.trim())
+                void work.run(
+                  {
+                    action: "freeze",
+                    cardId: selected.id,
+                    version: selected.version,
+                    frozen: !selected.frozen,
+                    reason: reason.trim(),
+                  },
+                  () => {
+                    setSelected(null);
+                    setReason("");
+                  },
+                );
+            }}
+          >
+            <p className="break-all text-sm">
+              {money(selected.faceMinor)} · {selected.id}
+            </p>
+            <label>
+              {t("Reason for the change", "变更原因")}
+              <textarea
+                required
+                maxLength={800}
+                className={field}
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+              />
+            </label>
+            <div className="flex gap-2">
+              <button disabled={work.busy || !reason.trim()} className={primary}>
+                {selected.frozen ? t("Confirm unfreeze", "确认解冻") : t("Confirm freeze", "确认冻结")}
+              </button>
+              <button type="button" className={action} disabled={work.busy} onClick={() => setSelected(null)}>
+                {t("Cancel", "取消")}
+              </button>
+            </div>
+          </form>
+        )}
+      </section>
+    </>
+  );
+}

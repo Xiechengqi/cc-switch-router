@@ -14,9 +14,10 @@ import { paymentTokenLabel } from "@/lib/market-payment-tokens";
 import { messages, type MessageKey } from "@/lib/i18n";
 import { codeLabel, OwnerField, ownerDateText, ownerErrorText } from "@/components/settings/market-finance-shared";
 
-export function MarketFinanceUserLookup() {
+export function MarketFinanceUserLookup({ refreshKey }: { refreshKey: number }) {
   const { locale, t } = useLocaleText();
   const [email, setEmail] = React.useState("");
+  const [search, setSearch] = React.useState<{ email: string } | null>(null);
   const [result, setResult] = React.useState<MarketFinanceUserLookup | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState("");
@@ -36,20 +37,25 @@ export function MarketFinanceUserLookup() {
     return t((key in messages.en ? key : "marketWallet.entry.other") as MessageKey);
   };
 
-  const submit = async (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (busy || !email.trim()) return;
+  React.useEffect(() => {
+    if (!search) return;
+    let active = true;
     setBusy(true);
     setError("");
-    setNotice("");
-    try {
-      setResult(await lookupMarketFinanceUser(email));
-    } catch (cause) {
+    lookupMarketFinanceUser(search.email).then(next => { if (active) setResult(next); }).catch(cause => {
+      if (!active) return;
       setResult(null);
       setError(cause instanceof ApiError && cause.status === 404 ? t("settings.marketFinance.lookup.notFound") : ownerErrorText(t, cause));
-    } finally {
-      setBusy(false);
-    }
+    }).finally(() => { if (active) setBusy(false); });
+    return () => { active = false; };
+  }, [search, refreshKey, t]);
+
+  const submit = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (busy || !email.trim()) return;
+    setNotice("");
+    setResult(null);
+    setSearch({ email: email.trim() });
   };
 
   return (
@@ -138,7 +144,7 @@ export function MarketFinanceUserLookup() {
         onDone={async (message) => {
           setNotice(message);
           setReverseTarget(null);
-          if (result) setResult(await lookupMarketFinanceUser(result.email).catch(() => result));
+          if (result) setSearch({ email: result.email });
         }}
       />
     </section>

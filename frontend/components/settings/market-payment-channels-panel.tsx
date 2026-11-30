@@ -7,30 +7,22 @@
  */
 
 import * as React from "react";
-import { AlertTriangle, CheckCircle2, KeyRound, Loader2, Plus, RefreshCw, SlidersHorizontal } from "lucide-react";
+import { KeyRound, Loader2, Plus, RefreshCw, SlidersHorizontal } from "lucide-react";
 import { Alert, Button, Modal } from "@heroui/react";
 import { ConfirmAlertDialog } from "@/components/common/confirm-alert-dialog";
 import { CompactSelect } from "@/components/common/compact-select";
 import { CopyableCodeField } from "@/components/common/copyable-code-field";
 import { WalletBadge } from "@/components/market/wallet-primitives";
-import { WalletPolicySettings } from "@/components/settings/wallet-policy-settings";
-import { WalletRiskPolicySettings } from "@/components/settings/wallet-risk-policy-settings";
-import { MarketTrialSettings } from "@/components/settings/market-trial-settings";
-import { ClientTerminationSettings } from "@/components/settings/client-termination-settings";
-import { ShareTerminationSettings } from "@/components/settings/share-termination-settings";
-import { CommissionPolicySettings } from "@/components/settings/commission-policy-settings";
-import { C2CFinanceSettings } from "@/components/settings/c2c-finance-settings";
-import { MarketFinanceEnableDialog } from "@/components/settings/market-finance-enable-dialog";
-import { MarketChannelSettingsDialog, channelSettingsSummary } from "@/components/settings/market-channel-settings-dialog";
-import { codeLabel, ownerDateText, ownerErrorText } from "@/components/settings/market-finance-shared";
+import { MarketChannelSettingsDialog, channelCreditRange, channelSettingsSummary } from "@/components/settings/market-channel-settings-dialog";
+import type { useFinanceReadiness } from "./official-topup-settings";
+import { formatMinorUsd } from "@/lib/market-wallet-money";
+import { paymentTokenLabel } from "@/lib/market-payment-tokens";
+import { ownerDateText, ownerErrorText } from "@/components/settings/market-finance-shared";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import { ApiError } from "@/lib/api";
 import {
   createMarketPaymentChannel,
-  getMarketFinanceReadiness,
   getMarketPaymentChannels,
-  setMarketFinanceMode,
-  setMarketFinancePause,
   setMarketPaymentChannelEnabled,
   setMarketPaymentChannelArchived,
   updateMarketPaymentChannelDetails,
@@ -38,7 +30,6 @@ import {
   rotateMarketPaymentChannelApi,
   rotateMarketPaymentChannelWebhook,
   rewrapMarketPaymentChannelSecrets,
-  type MarketFinanceReadiness,
   type MarketPaymentChannel,
 } from "@/lib/market-wallet-api";
 
@@ -68,12 +59,10 @@ function message(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
 
-export function MarketPaymentChannelsPanel() {
+export function MarketPaymentChannelsPanel({ canEdit, active, source }: { canEdit: boolean; active: boolean; source: ReturnType<typeof useFinanceReadiness> }) {
   const { locale, t } = useLocaleText();
-  const [readiness, setReadiness] = React.useState<MarketFinanceReadiness | null>(null);
+  const webhookUrl = source.readiness?.webhookUrl;
   const [channels, setChannels] = React.useState<MarketPaymentChannel[]>([]);
-  const [enableOpen, setEnableOpen] = React.useState(false);
-  const [enableError, setEnableError] = React.useState("");
   const [settingsChannel, setSettingsChannel] = React.useState<MarketPaymentChannel | null>(null);
   const [rewrapOpen, setRewrapOpen] = React.useState(false);
   const [notice, setNotice] = React.useState("");
@@ -87,42 +76,38 @@ export function MarketPaymentChannelsPanel() {
   const [loaded, setLoaded] = React.useState(false);
   const busyRef = React.useRef(false);
 
-  // Readiness and channels drive this panel. Balances and case handling
-  // live in Operations → Finance (`MarketFinanceDesk`).
-  const reloadCore = React.useCallback(async () => {
+  const reloadChannels = React.useCallback(async () => {
     const version = ++loadVersion.current;
-    const [nextReadiness, nextChannels] = await Promise.all([
-      getMarketFinanceReadiness(),
-      getMarketPaymentChannels(),
-    ]);
+    const nextChannels = await getMarketPaymentChannels();
     if (version !== loadVersion.current) return;
-    setReadiness(nextReadiness);
     setChannels(nextChannels);
     setLoaded(true);
+    setError("");
   }, []);
 
   React.useEffect(() => {
-    let active = true;
-    reloadCore().catch((cause) => {
-      if (!active) return;
-      setError(message(cause));
-      setLoaded(true);
-    });
-    return () => { active = false; };
-  }, [reloadCore]);
+    if (!active) return;
+    let current = true;
+    reloadChannels().catch(cause => { if (current) setError(message(cause)); });
+    return () => { current = false; loadVersion.current++; };
+  }, [active, reloadChannels]);
+
+  React.useEffect(() => {
+    if (!active) { setDialog(null); setForm(EMPTY_FORM); setSettingsChannel(null); setRewrapOpen(false); }
+  }, [active]);
 
   const perform = async (name: string, action: () => Promise<unknown>) => {
-    if (busyRef.current) return;
+    if (busyRef.current || !canEdit) return;
     busyRef.current = true;
     setBusy(name);
     setError("");
     setNotice("");
     try {
       await action();
-      await reloadCore();
+      await reloadChannels();
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 409 && cause.message.includes("version changed")) {
-        await reloadCore().catch(() => {});
+        await reloadChannels().catch(() => {});
         setDialog(null);
         setForm(EMPTY_FORM);
         setError(t("settings.marketFinance.versionChanged"));
@@ -141,34 +126,6 @@ export function MarketPaymentChannelsPanel() {
       busyRef.current = false;
       setBusy("");
     }
-  };
-
-  const confirmEnable = async () => {
-    if (!readiness || busyRef.current) return;
-    busyRef.current = true;
-    setBusy("enable");
-    setEnableError("");
-    try {
-      await setMarketFinanceMode("enabled", readiness.version);
-      setEnableOpen(false);
-      await reloadCore().catch(() => {});
-    } catch (cause) {
-      setEnableError(ownerErrorText(t, cause));
-      await reloadCore().catch(() => {});
-    } finally {
-      busyRef.current = false;
-      setBusy("");
-    }
-  };
-
-  const setPause = (patch: Partial<Pick<MarketFinanceReadiness, "newOrdersPaused" | "newTopupsPaused">>) => {
-    if (!readiness) return;
-    const next = {
-      newOrdersPaused: readiness.newOrdersPaused,
-      newTopupsPaused: readiness.newTopupsPaused ?? false,
-      ...patch,
-    };
-    void perform("pause", () => setMarketFinancePause(next.newOrdersPaused, readiness.version, next.newTopupsPaused));
   };
 
   const confirmRewrap = () => void perform("rewrap", async () => {
@@ -238,139 +195,18 @@ export function MarketPaymentChannelsPanel() {
   ));
 
   return (
-    <section className="grid min-w-0 gap-6" aria-label={t("settings.marketFinance.title")}>
-      <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h3 className="text-lg font-semibold">{t("settings.marketFinance.title")}</h3>
-          <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
-            {t("settings.marketFinance.description")}
-          </p>
+    <section className="grid min-w-0 gap-4" aria-label={t("settings.section.payment_channels")}>
+      <header className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="font-semibold">{t("settings.marketFinance.channels")}</h3>
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant="ghost" isDisabled={!!busy} onPress={() => { void Promise.all([reloadChannels(), source.refresh()]).catch(cause => setError(message(cause))); }}><RefreshCw className="size-4" />{t("settings.marketFinance.refresh")}</Button>
+          {canEdit && <Button size="sm" isDisabled={!!busy} onPress={() => openDialog("create")}><Plus className="size-4" />{t("settings.marketFinance.addChannel")}</Button>}
         </div>
-        <Button
-          variant="ghost"
-          size="sm"
-          aria-label={t("settings.marketFinance.refresh")}
-          isDisabled={!!busy}
-          onPress={() => void perform("refresh", reloadCore)}
-        >
-          <RefreshCw className="size-4" /> {t("settings.marketFinance.refresh")}
-        </Button>
-      </div>
-
-      {!loaded ? <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" />{t("common.loading")}</p> : null}
-      {error && !dialog && !settingsChannel ? <Alert status="danger" role="alert">{error}</Alert> : null}
-      <div aria-live="polite">{notice ? <Alert status="success">{notice}</Alert> : null}</div>
-      <WalletPolicySettings />
-      <WalletRiskPolicySettings />
-      <MarketTrialSettings />
-      <ClientTerminationSettings />
-      <ShareTerminationSettings />
-      <CommissionPolicySettings />
-      <C2CFinanceSettings />
-
-      {readiness ? (
-        <div className="grid min-w-0 gap-4 rounded-lg border border-border bg-card p-4 sm:p-5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <span className="text-sm font-semibold">{t("settings.marketFinance.mode")}</span>
-              <span className="rounded-full bg-muted px-2.5 py-1 text-xs font-medium">
-                {t(`settings.marketFinance.mode.${readiness.mode}`)}
-              </span>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {readiness.mode !== "disabled" ? (
-                <Button size="sm" variant="outline" isDisabled={!!busy} onPress={() => void perform("mode", () => setMarketFinanceMode("disabled", readiness.version))}>
-                  {t("settings.marketFinance.disable")}
-                </Button>
-              ) : null}
-              {readiness.mode !== "shadow" ? (
-                <Button size="sm" variant="outline" isDisabled={!!busy} onPress={() => void perform("mode", () => setMarketFinanceMode("shadow", readiness.version))}>
-                  {t("settings.marketFinance.shadow")}
-                </Button>
-              ) : null}
-              {readiness.mode === "shadow" ? (
-                <Button size="sm" isDisabled={!!busy || !readiness.canEnable} onPress={() => { setEnableError(""); setEnableOpen(true); }}>
-                  {t("settings.marketFinance.enable")}
-                </Button>
-              ) : null}
-            </div>
-          </div>
-          <div className="grid gap-1 text-sm text-muted-foreground sm:grid-cols-2">
-            <p>{t("settings.marketFinance.verifiedTopups", { count: readiness.verifiedLiveTopups })}</p>
-            <p>{t("settings.marketFinance.channelBlockers", { count: readiness.paymentChannelBlockers.length })}</p>
-            <p>{t("settings.marketFinance.criticalCases", { count: readiness.criticalCases })}</p>
-            {readiness.staleTopupReviews > 0 ? <p className="font-medium text-amber-800">{t("settings.marketFinance.staleTopupReviews", { count: readiness.staleTopupReviews })}</p> : null}
-          </div>
-            <div className="grid gap-3 sm:grid-cols-2">
-              {([
-                ["newTopupsPaused", "settings.marketFinance.pause.newTopups", true],
-                ["newOrdersPaused", "settings.marketFinance.newOrders", true],
-              ] as const).filter(([, , shown]) => shown).map(([field, label]) => {
-                const paused = !!readiness[field];
-                return (
-                  <div key={field} className="flex items-center justify-between gap-3">
-                    <span className="flex flex-wrap items-center gap-2 text-sm">{t(label)}
-                      <WalletBadge tone={paused ? "warning" : "success"}>
-                        {t(paused ? "settings.marketFinance.statusPaused" : "settings.marketFinance.statusOpen")}
-                      </WalletBadge>
-                    </span>
-                    <Button size="sm" variant="outline" className="min-h-11" isDisabled={!!busy} aria-pressed={paused} onPress={() => setPause({ [field]: !paused })}>
-                      {t(paused ? "settings.marketFinance.resume" : "settings.marketFinance.pause")}
-                    </Button>
-                  </div>
-                );
-              })}
-              <p className="text-xs text-muted-foreground sm:col-span-2">{t("settings.marketFinance.pause.topupNote")}</p>
-              <p className="text-xs text-muted-foreground sm:col-span-2">{t("settings.marketFinance.pauseNote")}</p>
-            </div>
-          {readiness.mode !== "enabled" && !readiness.canEnable ? (
-            <div className="grid gap-1 text-sm text-muted-foreground">
-              <p className="flex items-start gap-2">
-              <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-              {t("settings.marketFinance.cutoverBlocked")}
-              </p>
-              {!readiness.codeIntegrated ? <p>{t("settings.marketFinance.codePending")}</p> : null}
-              {!readiness.verifiedLiveTopups ? <p>{t("settings.marketFinance.liveTopupMissing")}</p> : null}
-            </div>
-          ) : null}
-          {readiness.paymentChannelBlockers.length ? (
-            <ul className="grid gap-1 text-xs text-muted-foreground">
-              {readiness.paymentChannelBlockers.map((blocker) => (
-                <li key={blocker.code} className="flex justify-between gap-3">
-                  <span>{codeLabel(t, "settings.marketFinance.blocker.", blocker.code)}</span>
-                  <span className="tabular-nums">{blocker.count}</span>
-                </li>
-              ))}
-            </ul>
-          ) : null}
-        </div>
-      ) : null}
-
-      <div className="grid min-w-0 gap-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h4 className="text-sm font-semibold">{t("settings.marketFinance.channels")}</h4>
-          <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant="outline" isDisabled={!!busy} onPress={() => setRewrapOpen(true)}>
-              <KeyRound className="size-4" aria-hidden="true" />{t("settings.marketFinance.rewrap.button")}
-            </Button>
-            <Button size="sm" isDisabled={!!busy} onPress={() => openDialog("create")}>
-              <Plus className="size-4" />{t("settings.marketFinance.addChannel")}
-            </Button>
-          </div>
-        </div>
-        <p className="text-xs text-muted-foreground">{t("settings.marketFinance.channel.canaryNote")}</p>
-        <p className="text-xs text-muted-foreground">{t("settings.marketPaymentChannels.singleMethod")}</p>
-        {readiness?.webhookUrl ? (
-          <div className="grid gap-1">
-            <CopyableCodeField
-              label={t("settings.marketFinance.webhookUrl")}
-              value={readiness.webhookUrl}
-              copyLabel={t("clientMarket.copy")}
-              copiedLabel={t("clientMarket.copied")}
-            />
-            <p className="text-xs text-muted-foreground">{t("settings.marketFinance.webhookUrlNote")}</p>
-          </div>
-        ) : null}
+      </header>
+      {!loaded && !error && <p role="status">{t("common.loading")}</p>}
+      {error && !dialog && !settingsChannel && <Alert status="danger" role="alert">{error}</Alert>}
+      {notice && <Alert status="success" role="status">{notice}</Alert>}
+      <div className="grid min-w-0 gap-3">
         {activeChannels.length ? (
           <ul className="grid gap-3">
             {activeChannels.map((channel) => (
@@ -384,34 +220,39 @@ export function MarketPaymentChannelsPanel() {
                         {t(`settings.marketFinance.channel.rollout.${rollout}`)}
                       </WalletBadge>;
                     })()}
-                    <span className="rounded-full bg-muted px-2.5 py-1 text-xs font-medium">
-                      {t(channel.enabled ? "settings.marketFinance.channelActive" : "settings.marketFinance.channelStopped")}
-                    </span>
                   </div>
                 </div>
-                {channel.promotedAt ? <p className="text-xs text-muted-foreground">{t("settings.marketFinance.channel.promotedAt", { time: ownerDateText(channel.promotedAt, locale) })}</p> : null}
-                {channel.settings ? <p className="text-xs text-muted-foreground">{channelSettingsSummary(channel, t)}</p> : null}
-                <div className="grid gap-1 text-xs text-muted-foreground sm:grid-cols-3">
-                  <span className="flex items-center gap-1.5">{channel.verified ? <CheckCircle2 className="size-3.5" /> : <AlertTriangle className="size-3.5" />}{t(channel.verified ? "settings.marketFinance.verified" : "settings.marketFinance.unverified")}</span>
-                  <span className="flex items-center gap-1.5">{channel.webhookVerified ? <CheckCircle2 className="size-3.5" /> : <AlertTriangle className="size-3.5" />}{t(channel.webhookMode === "poll_only" ? "settings.marketFinance.webhookMode.poll_only" : channel.webhookVerified ? "settings.marketFinance.webhookVerified" : "settings.marketFinance.webhookPending")}</span>
-                  <span>{t("settings.marketFinance.channelCurrentTopups", { count: channel.verifiedLiveTopupsCurrentRevision })}</span>
-                </div>
-                {channel.unresolvedTopups > 0 ? <p className="text-xs text-muted-foreground">{t("settings.marketFinance.unresolvedTopups", { count: channel.unresolvedTopups })}</p> : null}
+                {channel.settings && <p className="text-sm text-muted-foreground">{channelSettingsSummary(channel, t)}</p>}
+                {!channel.verified && <p className="text-sm text-amber-800">{t("settings.marketFinance.unverified")}</p>}
+                {channel.webhookMode === "poll_only" || !channel.webhookVerified ? <p className="text-sm text-amber-800">{t(channel.webhookMode === "poll_only" ? "settings.marketFinance.webhookMode.poll_only" : "settings.marketFinance.webhookPending")}</p> : null}
+                {channel.rolloutState === "canary" && <p className="text-xs text-muted-foreground">{t("settings.marketFinance.channel.canaryNote")}</p>}
+                {channel.unresolvedTopups > 0 && <p className="text-xs">{t("settings.marketFinance.unresolvedTopups", { count: channel.unresolvedTopups })}</p>}
                 <div className="flex flex-wrap gap-2">
-                  <Button size="sm" variant="outline" isDisabled={!!busy || !channel.verified} onPress={() => void perform(channel.id, () => setMarketPaymentChannelEnabled(channel.id, !channel.enabled, channel.version))}>
+                  {canEdit && <Button size="sm" variant="outline" isDisabled={!!busy || (!channel.enabled && !channel.verified)} onPress={() => void perform(channel.id, () => setMarketPaymentChannelEnabled(channel.id, !channel.enabled, channel.version))}>
                     {channel.enabled ? t("settings.marketFinance.stopChannel") : t("settings.marketFinance.startChannel")}
-                  </Button>
-                  {channel.settings ? <Button size="sm" variant="outline" isDisabled={!!busy} onPress={() => { setError(""); setSettingsChannel(channel); }}>
+                  </Button>}
+                  {canEdit && channel.settings ? <Button size="sm" variant="outline" isDisabled={!!busy} onPress={() => { setError(""); setSettingsChannel(channel); }}>
                     <SlidersHorizontal className="size-4" aria-hidden="true" />{t("settings.marketFinance.channel.settings")}
                   </Button> : null}
-                  <Button size="sm" variant="ghost" aria-expanded={manageChannelId === channel.id} isDisabled={!!busy} onPress={() => setManageChannelId((current) => current === channel.id ? null : channel.id)}>{t("settings.marketFinance.manageChannel")}</Button>
+                  <Button size="sm" variant="ghost" aria-expanded={manageChannelId === channel.id} isDisabled={!!busy} onPress={() => setManageChannelId((current) => current === channel.id ? null : channel.id)}>{t(canEdit ? "settings.marketFinance.manageChannel" : "settings.wallet.details")}</Button>
                 </div>
                 {manageChannelId === channel.id ? <div className="flex flex-wrap gap-2 rounded-md bg-muted/60 p-2">
+                  {channel.settings && <div className="grid basis-full gap-1 text-sm">
+                    <p>{t("settings.wallet.creditRange", { range: channelCreditRange(channel.settings, t).text })}</p>
+                    <p>{t("settings.wallet.gatewayEstimate", { rate: channel.settings.feeRateBps / 100, fixed: formatMinorUsd(channel.settings.fixedFeeMinor) })}</p>
+                    {channel.settings.allowedMethods.length > 0 && <p>{channel.settings.allowedMethods.map(id => paymentTokenLabel(id).label).join(" · ")}</p>}
+                  </div>}
+                  {channel.verified && <span className="text-xs">{t("settings.marketFinance.verified")}</span>}
+                  {channel.webhookVerified && <span className="text-xs">{t("settings.marketFinance.webhookVerified")}</span>}
+                  {channel.promotedAt && <span className="basis-full text-xs">{t("settings.marketFinance.channel.promotedAt", { time: ownerDateText(channel.promotedAt, locale) })}</span>}
+                  <span className="basis-full text-xs">{t("settings.marketFinance.channelCurrentTopups", { count: channel.verifiedLiveTopupsCurrentRevision })}</span>
+                  {canEdit && <>
                   {!channel.verified ? <Button size="sm" variant="ghost" isDisabled={!!busy} onPress={() => void perform(channel.id, () => verifyMarketPaymentChannelApi(channel.id, channel.version))}>{t("settings.marketFinance.reverifyApi")}</Button> : null}
                   <Button size="sm" variant="ghost" isDisabled={!!busy} onPress={() => openDialog("details", channel)}>{t("settings.marketFinance.editDetails")}</Button>
                   <Button size="sm" variant="ghost" isDisabled={!!busy} onPress={() => openDialog("api", channel)}>{t("settings.marketFinance.rotateApi")}</Button>
                   <Button size="sm" variant="ghost" isDisabled={!!busy} onPress={() => openDialog("webhook", channel)}>{t("settings.marketFinance.rotateWebhook")}</Button>
                   <Button size="sm" variant="ghost" isDisabled={!!busy} onPress={() => openDialog("archive", channel)}>{t("settings.marketFinance.archive")}</Button>
+                  </>}
                 </div> : null}
               </li>
             ))}
@@ -425,12 +266,20 @@ export function MarketPaymentChannelsPanel() {
             {showArchived ? <ul className="grid gap-2">{archivedChannels.map((channel) => (
               <li key={channel.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card px-4 py-3">
                 <div className="min-w-0"><p className="truncate text-sm font-medium">{channel.displayName}</p><p className="text-xs text-muted-foreground">{t("settings.marketFinance.unresolvedTopups", { count: channel.unresolvedTopups })}</p></div>
-                <Button size="sm" variant="outline" isDisabled={!!busy} onPress={() => openDialog("archive", channel)}>{t("settings.marketFinance.restore")}</Button>
+                {canEdit && <Button size="sm" variant="outline" isDisabled={!!busy} onPress={() => openDialog("archive", channel)}>{t("settings.marketFinance.restore")}</Button>}
               </li>
             ))}</ul> : null}
           </div>
         ) : null}
       </div>
+
+      <details className="rounded-lg border border-border px-4 py-3 text-sm">
+        <summary className="cursor-pointer font-medium">{t("settings.wallet.channelMaintenance")}</summary>
+        <p className="my-3 text-xs text-muted-foreground">{t("settings.marketPaymentChannels.singleMethod")}</p>
+        {source.error && <p role="alert" className="text-sm text-destructive">{source.error}</p>}
+        {webhookUrl && <CopyableCodeField label={t("settings.marketFinance.webhookUrl")} value={webhookUrl} copyLabel={t("clientMarket.copy")} copiedLabel={t("clientMarket.copied")} />}
+        {canEdit && <Button className="mt-3" size="sm" variant="outline" isDisabled={!!busy} onPress={() => setRewrapOpen(true)}><KeyRound className="size-4" />{t("settings.marketFinance.rewrap.button")}</Button>}
+      </details>
 
       <Modal.Backdrop isOpen={!!dialog} onOpenChange={(open) => { if (!open && !busy) closeDialog(); }}>
         <Modal.Container placement="center">
@@ -439,9 +288,10 @@ export function MarketPaymentChannelsPanel() {
             <Modal.Header><Modal.Heading>{dialog ? t(`settings.marketFinance.dialog.${dialog.kind}`) : ""}</Modal.Heading></Modal.Header>
             <form onSubmit={(event) => void submitDialog(event)}>
               <Modal.Body className="grid max-h-[65vh] gap-3 overflow-y-auto">
+                {dialog?.kind === "create" && webhookUrl && <CopyableCodeField label={t("settings.marketFinance.webhookUrl")} value={webhookUrl} copyLabel={t("clientMarket.copy")} copiedLabel={t("clientMarket.copied")} />}
                 {dialog?.kind === "create" || dialog?.kind === "details" ? <>
                   <Field label={t("settings.marketFinance.displayName")} value={form.displayName} onChange={(value) => setForm((current) => ({ ...current, displayName: value }))} maxLength={80} required />
-                  <Field label={t("settings.marketFinance.sortOrder")} value={form.sortOrder} onChange={(value) => setForm((current) => ({ ...current, sortOrder: value }))} type="number" required />
+                  {dialog.kind === "details" && <Field label={t("settings.marketFinance.sortOrder")} value={form.sortOrder} onChange={(value) => setForm((current) => ({ ...current, sortOrder: value }))} type="number" required />}
                 </> : null}
                 {dialog?.kind === "create" || dialog?.kind === "api" ? <>
                   <Field label={t("settings.marketFinance.keyId")} value={form.apiKeyId} onChange={(value) => setForm((current) => ({ ...current, apiKeyId: value }))} maxLength={200} required />
@@ -472,7 +322,17 @@ export function MarketPaymentChannelsPanel() {
         </Modal.Container>
       </Modal.Backdrop>
 
-      <MarketChannelSettingsDialog channel={settingsChannel} onClose={() => setSettingsChannel(null)} onSaved={() => reloadCore().then(() => setNotice(t("settings.marketFinance.channel.settingsSaved")))} />
+      <MarketChannelSettingsDialog channel={settingsChannel} onClose={() => setSettingsChannel(null)}
+        onSaved={async () => {
+          setNotice(t("settings.marketFinance.channel.settingsSaved"));
+          await reloadChannels().catch(cause => setError(message(cause)));
+        }}
+        onConflict={async () => {
+          setSettingsChannel(null);
+          setNotice("");
+          try { await reloadChannels(); setError(t("settings.marketFinance.versionChanged")); }
+          catch (cause) { setError(message(cause)); }
+        }} />
       <ConfirmAlertDialog
         open={rewrapOpen}
         title={t("settings.marketFinance.rewrap.title")}
@@ -483,14 +343,7 @@ export function MarketPaymentChannelsPanel() {
         onConfirm={confirmRewrap}
         onOpenChange={(open) => { if (busy !== "rewrap") setRewrapOpen(open); }}
       />
-      {readiness ? <MarketFinanceEnableDialog
-        open={enableOpen}
-        readiness={readiness}
-        busy={busy === "enable"}
-        error={enableError}
-        onConfirm={() => void confirmEnable()}
-        onClose={() => setEnableOpen(false)}
-      /> : null}
+
 
     </section>
   );
