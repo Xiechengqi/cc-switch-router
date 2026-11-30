@@ -20,3 +20,6 @@ password-notice-key
 # Local conversation exports are not source artifacts.
 /codex-session-*.md
 /[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-*.txt
+
+# Agent CLI source mirrors (scripts/clients/sync-client-sources.sh).
+/clients/
