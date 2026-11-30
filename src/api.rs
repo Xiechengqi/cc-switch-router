@@ -5720,6 +5720,7 @@ mod tests {
             cache_creation_tokens: 0,
             cache_creation_5m_tokens: None,
             cache_creation_1h_tokens: None,
+            service_terminal: None,
             cache_usage_observed: true,
             usage_estimated: false,
             quota_tokens: None,
@@ -9390,12 +9391,17 @@ async fn admin_alerting_overview(
     Query(query): Query<crate::metrics::models::MetricsRangeQuery>,
 ) -> Result<Json<crate::alerting::models::AlertingOverview>, AppError> {
     require_admin_session(&state, &headers).await?;
-    Ok(Json(
-        state
-            .alerting
-            .overview(query.limit.unwrap_or(100).clamp(1, 10_000))
-            .await?,
-    ))
+    let mut overview = state
+        .alerting
+        .overview(query.limit.unwrap_or(100).clamp(1, 10_000))
+        .await?;
+    if let Some(id) = query.incident
+        && !overview.incidents.iter().any(|i| i.id == id)
+        && let Some(incident) = state.alerting.store().incident(id).await?
+    {
+        overview.incidents.push(incident);
+    }
+    Ok(Json(overview))
 }
 
 async fn admin_alerting_channels(

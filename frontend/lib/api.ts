@@ -52,6 +52,7 @@ import type {
   HostMetricsInfo,
   MetricsSeriesResponse,
   LlmTopResponse,
+  LlmMetricsSnapshot,
   LlmReliabilityResponse,
   MetricEvent,
   AlertChannelState,
@@ -940,6 +941,11 @@ export async function getMetricsSeries(range: string, step?: string) {
   return parseJson<MetricsSeriesResponse>(await authFetch(`/v1/admin/metrics/series?${params}`, { cache: "no-store" }));
 }
 
+export async function getLlmSnapshot(range: string) {
+  const params = new URLSearchParams({ range });
+  return parseJson<LlmMetricsSnapshot>(await authFetch('/v1/admin/metrics/llm/snapshot?' + params, { cache: "no-store" }));
+}
+
 export async function getLlmMetricsTop(range = "1h", by = "tokens", limit?: number) {
   const params = new URLSearchParams({ range, by });
   if (limit != null) params.set("limit", String(limit));
@@ -960,8 +966,9 @@ export async function clearMetrics() {
   return parseJson<ClearMetricsResponse>(await authFetch("/v1/admin/metrics", { method: "DELETE" }));
 }
 
-export async function getAlertingOverview(limit = 100) {
+export async function getAlertingOverview(limit = 100, incident?: string | null) {
   const params = new URLSearchParams({ limit: String(limit) });
+  if (incident) params.set("incident", incident);
   return parseJson<AlertingOverview>(
     await authFetch(`/v1/admin/alerting/overview?${params}`, { cache: "no-store" }),
   );

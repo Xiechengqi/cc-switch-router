@@ -656,10 +656,10 @@ pub fn level_for(kind: &str) -> NoticeLevel {
         .unwrap_or(NoticeLevel::Record)
 }
 
-/// FD pressure can escalate within one incident. Other notice kinds
+/// LLM service failures and FD pressure can escalate within one incident. Other notice kinds
 /// keep their registered delivery level.
 pub fn alert_level(kind: &str, severity: &str) -> NoticeLevel {
-    if kind == "fd_pressure" && severity == "critical" {
+    if matches!(kind, "llm_error_rate" | "fd_pressure") && severity == "critical" {
         NoticeLevel::Action
     } else {
         level_for(kind)

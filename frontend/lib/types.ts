@@ -1789,6 +1789,7 @@ export type MetricEvent = {
 
 export type AlertIncident = {
   copy?: { titleEn: string; titleZh: string; summaryEn: string; summaryZh: string };
+  triggerCopy?: { summaryEn: string; summaryZh: string };
   id: string;
   fingerprint: string;
   scope: string;
@@ -2083,7 +2084,19 @@ export type ClientMetricsSnapshot = {
   items: ClientMetricsItem[];
 };
 
+export type LlmServiceWindow = {
+  succeeded: number;
+  failed: number;
+  cancelled: number;
+  rejected: number;
+  pending: number;
+  unknown: number;
+  errorRate: number | null;
+  reasons: Record<string, number>;
+};
+
 export type LlmMetricsSnapshot = {
+  service?: LlmServiceWindow;
   rpm: number;
   tpm: number;
   inputTpm: number;
@@ -2158,6 +2171,7 @@ export type ClientMetricsPoint = {
 };
 
 export type LlmMetricsPoint = {
+  service?: LlmServiceWindow;
   timestamp: number;
   rpm: number;
   tpm: number;
@@ -2188,6 +2202,7 @@ export type LlmTopResponse = {
   range: string;
   by: string;
   items: Array<{
+    service?: LlmServiceWindow;
     key: string;
     requests: number;
     totalTokens: number;

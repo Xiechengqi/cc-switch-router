@@ -71,7 +71,7 @@ export function notificationHref(item: UserNotification): string {
   if (item.objectKind === "client_lease" || item.eventKind === "client_workspace_access" || item.eventKind === "client_workspace_management" || item.eventKind === "client_workspace_ready") {
     return clientMarketTenantHref(item.objectId);
   }
-  if (item.category === "system") return "/metrics/?tab=alerts";
+  if (item.category === "system") return item.objectKind === "incident" && item.objectId ? "/metrics/?tab=alerts&incident=" + encodeURIComponent(item.objectId) : "/metrics/?tab=alerts";
   if (item.category === "client") return `/?focusKind=client&focusId=${encodeURIComponent(item.objectId)}&drawerKind=client&drawerId=${encodeURIComponent(item.objectId)}`;
   if (item.eventKind === "c2c_order_updated" && typeof item.payload.orderId === "string") {
     return `/account/wallet/?c2cOrder=${encodeURIComponent(item.payload.orderId)}`;

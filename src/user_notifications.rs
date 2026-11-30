@@ -296,7 +296,9 @@ async fn list_feed(
     let legacy = |item: &NotificationView| {
         item.category == "system"
             && item.payload["ruleVersion"] != 2
-            && item.payload["kind"] == "ssh_emfile"
+            && (item.payload["kind"] == "ssh_emfile"
+                || (item.payload["kind"] == "llm_error_rate"
+                    && item.event_kind == "operator_alert_resolved"))
     };
     let cutoffs = page
         .items
@@ -318,21 +320,24 @@ async fn list_feed(
             let available = trigger.is_some();
             let facts = serde_json::json!({"trigger":trigger, "reason":item.payload["reason"]});
             let kind = item.payload["kind"].as_str().unwrap_or_default();
+            let is_fd = kind == "ssh_emfile";
             let state = if item.event_kind == "operator_alert_resolved" {
                 "resolved"
             } else {
                 "firing"
             };
             let copy = crate::notification_compose::alert_copy(kind, "", state, &facts);
-            item.payload["titleZh"] = copy.title_zh.into();
-            item.payload["title"] = copy.title_en.into();
+            if is_fd {
+                item.payload["titleZh"] = copy.title_zh.into();
+                item.payload["title"] = copy.title_en.into();
+            }
             for (key, summary) in [
                 ("summaryZh", copy.summary_zh),
                 ("summaryEn", copy.summary_en),
             ] {
-                let has_retained_count = item.payload[key]
-                    .as_str()
-                    .is_some_and(|s| s.bytes().any(|b| b.is_ascii_digit()));
+                let has_retained_count = item.payload[key].as_str().is_some_and(|s| {
+                    (is_fd || s.contains('%')) && s.bytes().any(|b| b.is_ascii_digit())
+                });
                 if available || !has_retained_count {
                     item.payload[key] = summary.into();
                 }
@@ -411,7 +416,11 @@ pub(crate) async fn store_owner_alerts(
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(db_error("begin Owner notification batch"))?;
     for alert in alerts {
-        let level = crate::notification_kinds::alert_level(&alert.kind, &alert.severity);
+        let level = if alert.details["ruleVersion"] == 2 || alert.kind == "fd_pressure" {
+            crate::notification_kinds::alert_level(&alert.kind, &alert.severity)
+        } else {
+            crate::notification_kinds::level_for(&alert.kind)
+        };
         let copy = crate::notification_compose::alert_copy(
             &alert.kind,
             &alert.title,

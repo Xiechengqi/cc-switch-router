@@ -134,9 +134,11 @@ export function ClientsTab({
 }
 
 export function AlertsTab({
+  focusedId,
   overview,
   onReload,
 }: {
+  focusedId: string | null;
   overview: AlertingOverview | null;
   onReload: () => Promise<void>;
 }) {
@@ -146,13 +148,22 @@ export function AlertsTab({
   const [busy, setBusy] = React.useState("");
   const [error, setError] = React.useState("");
   const [success, setSuccess] = React.useState("");
-  const active = (overview?.incidents || []).filter((incident) => !incident.resolvedAt);
+  const focused = overview?.incidents.find((row) => row.id === focusedId);
+  const others = (overview?.incidents || []).filter((row) => row.id !== focusedId);
+  const active = others.filter((row) => !row.resolvedAt);
+  const history = others.filter((row) => row.resolvedAt);
+  const incidentRow = (incident: AlertIncident) => <IncidentRow key={incident.id} incident={incident} busy={busy}
+    silenceDuration={Number(silenceDuration)} onAction={(action) => void runIncidentAction(incident, action)} />;
   const failedDeliveryCount = overview?.failedDeliveryCount || 0;
 
   return (
     <div className="grid animate-fade-in-up gap-5">
       {error ? <Alert status="danger" className="!text-slate-900">{error}</Alert> : null}
       {success ? <Alert status="success" className="!text-slate-900">{success}</Alert> : null}
+      {focusedId && overview ? <Card className="rounded-xl">
+        <Card.Header><Card.Title>{t("metrics.llm.focusedIncident")}</Card.Title></Card.Header>
+        <Card.Content>{focused ? incidentRow(focused) : t("metrics.llm.incidentExpired")}</Card.Content>
+      </Card> : null}
 
       <KpiGrid>
         <MetricKpiCard
@@ -224,18 +235,14 @@ export function AlertsTab({
               <p className="py-3 text-sm text-muted-foreground">{t("metrics.alerts.noActive")}</p>
             ) : (
               <div className="grid gap-2 pr-2">
-                {active.map((incident) => (
-                  <IncidentRow
-                    key={incident.id}
-                    incident={incident}
-                    busy={busy}
-                    silenceDuration={Number(silenceDuration)}
-                    onAction={(action) => void runIncidentAction(incident, action)}
-                  />
-                ))}
+                {active.map(incidentRow)}
               </div>
             )}
           </ScrollShadow>
+          {history.length > 0 ? <details>
+            <summary className="cursor-pointer text-sm">{t("metrics.alerts.resolved")}</summary>
+            <div className="mt-2 grid max-h-[520px] gap-2 overflow-y-auto">{history.map(incidentRow)}</div>
+          </details> : null}
         </Card.Content>
       </Card>
 
@@ -387,9 +394,14 @@ function IncidentRow({
   silenceDuration: number;
   onAction: (action: "acknowledge" | "silence" | "resume") => void;
 }) {
-  const { locale, t } = useLocaleText();
+  const { t, locale } = useLocaleText();
   const zh = locale.startsWith("zh");
   const summary = zh ? incident.copy?.summaryZh : incident.copy?.summaryEn;
+  const trigger = zh ? incident.triggerCopy?.summaryZh : incident.triggerCopy?.summaryEn;
+  const retired = incident.details.reason === "rule_replaced";
+  const evaluation = incident.details.evaluation;
+  const stateNote = typeof evaluation === "string" && ["awaiting_traffic", "sampling_unavailable", "verifying_recovery", "observing"].includes(evaluation)
+    ? t(("metrics.llm." + evaluation) as MessageKey) : null;
   const isBusy = busy.startsWith(`incident:${incident.id}:`);
   return (
     <div className="grid gap-3 rounded-md border bg-background p-3 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center">
@@ -399,11 +411,14 @@ function IncidentRow({
             {t(`metrics.alerts.severity.${incident.severity}` as MessageKey)}
           </Chip>
           <Chip color={incident.status === "firing" ? "danger" : incident.status === "silenced" ? "warning" : "accent"} size="sm" variant="soft">
-            {t(`metrics.alerts.status.${incident.status}` as MessageKey)}
+            {retired ? t("metrics.llm.ruleReplaced") : t(`metrics.alerts.status.${incident.status}` as MessageKey)}
           </Chip>
           <span className="font-medium">{(zh ? incident.copy?.titleZh : incident.copy?.titleEn) || incident.title}</span>
         </div>
         <p className="mt-1 text-sm">{summary || incident.message}</p>
+        {stateNote && !incident.resolvedAt ? <p className="mt-1 text-xs text-muted-foreground">{stateNote}</p> : null}
+        {trigger ? <p className="mt-1 text-xs text-muted-foreground">{t("metrics.llm.triggerEvidence", { summary: trigger })}</p> : null}
+        {incident.resolvedAt ? <p className="mt-1 text-xs text-muted-foreground">{t("metrics.llm.closedAt", { time: formatDateTime(incident.resolvedAt * 1000) })}</p> : null}
         <p className="mt-1 text-xs text-muted-foreground">
           {incident.entityId ? `${incident.entityKind}: ${incident.entityId} · ` : ""}
           {t("metrics.alerts.started", { time: formatDateTime(incident.startedAt * 1000) })}
@@ -423,7 +438,7 @@ function IncidentRow({
             {t("metrics.alerts.acknowledge")}
           </Button>
         ) : null}
-        {incident.status !== "silenced" ? (
+        {!incident.resolvedAt && incident.status !== "silenced" ? (
           <Button variant="outline" size="sm" onClick={() => onAction("silence")} isDisabled={isBusy}>
             {busy.endsWith(":silence") ? <Loader2 className="h-4 w-4 animate-spin" /> : <BellOff className="h-4 w-4" />}
             {t("metrics.alerts.silence")}

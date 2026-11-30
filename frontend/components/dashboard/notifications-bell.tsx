@@ -201,22 +201,22 @@ export function NotificationsBell() {
         <ul ref={listRef} className="max-h-[min(24rem,calc(100vh-8rem))] divide-y divide-border overflow-y-auto overscroll-contain">
           {items.map((item) => {
             const amount = payloadAmount(item.payload);
+            const alertCopy = item.category === "system" ? systemAlertCopy(item.payload, locale) : null;
+            const retired = item.payload.reason === "rule_replaced";
             return <li key={item.id} className={cn("flex items-start gap-3 px-4 py-3 text-sm", !item.readAt && "bg-accent/[0.03]")}>
               <span className={cn("mt-1.5 size-2 shrink-0 rounded-full", item.readAt ? "bg-transparent" : "bg-accent")} aria-hidden="true" />
               <div className="min-w-0 flex-1">
                 <p className="mb-0.5 text-[11px] text-muted-foreground">{t(`notificationCenter.category.${item.category}`)}</p>
                 <p className={cn("break-words", !item.readAt && "font-semibold")}>
-                  {t(notificationKindKey(item.eventKind))}
+                  {alertCopy?.title || t(notificationKindKey(item.eventKind))}
                   {!item.readAt ? <span className="sr-only"> · {t("marketNotifications.unread")}</span> : null}
                 </p>
                 {item.category === "client" && typeof item.payload.clientLabel === "string" ? <p className="mt-1 break-words text-xs text-muted-foreground">{item.payload.clientLabel}</p> : null}
                 {item.category === "system" ? (() => {
-                  const copy = systemAlertCopy(item.payload, locale);
                   const resolved = item.eventKind === "operator_alert_resolved";
                   return <>
-                    {copy.title ? <p className="mt-1 break-words text-xs text-muted-foreground">{copy.title}</p> : null}
-                    {copy.summary ? <p className="mt-0.5 break-words text-xs leading-5 text-muted-foreground">{copy.summary}</p> : null}
-                    {resolved ? <span className="mt-1 inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">{t("notificationCenter.resolvedBadge")}</span> : null}
+                    {alertCopy?.summary ? <p className="mt-0.5 break-words text-xs leading-5 text-muted-foreground">{alertCopy.summary}</p> : null}
+                    {resolved ? <span className={cn("mt-1 inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium", retired ? "text-muted-foreground" : "border-emerald-200 bg-emerald-50 text-emerald-700")}>{t(retired ? "metrics.llm.ruleReplaced" : "notificationCenter.resolvedBadge")}</span> : null}
                   </>;
                 })() : null}
                 <p className="mt-0.5 text-xs text-muted-foreground">

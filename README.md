@@ -129,6 +129,8 @@ npm run audit:settings-contract
 
 Share 请求在请求体、响应头、首业务事件、业务空闲、下游背压和绝对生存时长六个阶段均有独立边界；响应由后台泵读取，因此浏览器或 API 调用方停止消费 Body 时仍会释放并发。10 秒周期的看门狗会按唯一 lease 幂等回收异常残留并触发通用告警，绝不重启 Router。管理员兜底接口 `POST /v1/admin/proxy/share-requests/force-release` 只接受 `requestId` 或 `shareId` 其中一个，可附带 `reason`，每次实际释放都会取消上游任务、增加 metrics 计数并写入 admin audit。
 
+LLM 监控页按所选时间范围显示服务失败率、可判定请求、下游取消、拒绝、处理中和未知数。服务失败率以请求完成时间归桶，分母为成功请求与服务失败之和。空分母显示“暂无可判定请求”。原有 `errorRate` 和到达 RPM 继续用于请求流量分析。告警阈值、恢复和历史通知规则见[通知中心](docs/notification-center.md)。
+
 ## 二进制部署
 
 ### 准备发布包

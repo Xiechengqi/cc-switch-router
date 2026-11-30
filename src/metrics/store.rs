@@ -262,7 +262,10 @@ impl MetricsStore {
         let store = self.clone();
         spawn_blocking(move || {
             let conn = store.open()?;
-            load_llm_snapshot(&conn, range_secs)
+            let read = conn
+                .unchecked_transaction()
+                .map_err(|e| AppError::Internal(format!("begin LLM snapshot: {e}")))?;
+            load_llm_snapshot(&read, range_secs)
         })
         .await
         .map_err(|err| AppError::Internal(format!("llm snapshot task failed: {err}")))?
@@ -282,10 +285,13 @@ impl MetricsStore {
             let conn = store.open()?;
             let end_ts = chrono::Utc::now().timestamp();
             let start_ts = end_ts - range_secs;
+            let read = conn
+                .unchecked_transaction()
+                .map_err(|e| AppError::Internal(format!("begin LLM top snapshot: {e}")))?;
             Ok(LlmTopResponse {
                 range: range_label,
                 by: by_for_query.clone(),
-                items: load_llm_top(&conn, start_ts, by_for_query.as_str(), limit)?,
+                items: load_llm_top(&read, start_ts, end_ts, by_for_query.as_str(), limit)?,
             })
         })
         .await
@@ -583,6 +589,24 @@ fn init_metrics_db(conn: &Connection) -> Result<(), AppError> {
         )
         .map_err(|err| AppError::Internal(format!("retire legacy metrics rows failed: {err}")))?;
     }
+    // Additive diagnostics preserve the legacy status and request-start series.
+    for (name, definition) in [
+        ("terminal_outcome", "TEXT"),
+        ("failure_code", "TEXT"),
+        ("proxy_cause", "TEXT"),
+        ("service_ended_at", "INTEGER"),
+        ("evidence_rank", "INTEGER"),
+    ] {
+        if !columns.iter().any(|column| column == name) {
+            conn.execute(
+                &format!("ALTER TABLE llm_request_metrics ADD COLUMN {name} {definition}"),
+                [],
+            )
+            .map_err(|err| AppError::Internal(format!("add LLM service evidence {name}: {err}")))?;
+        }
+    }
+    conn.execute_batch(include_str!("service_observations.sql"))
+        .map_err(|err| AppError::Internal(format!("initialize LLM service observations: {err}")))?;
     conn.execute_batch(
         "CREATE INDEX IF NOT EXISTS idx_llm_request_metrics_ts
              ON llm_request_metrics(timestamp);
@@ -810,50 +834,83 @@ fn insert_client_metrics(
 }
 
 fn insert_llm_request_metric(conn: &Connection, metric: &LlmRequestMetric) -> Result<(), AppError> {
-    conn.execute(
-        "INSERT INTO llm_request_metrics (
+    // A final observation wins over a provisional one, then revision and specificity
+    // break ties. This also works for rows written before evidence_rank was added.
+    static SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        let wins = "(SELECT incoming_wins FROM precedence)";
+        format!("WITH prior AS MATERIALIZED (
+            SELECT usage_revision, COALESCE(evidence_rank, CASE
+                WHEN service_reason = 'pending' THEN 0 WHEN service_reason = 'unknown' THEN 1
+                WHEN usage_state IS NOT NULL AND route_type = 'direct' THEN 3 ELSE 2 END) AS rank
+            FROM llm_service_observations_v2 WHERE request_id = ?2
+        ), precedence AS MATERIALIZED (
+            SELECT ((?32 >= 2), (?32 > 0), ?20, ?32) >=
+                   ((rank >= 2), (rank > 0), usage_revision, rank) AS incoming_wins FROM prior
+        )
+        INSERT INTO llm_request_metrics (
             timestamp, request_id, route_type, gateway_id, share_id, subdomain,
             app_type, provider, requested_model, actual_model, status, error_kind,
             http_status, latency_ms, ttft_ms, stream_started, stream_completed,
             usage_state, stream_status, usage_revision,
             input_tokens, output_tokens, total_tokens, cache_read_tokens, cache_write_tokens,
-            reasoning_tokens, estimated_cost_usd
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)
+            reasoning_tokens, estimated_cost_usd, terminal_outcome, failure_code, proxy_cause, service_ended_at, evidence_rank
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32)
         ON CONFLICT(request_id) DO UPDATE SET
-            timestamp = CASE WHEN excluded.usage_revision >= llm_request_metrics.usage_revision THEN excluded.timestamp ELSE llm_request_metrics.timestamp END,
-            route_type = CASE WHEN excluded.usage_revision >= llm_request_metrics.usage_revision THEN excluded.route_type ELSE llm_request_metrics.route_type END,
+            timestamp = CASE WHEN {wins} THEN excluded.timestamp ELSE llm_request_metrics.timestamp END,
+            route_type = CASE WHEN {wins} THEN excluded.route_type ELSE llm_request_metrics.route_type END,
             gateway_id = COALESCE(llm_request_metrics.gateway_id, excluded.gateway_id),
             share_id = COALESCE(llm_request_metrics.share_id, excluded.share_id),
             subdomain = COALESCE(llm_request_metrics.subdomain, excluded.subdomain),
-            app_type = CASE WHEN excluded.usage_revision >= llm_request_metrics.usage_revision THEN COALESCE(excluded.app_type, llm_request_metrics.app_type) ELSE llm_request_metrics.app_type END,
-            provider = CASE WHEN excluded.usage_revision >= llm_request_metrics.usage_revision THEN COALESCE(excluded.provider, llm_request_metrics.provider) ELSE llm_request_metrics.provider END,
-            requested_model = CASE WHEN excluded.usage_revision >= llm_request_metrics.usage_revision THEN COALESCE(excluded.requested_model, llm_request_metrics.requested_model) ELSE llm_request_metrics.requested_model END,
-            actual_model = CASE WHEN excluded.usage_revision >= llm_request_metrics.usage_revision THEN COALESCE(excluded.actual_model, llm_request_metrics.actual_model) ELSE llm_request_metrics.actual_model END,
-            status = CASE WHEN excluded.usage_revision >= llm_request_metrics.usage_revision THEN excluded.status ELSE llm_request_metrics.status END,
+            app_type = CASE WHEN {wins} THEN COALESCE(excluded.app_type, llm_request_metrics.app_type) ELSE llm_request_metrics.app_type END,
+            provider = CASE WHEN {wins} THEN COALESCE(excluded.provider, llm_request_metrics.provider) ELSE llm_request_metrics.provider END,
+            requested_model = CASE WHEN {wins} THEN COALESCE(excluded.requested_model, llm_request_metrics.requested_model) ELSE llm_request_metrics.requested_model END,
+            actual_model = CASE WHEN {wins} THEN COALESCE(excluded.actual_model, llm_request_metrics.actual_model) ELSE llm_request_metrics.actual_model END,
+            status = CASE WHEN {wins} THEN excluded.status ELSE llm_request_metrics.status END,
             error_kind = CASE
-                WHEN excluded.usage_revision < llm_request_metrics.usage_revision
-                    THEN llm_request_metrics.error_kind
                 WHEN excluded.error_kind = 'concurrency_limited'
                     THEN excluded.error_kind
-                WHEN llm_request_metrics.error_kind = 'concurrency_limited'
+                WHEN llm_request_metrics.error_kind = 'concurrency_limited' OR NOT ({wins})
                     THEN llm_request_metrics.error_kind
                 ELSE COALESCE(excluded.error_kind, llm_request_metrics.error_kind)
             END,
-            http_status = CASE WHEN excluded.usage_revision >= llm_request_metrics.usage_revision THEN COALESCE(excluded.http_status, llm_request_metrics.http_status) ELSE llm_request_metrics.http_status END,
-            latency_ms = CASE WHEN excluded.usage_revision >= llm_request_metrics.usage_revision THEN COALESCE(excluded.latency_ms, llm_request_metrics.latency_ms) ELSE llm_request_metrics.latency_ms END,
-            ttft_ms = CASE WHEN excluded.usage_revision >= llm_request_metrics.usage_revision THEN COALESCE(excluded.ttft_ms, llm_request_metrics.ttft_ms) ELSE llm_request_metrics.ttft_ms END,
-            stream_started = CASE WHEN excluded.usage_revision >= llm_request_metrics.usage_revision THEN excluded.stream_started ELSE llm_request_metrics.stream_started END,
-            stream_completed = CASE WHEN excluded.usage_revision >= llm_request_metrics.usage_revision THEN excluded.stream_completed ELSE llm_request_metrics.stream_completed END,
-            usage_state = CASE WHEN excluded.usage_revision >= llm_request_metrics.usage_revision THEN COALESCE(excluded.usage_state, llm_request_metrics.usage_state) ELSE llm_request_metrics.usage_state END,
-            stream_status = CASE WHEN excluded.usage_revision >= llm_request_metrics.usage_revision THEN COALESCE(excluded.stream_status, llm_request_metrics.stream_status) ELSE llm_request_metrics.stream_status END,
-            usage_revision = MAX(llm_request_metrics.usage_revision, excluded.usage_revision),
-            input_tokens = CASE WHEN excluded.usage_revision >= llm_request_metrics.usage_revision THEN COALESCE(excluded.input_tokens, llm_request_metrics.input_tokens) ELSE llm_request_metrics.input_tokens END,
-            output_tokens = CASE WHEN excluded.usage_revision >= llm_request_metrics.usage_revision THEN COALESCE(excluded.output_tokens, llm_request_metrics.output_tokens) ELSE llm_request_metrics.output_tokens END,
-            total_tokens = CASE WHEN excluded.usage_revision >= llm_request_metrics.usage_revision THEN COALESCE(excluded.total_tokens, llm_request_metrics.total_tokens) ELSE llm_request_metrics.total_tokens END,
-            cache_read_tokens = CASE WHEN excluded.usage_revision >= llm_request_metrics.usage_revision THEN COALESCE(excluded.cache_read_tokens, llm_request_metrics.cache_read_tokens) ELSE llm_request_metrics.cache_read_tokens END,
-            cache_write_tokens = CASE WHEN excluded.usage_revision >= llm_request_metrics.usage_revision THEN COALESCE(excluded.cache_write_tokens, llm_request_metrics.cache_write_tokens) ELSE llm_request_metrics.cache_write_tokens END,
-            reasoning_tokens = CASE WHEN excluded.usage_revision >= llm_request_metrics.usage_revision THEN COALESCE(excluded.reasoning_tokens, llm_request_metrics.reasoning_tokens) ELSE llm_request_metrics.reasoning_tokens END,
-            estimated_cost_usd = CASE WHEN excluded.usage_revision >= llm_request_metrics.usage_revision THEN COALESCE(excluded.estimated_cost_usd, llm_request_metrics.estimated_cost_usd) ELSE llm_request_metrics.estimated_cost_usd END",
+            http_status = CASE WHEN {wins} THEN COALESCE(excluded.http_status, llm_request_metrics.http_status) ELSE llm_request_metrics.http_status END,
+            latency_ms = CASE WHEN {wins} THEN COALESCE(excluded.latency_ms, llm_request_metrics.latency_ms) ELSE llm_request_metrics.latency_ms END,
+            ttft_ms = CASE WHEN {wins} THEN COALESCE(excluded.ttft_ms, llm_request_metrics.ttft_ms) ELSE llm_request_metrics.ttft_ms END,
+            stream_started = CASE WHEN {wins} THEN excluded.stream_started ELSE llm_request_metrics.stream_started END,
+            stream_completed = CASE WHEN {wins} THEN excluded.stream_completed ELSE llm_request_metrics.stream_completed END,
+            usage_state = CASE WHEN {wins} THEN COALESCE(excluded.usage_state, llm_request_metrics.usage_state) ELSE llm_request_metrics.usage_state END,
+            stream_status = CASE
+                WHEN {wins} AND (excluded.http_status IS NOT llm_request_metrics.http_status
+                     OR (excluded.terminal_outcome IS NOT NULL AND excluded.stream_started = 0)) THEN excluded.stream_status
+                WHEN {wins} THEN COALESCE(excluded.stream_status, llm_request_metrics.stream_status)
+                ELSE llm_request_metrics.stream_status END,
+            usage_revision = CASE WHEN {wins} THEN excluded.usage_revision ELSE llm_request_metrics.usage_revision END,
+            terminal_outcome = CASE WHEN {wins} THEN excluded.terminal_outcome ELSE llm_request_metrics.terminal_outcome END,
+            failure_code = CASE
+                WHEN excluded.http_status = llm_request_metrics.http_status AND excluded.http_status >= 400 THEN
+                    CASE WHEN {wins} THEN COALESCE(excluded.failure_code, llm_request_metrics.failure_code)
+                         ELSE COALESCE(llm_request_metrics.failure_code, excluded.failure_code) END
+                WHEN {wins} THEN excluded.failure_code ELSE llm_request_metrics.failure_code END,
+            service_ended_at = CASE
+                WHEN llm_request_metrics.proxy_cause IS NOT NULL AND (llm_request_metrics.proxy_cause != 'client_cancelled' OR COALESCE(excluded.proxy_cause, 'client_cancelled') = 'client_cancelled') THEN llm_request_metrics.service_ended_at
+                WHEN excluded.proxy_cause IS NOT NULL THEN excluded.service_ended_at
+                WHEN excluded.terminal_outcome = llm_request_metrics.terminal_outcome
+                     AND excluded.stream_status IS llm_request_metrics.stream_status THEN COALESCE(llm_request_metrics.service_ended_at, excluded.service_ended_at)
+                WHEN {wins} THEN excluded.service_ended_at ELSE llm_request_metrics.service_ended_at END,
+            evidence_rank = CASE WHEN {wins} THEN excluded.evidence_rank ELSE llm_request_metrics.evidence_rank END,
+            proxy_cause = CASE WHEN llm_request_metrics.proxy_cause = 'client_cancelled' THEN COALESCE(excluded.proxy_cause, llm_request_metrics.proxy_cause)
+                               ELSE COALESCE(llm_request_metrics.proxy_cause, excluded.proxy_cause) END,
+            input_tokens = CASE WHEN {wins} THEN COALESCE(excluded.input_tokens, llm_request_metrics.input_tokens) ELSE llm_request_metrics.input_tokens END,
+            output_tokens = CASE WHEN {wins} THEN COALESCE(excluded.output_tokens, llm_request_metrics.output_tokens) ELSE llm_request_metrics.output_tokens END,
+            total_tokens = CASE WHEN {wins} THEN COALESCE(excluded.total_tokens, llm_request_metrics.total_tokens) ELSE llm_request_metrics.total_tokens END,
+            cache_read_tokens = CASE WHEN {wins} THEN COALESCE(excluded.cache_read_tokens, llm_request_metrics.cache_read_tokens) ELSE llm_request_metrics.cache_read_tokens END,
+            cache_write_tokens = CASE WHEN {wins} THEN COALESCE(excluded.cache_write_tokens, llm_request_metrics.cache_write_tokens) ELSE llm_request_metrics.cache_write_tokens END,
+            reasoning_tokens = CASE WHEN {wins} THEN COALESCE(excluded.reasoning_tokens, llm_request_metrics.reasoning_tokens) ELSE llm_request_metrics.reasoning_tokens END,
+            estimated_cost_usd = CASE WHEN {wins} THEN COALESCE(excluded.estimated_cost_usd, llm_request_metrics.estimated_cost_usd) ELSE llm_request_metrics.estimated_cost_usd END")
+    });
+    let rank = metric.evidence_rank();
+    conn.execute(
+        &SQL,
         params![
             metric.timestamp,
             metric.request_id,
@@ -882,6 +939,11 @@ fn insert_llm_request_metric(conn: &Connection, metric: &LlmRequestMetric) -> Re
             metric.cache_write_tokens.map(|v| v as i64),
             metric.reasoning_tokens.map(|v| v as i64),
             metric.estimated_cost_usd,
+            metric.evidence.outcome,
+            metric.evidence.failure_reason(),
+            metric.evidence.proxy_cause,
+            metric.evidence.ended_at,
+            rank,
         ],
     )
     .map_err(|err| AppError::Internal(format!("insert llm request metric failed: {err}")))?;
@@ -1215,6 +1277,61 @@ fn load_client_series(
     ))
 }
 
+/// One aggregation for the alert snapshot, the time series and each top dimension.
+fn load_service_windows(
+    conn: &Connection,
+    start: i64,
+    end: i64,
+    group: &str,
+    filter: &str,
+) -> Result<HashMap<String, super::models::ServiceWindow>, AppError> {
+    let sql = format!(
+        "SELECT CAST({group} AS TEXT), service_reason, COUNT(*), MAX(service_time)
+        FROM llm_service_observations_v2 WHERE service_time BETWEEN ?1 AND ?2 AND service_reason != 'excluded' {filter}
+        GROUP BY 1, 2"
+    );
+    let mut statement = conn
+        .prepare(&sql)
+        .map_err(|e| AppError::Internal(format!("prepare service window: {e}")))?;
+    let rows = statement
+        .query_map(params![start, end], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, u64>(2)?,
+                row.get::<_, i64>(3)?,
+            ))
+        })
+        .map_err(|e| AppError::Internal(format!("query service window: {e}")))?;
+    let mut windows = HashMap::new();
+    for row in rows {
+        let (key, reason, count, last) =
+            row.map_err(|e| AppError::Internal(format!("read service window: {e}")))?;
+        let window: &mut super::models::ServiceWindow = windows.entry(key).or_default();
+        match reason.as_str() {
+            "success" => {
+                window.succeeded += count;
+                window.last_success_at = Some(last);
+            }
+            "cancelled" => window.cancelled += count,
+            "policy_rejected" | "client_error" => window.rejected += count,
+            "pending" => window.pending += count,
+            "unknown" => window.unknown += count,
+            _ => {
+                window.failed += count;
+                window.last_failure_at =
+                    Some(window.last_failure_at.map_or(last, |old| old.max(last)));
+                window.reasons.insert(reason, count);
+            }
+        }
+    }
+    for window in windows.values_mut() {
+        let eligible = window.succeeded + window.failed;
+        window.error_rate = (eligible > 0).then(|| window.failed as f64 / eligible as f64);
+    }
+    Ok(windows)
+}
+
 fn load_llm_series(
     conn: &Connection,
     start_ts: i64,
@@ -1349,6 +1466,7 @@ fn load_llm_series(
             let total_tokens = row.get::<_, i64>(7)?.max(0) as f64;
             let factor = 60.0 / step_secs as f64;
             Ok(LlmMetricsPoint {
+                service: Default::default(),
                 timestamp: row.get(0)?,
                 rpm: requests * factor,
                 tpm: total_tokens * factor,
@@ -1371,13 +1489,14 @@ fn load_llm_series(
         })
         .map_err(|err| AppError::Internal(format!("query llm metrics series failed: {err}")))?;
     let buckets = collect_rows(rows, "llm metrics series")?;
-    Ok(fill_time_axis(
+    let mut points = fill_time_axis(
         start_ts,
         end_ts,
         step_secs,
         buckets,
         |p| p.timestamp,
         |ts| LlmMetricsPoint {
+            service: Default::default(),
             timestamp: ts,
             rpm: 0.0,
             tpm: 0.0,
@@ -1393,7 +1512,20 @@ fn load_llm_series(
             ttft_sample_count: 0,
             tps_sample_count: 0,
         },
-    ))
+    );
+    let mut service = load_service_windows(
+        conn,
+        start_ts,
+        end_ts,
+        &format!("service_time / {step_secs} * {step_secs}"),
+        "",
+    )?;
+    for point in &mut points {
+        point.service = service
+            .remove(&point.timestamp.to_string())
+            .unwrap_or_default();
+    }
+    Ok(points)
 }
 
 /// Materializes empty buckets between sparse samples so the time axis is
@@ -1440,6 +1572,9 @@ fn load_llm_snapshot(
     let p95_latency_ms = load_llm_percentile(conn, "latency_ms", start_ts, end_ts)?;
     let p95_ttft_ms = load_llm_percentile(conn, "ttft_ms", start_ts, end_ts)?;
     let failover_success_rate = load_substitution_success_rate(conn, start_ts, end_ts)?;
+    let service = load_service_windows(conn, start_ts, end_ts, "'all'", "")?
+        .remove("all")
+        .unwrap_or_default();
     conn.query_row(
         "SELECT
             COUNT(*),
@@ -1500,6 +1635,7 @@ fn load_llm_snapshot(
             let cache_read_tokens = row.get::<_, i64>(8)?.max(0) as f64;
             let factor = 60.0 / range_secs.max(1) as f64;
             Ok(super::models::LlmMetricsSnapshot {
+                service,
                 rpm: requests * factor,
                 tpm: row.get::<_, i64>(5)?.max(0) as f64 * factor,
                 input_tpm: input_tokens * factor,
@@ -1653,6 +1789,7 @@ fn load_llm_reliability(
 fn load_llm_top(
     conn: &Connection,
     start_ts: i64,
+    end_ts: i64,
     by: &str,
     limit: usize,
 ) -> Result<Vec<LlmTopItem>, AppError> {
@@ -1692,7 +1829,7 @@ fn load_llm_top(
                 output_tokens,
                 timestamp
             FROM llm_request_metrics
-            WHERE timestamp >= ?1
+            WHERE timestamp BETWEEN ?1 AND ?3
               {base_filter}
          ),
          agg AS (
@@ -1758,31 +1895,39 @@ fn load_llm_top(
             FROM latency_ranked
             WHERE rn >= ((cnt * 95 + 99) / 100)
             GROUP BY key
+         ),
+         keys AS (
+            SELECT key FROM agg
+            UNION
+            SELECT {key_expr} FROM llm_service_observations_v2
+            WHERE service_time BETWEEN ?1 AND ?3 AND service_reason != 'excluded' {base_filter}
          )
          SELECT
-            agg.key,
-            agg.requests,
-            agg.total_tokens,
-            agg.errors,
+            keys.key,
+            COALESCE(agg.requests, 0) AS requests,
+            COALESCE(agg.total_tokens, 0) AS total_tokens,
+            COALESCE(agg.errors, 0) AS errors,
             latency_p95.p95_latency_ms,
             agg.average_ttft_ms,
             agg.average_tps,
-            agg.ttft_sample_count,
-            agg.tps_sample_count,
+            COALESCE(agg.ttft_sample_count, 0) AS ttft_sample_count,
+            COALESCE(agg.tps_sample_count, 0) AS tps_sample_count,
             agg.last_request_at
-         FROM agg
-         LEFT JOIN latency_p95 ON latency_p95.key = agg.key
-         ORDER BY {order_expr}
+         FROM keys
+         LEFT JOIN agg ON agg.key = keys.key
+         LEFT JOIN latency_p95 ON latency_p95.key = keys.key
+         ORDER BY {order_expr}, keys.key
          LIMIT ?2"
     );
     let mut stmt = conn
         .prepare(&sql)
         .map_err(|err| AppError::Internal(format!("prepare llm top failed: {err}")))?;
     let rows = stmt
-        .query_map(params![start_ts, limit as i64], |row| {
+        .query_map(params![start_ts, limit as i64, end_ts], |row| {
             let requests = row.get::<_, i64>(1)?.max(0) as u64;
             let errors = row.get::<_, i64>(3)?.max(0) as u64;
             Ok(LlmTopItem {
+                service: Default::default(),
                 key: row.get(0)?,
                 requests,
                 total_tokens: row.get::<_, i64>(2)?.max(0) as u64,
@@ -1801,7 +1946,12 @@ fn load_llm_top(
             })
         })
         .map_err(|err| AppError::Internal(format!("query llm top failed: {err}")))?;
-    collect_rows(rows, "llm top")
+    let mut items = collect_rows(rows, "llm top")?;
+    let mut service = load_service_windows(conn, start_ts, end_ts, key_expr, base_filter)?;
+    for item in &mut items {
+        item.service = service.remove(&item.key).unwrap_or_default();
+    }
+    Ok(items)
 }
 
 fn load_llm_percentile(
@@ -2066,6 +2216,147 @@ mod tests {
     }
 
     #[test]
+    fn service_windows_require_evidence_and_group_by_terminal_time() {
+        let conn = test_connection();
+        init_metrics_db(&conn).unwrap();
+        for (id, http, stream, code, expected) in [
+            ("ok", 200, "completed", None, "success"),
+            ("lost", 200, "client_cancelled", None, "cancelled"),
+            ("sse", 200, "upstream_error", None, "upstream_error"),
+            ("backend", 503, "failed", None, "service_error"),
+            ("slow", 504, "", None, "timeout"),
+            (
+                "policy",
+                429,
+                "",
+                Some("value_quota_exhausted"),
+                "policy_rejected",
+            ),
+            (
+                "auth",
+                401,
+                "",
+                Some("upstream_auth_rejected"),
+                "upstream_auth",
+            ),
+            (
+                "limit",
+                429,
+                "",
+                Some("upstream_rate_limited"),
+                "upstream_limit",
+            ),
+            ("caller", 400, "", None, "client_error"),
+            ("no-origin", 429, "", None, "unknown"),
+            ("unlabelled-disconnect", 499, "", None, "unknown"),
+            ("ambiguous-gateway", 200, "unexpected", None, "unknown"),
+            ("pending", 200, "pending", None, "pending"),
+        ] {
+            let mut m = llm_metric(id, "");
+            m.route_type = "gateway".into();
+            m.status = if http < 400 { "success" } else { "error" }.into();
+            m.http_status = Some(http);
+            m.usage_state = Some(
+                if stream == "pending" {
+                    "pending"
+                } else {
+                    "observed"
+                }
+                .into(),
+            );
+            m.stream_status = Some(stream.into());
+            m.evidence.failure_kind = code.map(str::to_owned);
+            m.evidence.ended_at = Some(1005);
+            insert_llm_request_metric(&conn, &m).unwrap();
+            let reason: String = conn
+                .query_row(
+                    "SELECT service_reason FROM llm_service_observations_v2 WHERE request_id=?1",
+                    [id],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(reason, expected, "{id}");
+        }
+        let mut models_list = llm_metric("catalog", "");
+        models_list.evidence.outcome = Some("not_inference".into());
+        models_list.evidence.ended_at = Some(1005);
+        models_list.http_status = Some(503);
+        insert_llm_request_metric(&conn, &models_list).unwrap();
+        let w = load_service_windows(&conn, 1000, 1010, "'all'", "")
+            .unwrap()
+            .remove("all")
+            .unwrap();
+        assert_eq!(
+            (
+                w.succeeded,
+                w.failed,
+                w.cancelled,
+                w.rejected,
+                w.pending,
+                w.unknown
+            ),
+            (1, 5, 1, 2, 1, 3)
+        );
+        assert_eq!(w.error_rate, Some(5.0 / 6.0));
+        let items = load_llm_top(&conn, 1000, 1010, "requests", 10).unwrap();
+        assert_eq!(items[0].requests, 0);
+        assert_eq!(items[0].service.failed, 5);
+        assert_eq!(
+            load_llm_series(&conn, 1000, 1010, 10).unwrap()[0]
+                .service
+                .failed,
+            5
+        );
+    }
+
+    #[test]
+    fn causal_proxy_timeout_survives_late_reports_in_both_orders() {
+        for proxy_first in [true, false] {
+            let conn = test_connection();
+            init_metrics_db(&conn).unwrap();
+            let mut proxy = llm_metric("slow", "");
+            proxy.http_status = Some(200);
+            proxy.evidence.proxy_cause = Some("timeout".into());
+            proxy.evidence.ended_at = Some(970);
+            let mut signed = llm_metric("slow", "");
+            signed.stream_started = true;
+            signed.http_status = Some(200);
+            signed.stream_status = Some("client_cancelled".into());
+            signed.usage_state = Some("interrupted".into());
+            signed.usage_revision = 4;
+            signed.evidence.outcome = Some("interrupted".into());
+            signed.evidence.ended_at = Some(975);
+            for m in if proxy_first {
+                [&proxy, &signed]
+            } else {
+                [&signed, &proxy]
+            } {
+                insert_llm_request_metric(&conn, m).unwrap();
+            }
+            let mut pending = signed.clone();
+            pending.usage_revision = 5;
+            pending.status = "pending".into();
+            pending.stream_status = Some("pending".into());
+            pending.usage_state = Some("pending".into());
+            pending.evidence = Default::default();
+            insert_llm_request_metric(&conn, &pending).unwrap();
+            let w = load_service_windows(&conn, 969, 970, "'all'", "")
+                .unwrap()
+                .remove("all")
+                .unwrap();
+            assert_eq!(
+                (w.failed, w.cancelled, w.reasons.get("timeout")),
+                (1, 0, Some(&1))
+            );
+            assert!(
+                load_service_windows(&conn, 971, 980, "'all'", "")
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+    }
+
+    #[test]
     fn concurrency_classification_survives_metric_enrichment_in_any_order() {
         let conn = test_connection();
         init_metrics_db(&conn).expect("init metrics db");
@@ -2144,6 +2435,7 @@ mod tests {
         let top = load_llm_top(
             &conn,
             chrono::Utc::now().timestamp() - 300,
+            chrono::Utc::now().timestamp(),
             "share-performance",
             10,
         )
@@ -2331,6 +2623,7 @@ mod tests {
 
     fn llm_metric(request_id: &str, error_kind: &str) -> LlmRequestMetric {
         LlmRequestMetric {
+            evidence: Default::default(),
             timestamp: 900,
             request_id: Some(request_id.to_string()),
             route_type: "direct".into(),

@@ -403,6 +403,7 @@ struct ShareConcurrencyPermit {
     lease_id: String,
     started_at: Instant,
     cancellation: CancellationToken,
+    watchdog_timeout: Arc<AtomicBool>,
 }
 
 impl Drop for ShareConcurrencyPermit {
@@ -467,6 +468,7 @@ struct ShareRequestEntry {
     phase_started_at: Instant,
     last_progress_at: Instant,
     cancellation: CancellationToken,
+    watchdog_timeout: Arc<AtomicBool>,
     keyed_releases: Vec<KeyedConcurrencyRelease>,
 }
 
@@ -530,6 +532,7 @@ impl ShareRequestRegistry {
         }
         let lease_id = format!("lease_{}", Uuid::new_v4().simple());
         let cancellation = CancellationToken::new();
+        let watchdog_timeout = Arc::new(AtomicBool::new(false));
         requests.insert(
             lease_id.clone(),
             ShareRequestEntry {
@@ -542,6 +545,7 @@ impl ShareRequestRegistry {
                 phase_started_at: now,
                 last_progress_at: now,
                 cancellation: cancellation.clone(),
+                watchdog_timeout: watchdog_timeout.clone(),
                 keyed_releases: Vec::new(),
             },
         );
@@ -550,6 +554,7 @@ impl ShareRequestRegistry {
             lease_id,
             started_at: now,
             cancellation,
+            watchdog_timeout,
         })
     }
 
@@ -672,9 +677,10 @@ impl ShareRequestRegistry {
             stale
                 .into_iter()
                 .filter_map(|(lease_id, reason)| {
-                    requests
-                        .remove(&lease_id)
-                        .map(|entry| (lease_id, entry, reason))
+                    requests.remove(&lease_id).map(|entry| {
+                        entry.watchdog_timeout.store(true, Ordering::Release);
+                        (lease_id, entry, reason)
+                    })
                 })
                 .collect::<Vec<_>>()
         };
@@ -923,6 +929,11 @@ struct ShareLlmProxyMetricsGuard {
     app_type: Option<String>,
     status: u16,
     error_kind: Option<String>,
+    gateway_id: Option<String>,
+    terminal: Option<&'static str>,
+    inference: bool,
+    watchdog_timeout: Option<Arc<AtomicBool>>,
+    failure_code: Option<String>,
     started: Instant,
 }
 
@@ -997,6 +1008,15 @@ impl ProxyResponseLifecycle {
     }
 }
 
+fn record_proxy_terminal(lifecycle: &mut Option<ProxyResponseLifecycle>, terminal: &'static str) {
+    if let Some(guard) = lifecycle
+        .as_mut()
+        .and_then(|p| p._share_llm_metrics.as_mut())
+    {
+        guard.terminal = Some(terminal);
+    }
+}
+
 fn finish_proxy_response_lifecycle(lifecycle: &mut Option<ProxyResponseLifecycle>) -> bool {
     let owns_share_release = lifecycle.as_ref().is_some_and(|lifecycle| {
         lifecycle
@@ -1011,12 +1031,47 @@ fn finish_proxy_response_lifecycle(lifecycle: &mut Option<ProxyResponseLifecycle
 impl Drop for ShareLlmProxyMetricsGuard {
     fn drop(&mut self) {
         let latency_ms = self.started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
+        let ended_at = chrono::Utc::now().timestamp();
+        let terminal = if !self.inference {
+            None
+        } else if self
+            .watchdog_timeout
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::Acquire))
+        {
+            Some("timeout")
+        } else {
+            self.terminal
+        };
         let success = self.status < 400;
         self.metrics.record_llm_request(LlmRequestMetric {
-            timestamp: chrono::Utc::now().timestamp(),
+            evidence: crate::metrics::models::ServiceEvidence {
+                ended_at: Some(ended_at),
+                proxy_cause: terminal
+                    .filter(|s| {
+                        matches!(
+                            *s,
+                            "timeout"
+                                | "protocol_error"
+                                | "transport_error"
+                                | "upstream_error"
+                                | "client_error"
+                                | "client_cancelled"
+                        )
+                    })
+                    .map(str::to_owned),
+                failure_kind: self.failure_code.clone(),
+                outcome: (!self.inference).then(|| "not_inference".into()),
+            },
+            timestamp: ended_at.saturating_sub((latency_ms / 1000) as i64),
             request_id: Some(self.request_id.clone()),
-            route_type: "direct".into(),
-            gateway_id: None,
+            route_type: if self.gateway_id.is_some() {
+                "gateway"
+            } else {
+                "direct"
+            }
+            .into(),
+            gateway_id: self.gateway_id.clone(),
             share_id: Some(self.share_id.clone()),
             subdomain: Some(self.subdomain.clone()),
             app_type: self.app_type.clone(),
@@ -1035,7 +1090,7 @@ impl Drop for ShareLlmProxyMetricsGuard {
             stream_started: false,
             stream_completed: false,
             usage_state: None,
-            stream_status: None,
+            stream_status: terminal.map(str::to_string),
             usage_revision: 0,
             input_tokens: None,
             output_tokens: None,
@@ -1048,50 +1103,48 @@ impl Drop for ShareLlmProxyMetricsGuard {
     }
 }
 
-fn should_record_share_llm_proxy_metric(
-    route: &RouteEntry,
-    path: &str,
-    is_share_router_probe: bool,
-    skips_share_edge_auth: bool,
-) -> bool {
-    route.is_share()
-        && !is_share_router_probe
-        && !skips_share_edge_auth
-        && is_allowed_direct_share_api_path(path)
-}
-
 fn share_llm_proxy_metrics_guard(
     state: &ServerState,
     route: &RouteEntry,
-    path: &str,
-    is_share_router_probe: bool,
-    skips_share_edge_auth: bool,
     request_id: Option<&str>,
-    status: u16,
-    error_kind: Option<String>,
-    started: Instant,
     app_type: Option<String>,
+    gateway_id: Option<String>,
+    inference: bool,
+    permit: Option<&ShareConcurrencyPermit>,
 ) -> Option<ShareLlmProxyMetricsGuard> {
-    if !should_record_share_llm_proxy_metric(
-        route,
-        path,
-        is_share_router_probe,
-        skips_share_edge_auth,
-    ) {
-        return None;
-    }
-    let share_id = route.share_id.clone()?;
-    let request_id = request_id.filter(|value| !value.is_empty())?.to_string();
     Some(ShareLlmProxyMetricsGuard {
         metrics: state.metrics.clone(),
-        request_id,
-        share_id,
+        request_id: request_id.filter(|id| !id.is_empty())?.to_owned(),
+        share_id: route.share_id.clone()?,
         subdomain: route.subdomain.clone(),
         app_type,
-        status,
-        error_kind,
-        started,
+        gateway_id,
+        inference,
+        status: 499,
+        error_kind: None,
+        terminal: Some("client_cancelled"),
+        watchdog_timeout: permit.map(|permit| permit.watchdog_timeout.clone()),
+        failure_code: None,
+        started: Instant::now(),
     })
+}
+
+impl ShareLlmProxyMetricsGuard {
+    fn response_headers(&mut self, status: StatusCode, headers: &HeaderMap) {
+        self.status = status.as_u16();
+        self.error_kind = llm_error_kind(status, headers);
+        self.failure_code = share_error_code(headers);
+        self.terminal = None;
+    }
+}
+
+fn share_error_code(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get("x-cc-switch-error-code")?
+        .to_str()
+        .ok()
+        .filter(|s| s.len() <= 96 && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_'))
+        .map(str::to_owned)
 }
 
 fn llm_error_kind(status: StatusCode, headers: &HeaderMap) -> Option<String> {
@@ -2338,6 +2391,19 @@ async fn gateway_proxy_handler_inner(
     let mut recent_traffic_guard =
         RecentTrafficGuard::new(state.recent_traffic.clone(), live_request_id.clone());
 
+    let mut gateway_metric = if is_llm_inference_request(&method, &forwarded_path) {
+        share_llm_proxy_metrics_guard(
+            &state,
+            &route,
+            Some(&live_request_id),
+            Some(request_app.clone()),
+            Some(gateway.id.clone()),
+            true,
+            Some(&share_permit),
+        )
+    } else {
+        None
+    };
     let upstream = match send_proxy_upstream_request(
         builder.body(reqwest::Body::from(body_bytes)),
         Duration::from_secs(state.config.proxy_stream.response_header_timeout_secs),
@@ -2347,6 +2413,10 @@ async fn gateway_proxy_handler_inner(
     {
         Ok(response) => response,
         Err(ProxyUpstreamRequestError::ResponseHeaderTimeout) => {
+            if let Some(guard) = &mut gateway_metric {
+                guard.status = 504;
+                guard.terminal = Some("timeout");
+            }
             recent_traffic_guard.set_status(StatusCode::GATEWAY_TIMEOUT);
             if share_permit.release_registry_lease() {
                 state.metrics.record_proxy_response_header_timeout();
@@ -2358,10 +2428,17 @@ async fn gateway_proxy_handler_inner(
             );
         }
         Err(ProxyUpstreamRequestError::Cancelled) => {
+            if let Some(guard) = &mut gateway_metric {
+                guard.terminal = Some("interrupted");
+            }
             recent_traffic_guard.set_status(StatusCode::SERVICE_UNAVAILABLE);
             return simple_response(StatusCode::SERVICE_UNAVAILABLE, "share-request-cancelled");
         }
         Err(ProxyUpstreamRequestError::Request(err)) => {
+            if let Some(guard) = &mut gateway_metric {
+                guard.status = 503;
+                guard.terminal = Some("transport_error");
+            }
             recent_traffic_guard.set_status(StatusCode::SERVICE_UNAVAILABLE);
             state.metrics.record_proxy_upstream_error(false);
             warn!(
@@ -2388,6 +2465,9 @@ async fn gateway_proxy_handler_inner(
     let status = upstream.status();
     recent_traffic_guard.set_status(status);
     let response_headers = upstream.headers().clone();
+    if let Some(guard) = &mut gateway_metric {
+        guard.response_headers(status, &response_headers);
+    }
     if let Some(response) = ingress_rejection_response(
         &state,
         status,
@@ -2424,6 +2504,7 @@ async fn gateway_proxy_handler_inner(
             share: Some(share_permit),
             _free_share_ip: free_share_ip_permit,
             _recent_traffic: Some(recent_traffic_guard),
+            _share_llm_metrics: gateway_metric,
             _metrics: Some(metrics_permit),
             error_snapshot: None,
             ..Default::default()
@@ -4776,8 +4857,23 @@ async fn proxy_handler_inner(state: ServerState, peer: SocketAddr, req: Request)
     let mut recent_traffic_guard = live_request_id
         .as_ref()
         .map(|id| RecentTrafficGuard::new(state.recent_traffic.clone(), id.clone()));
-    let share_proxy_started = Instant::now();
-    let share_request_app = infer_share_request_app(&path);
+    let mut share_llm_metrics_guard = if route.is_share()
+        && !is_share_router_probe
+        && !skips_share_edge_auth
+        && is_allowed_direct_share_api_path(&path)
+    {
+        share_llm_proxy_metrics_guard(
+            &state,
+            &route,
+            live_request_id.as_deref(),
+            infer_share_request_app(&path),
+            None,
+            is_llm_inference_request(&method, &path),
+            share_permit.as_ref(),
+        )
+    } else {
+        None
+    };
 
     if let Some(dispatch) = model_route_dispatch {
         dispatch.start(&state.metrics, &share_cancellation);
@@ -4803,24 +4899,20 @@ async fn proxy_handler_inner(state: ServerState, peer: SocketAddr, req: Request)
                 state.metrics.record_proxy_response_header_timeout();
                 warn!(method = %method, host = %host, path = %path_and_query, backend = %backend, share_id = %log_share_id, "proxy upstream response headers timed out");
             }
-            let _share_llm_metrics_guard = share_llm_proxy_metrics_guard(
-                &state,
-                &route,
-                &path,
-                is_share_router_probe,
-                skips_share_edge_auth,
-                live_request_id.as_deref(),
-                StatusCode::GATEWAY_TIMEOUT.as_u16(),
-                Some("timeout".into()),
-                share_proxy_started,
-                share_request_app.clone(),
-            );
+            if let Some(guard) = &mut share_llm_metrics_guard {
+                guard.status = 504;
+                guard.error_kind = Some("timeout".into());
+                guard.terminal = Some("timeout");
+            }
             return simple_response(
                 StatusCode::GATEWAY_TIMEOUT,
                 "upstream-response-header-timeout",
             );
         }
         Err(ProxyUpstreamRequestError::Cancelled) => {
+            if let Some(guard) = &mut share_llm_metrics_guard {
+                guard.terminal = Some("interrupted");
+            }
             if let Some(guard) = recent_traffic_guard.as_mut() {
                 guard.set_status(StatusCode::SERVICE_UNAVAILABLE);
             }
@@ -4869,18 +4961,11 @@ async fn proxy_handler_inner(state: ServerState, peer: SocketAddr, req: Request)
                 error = %err,
                 "proxy upstream request failed"
             );
-            let _share_llm_metrics_guard = share_llm_proxy_metrics_guard(
-                &state,
-                &route,
-                &path,
-                is_share_router_probe,
-                skips_share_edge_auth,
-                live_request_id.as_deref(),
-                StatusCode::SERVICE_UNAVAILABLE.as_u16(),
-                Some("upstream_error".into()),
-                share_proxy_started,
-                share_request_app.clone(),
-            );
+            if let Some(guard) = &mut share_llm_metrics_guard {
+                guard.status = 503;
+                guard.error_kind = Some("upstream_error".into());
+                guard.terminal = Some("transport_error");
+            }
             return simple_response(
                 StatusCode::SERVICE_UNAVAILABLE,
                 &format!("connection-lost: {err}"),
@@ -4914,18 +4999,9 @@ async fn proxy_handler_inner(state: ServerState, peer: SocketAddr, req: Request)
         guard.set_status(status);
     }
     state.metrics.record_proxy_status(status);
-    let share_llm_metrics_guard = share_llm_proxy_metrics_guard(
-        &state,
-        &route,
-        &path,
-        is_share_router_probe,
-        skips_share_edge_auth,
-        live_request_id.as_deref(),
-        status.as_u16(),
-        llm_error_kind(status, &response_headers),
-        share_proxy_started,
-        share_request_app,
-    );
+    if let Some(guard) = &mut share_llm_metrics_guard {
+        guard.response_headers(status, &response_headers);
+    }
     if is_health_check_request {
         if status.is_success() || !probe_status_indicts_route(status) {
             state
@@ -7109,6 +7185,7 @@ fn record_llm_admission_rejection(
     gateway_id: Option<&str>,
 ) {
     state.metrics.record_llm_request(LlmRequestMetric {
+        evidence: Default::default(),
         timestamp: chrono::Utc::now().timestamp(),
         request_id: Some(request_id.to_string()),
         route_type: route_type.to_string(),
@@ -8029,14 +8106,17 @@ where
             let next = tokio::select! {
                 biased;
                 _ = cancellation.cancelled() => {
+                    record_proxy_terminal(&mut lifecycle, "interrupted");
                     capture_failed = true;
                     break;
                 }
                 _ = sender.closed() => {
+                    record_proxy_terminal(&mut lifecycle, "client_cancelled");
                     capture_failed = true;
                     break;
                 }
                 _ = tokio::time::sleep_until(hard_deadline) => {
+                    record_proxy_terminal(&mut lifecycle, "timeout");
                     let owns_share_release =
                         finish_proxy_response_lifecycle(&mut lifecycle);
                     if owns_share_release {
@@ -8060,6 +8140,7 @@ where
                     break;
                 }
                 _ = tokio::time::sleep_until(progress_deadline) => {
+                    record_proxy_terminal(&mut lifecycle, "timeout");
                     let owns_share_release =
                         finish_proxy_response_lifecycle(&mut lifecycle);
                     let (failure, message) = if meaningful_progress_seen {
@@ -8109,9 +8190,13 @@ where
                         match detector.push(&bytes) {
                             Ok(observation) => {
                                 terminal_end = observation.terminal_chunk_end;
+                                if let Some(terminal) = observation.terminal_status {
+                                    record_proxy_terminal(&mut lifecycle, terminal);
+                                }
                                 observation.meaningful_progress
                             }
                             Err(ProxyStreamParseError::EventTooLarge) => {
+                                record_proxy_terminal(&mut lifecycle, "protocol_error");
                                 metrics.record_proxy_stream_parser_overflow();
                                 warn!(
                                     error_frame = is_event_stream,
@@ -8155,8 +8240,10 @@ where
                             captured_error_body.extend_from_slice(&output[..take]);
                         }
                     }
+                    let mut final_guard = None;
                     if terminal_end.is_some() {
                         metrics.record_proxy_stream_semantic_terminal();
+                        final_guard = lifecycle.as_mut().and_then(|p| p._share_llm_metrics.take());
                         drop(lifecycle.take());
                     }
                     if !output.is_empty()
@@ -8169,6 +8256,19 @@ where
                         )
                         .await
                     {
+                        let terminal = match error {
+                            ProxyChunkSendError::HardLifetime => "timeout",
+                            ProxyChunkSendError::DownstreamStalled
+                            | ProxyChunkSendError::ReceiverClosed => "client_cancelled",
+                            ProxyChunkSendError::Cancelled => "interrupted",
+                        };
+                        if let Some(guard) = &mut final_guard {
+                            if guard.terminal == Some("completed") {
+                                guard.terminal = Some(terminal);
+                            }
+                        } else {
+                            record_proxy_terminal(&mut lifecycle, terminal);
+                        }
                         let owns_share_release = finish_proxy_response_lifecycle(&mut lifecycle);
                         record_proxy_chunk_send_failure(
                             error,
@@ -8185,6 +8285,7 @@ where
                     }
                 }
                 Some(Err(error)) => {
+                    record_proxy_terminal(&mut lifecycle, "transport_error");
                     metrics.record_proxy_stream_upstream_error();
                     warn!(
                         error = %error,
@@ -8222,7 +8323,21 @@ where
                     }
                     break;
                 }
-                None => break,
+                None => {
+                    record_proxy_terminal(
+                        &mut lifecycle,
+                        if detector.is_some() {
+                            "incomplete"
+                        } else if is_event_stream {
+                            "interrupted"
+                        } else if meaningful_progress_seen {
+                            "completed"
+                        } else {
+                            "incomplete"
+                        },
+                    );
+                    break;
+                }
             }
         }
         if let Some(ctx) = snapshot_ctx.take() {

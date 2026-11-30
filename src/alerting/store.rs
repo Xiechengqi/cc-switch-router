@@ -1,3 +1,4 @@
+mod llm;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -68,6 +69,13 @@ struct StoredIncident {
 impl From<StoredIncident> for AlertIncident {
     fn from(value: StoredIncident) -> Self {
         Self {
+            trigger_copy: value
+                .details
+                .get("trigger")
+                .filter(|t| value.kind == "llm_error_rate" && t["ruleVersion"] == 2)
+                .map(|t| {
+                    crate::notification_compose::alert_copy(&value.kind, &value.title, "firing", t)
+                }),
             copy: crate::notification_compose::alert_copy(
                 &value.kind,
                 &value.title,
@@ -273,6 +281,18 @@ impl AlertStore {
                 }
             }
 
+            if let Some(sample) = &service {
+                if sample.snapshot.is_none() {
+                    observed.insert("llm_rate_limit:router:router".into());
+                }
+                if let Some(transition) =
+                    llm::reconcile(&tx, sample, now, repeat_interval_secs, &delivery_policy)?
+                {
+                    transitions.push(transition);
+                }
+                observed.insert(llm::FINGERPRINT.into());
+            }
+
             let unresolved = load_active_incidents_for_scope_tx(&tx, &scope)?;
             for incident in unresolved {
                 if observed.contains(&incident.fingerprint) {
@@ -454,7 +474,6 @@ impl AlertStore {
         .map_err(|error| AppError::Internal(format!("silence expiry task failed: {error}")))?
     }
 
-    #[cfg(test)]
     pub async fn incident(&self, id: String) -> Result<Option<AlertIncident>, AppError> {
         let store = self.clone();
         spawn_blocking(move || {
@@ -1468,7 +1487,7 @@ fn observe_condition_tx(
     );
     let Some(mut incident) = load_active_incident_by_fingerprint_tx(tx, &condition.fingerprint)?
     else {
-        if condition_severity != "critical" {
+        if condition_severity != "critical" && condition.fingerprint != llm::FINGERPRINT {
             tx.execute(
                 "INSERT INTO alert_condition_candidates (
                     fingerprint, scope, first_seen_at, last_seen_at
@@ -1514,19 +1533,19 @@ fn observe_condition_tx(
         // of opening a new incident and paging again.
         let flap_window = crate::notification_kinds::flap_suppress_secs_for(&condition.kind);
         if flap_window > 0 {
-            let recent: Option<(String, i64)> = tx
+            let recent: Option<(String, i64, String)> = tx
                 .query_row(
-                    "SELECT id, COALESCE(last_resolved_at, resolved_at) FROM alert_incidents
+                    "SELECT id, COALESCE(last_resolved_at, resolved_at), severity FROM alert_incidents
                      WHERE fingerprint = ?1 AND resolved_at IS NOT NULL
                      ORDER BY resolved_at DESC LIMIT 1",
                     params![condition.fingerprint],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
                 )
                 .optional()
                 .map_err(|error| {
                     AppError::Internal(format!("read recent alert incident failed: {error}"))
                 })?;
-            if let Some((incident_id, last_resolved_at)) = recent
+            if let Some((incident_id, last_resolved_at, prior_severity)) = recent
                 && now.saturating_sub(last_resolved_at) < flap_window
             {
                 let registry_severity = crate::notification_kinds::severity_for_level(
@@ -1553,6 +1572,27 @@ fn observe_condition_tx(
                 .map_err(|error| {
                     AppError::Internal(format!("reopen flapping alert incident failed: {error}"))
                 })?;
+                if condition.fingerprint == llm::FINGERPRINT {
+                    let reopened = load_incident_by_id_tx(tx, &incident_id)?.ok_or_else(|| {
+                        AppError::Internal("missing reopened LLM incident".into())
+                    })?;
+                    let upgraded =
+                        severity_rank(registry_severity) > severity_rank(&prior_severity);
+                    return insert_transition_tx(
+                        tx,
+                        &reopened,
+                        None,
+                        if upgraded { "escalated" } else { "reopened" },
+                        &condition.message,
+                        condition.details.clone(),
+                        None,
+                        None,
+                        now,
+                        upgraded,
+                        policy,
+                    )
+                    .map(Some);
+                }
                 return Ok(None);
             }
         }
@@ -1985,8 +2025,9 @@ fn render_delivery_payload(
         String::new()
     } else {
         format!(
-            "{}/metrics/?tab=alerts",
-            policy.dashboard_url.trim_end_matches('/')
+            "{}/metrics/?tab=alerts&incident={}",
+            policy.dashboard_url.trim_end_matches('/'),
+            incident.id
         )
     };
     let mut notice = crate::notification_compose::ComposedNotice::for_alert(
@@ -2116,10 +2157,13 @@ fn trigger_evidence(
     }
     let mut stmt = conn.prepare("SELECT t.incident_id, t.details_json FROM json_each(?1) AS selected
         JOIN alert_incidents i ON i.id = selected.key
-        JOIN alert_transitions t ON t.rowid = (
-            SELECT rowid FROM alert_transitions WHERE incident_id = i.id AND occurred_at <= selected.value
-            AND transition IN ('firing','reopened','escalated') ORDER BY occurred_at DESC, rowid DESC LIMIT 1)
-        WHERE i.kind = 'ssh_emfile'")
+        JOIN alert_transitions t ON t.rowid = CASE WHEN i.kind = 'ssh_emfile' THEN
+            (SELECT rowid FROM alert_transitions WHERE incident_id = i.id AND occurred_at <= selected.value
+             AND transition IN ('firing','reopened','escalated') ORDER BY occurred_at DESC, rowid DESC LIMIT 1)
+        ELSE
+            (SELECT rowid FROM alert_transitions WHERE incident_id = i.id
+             AND transition = 'firing' ORDER BY occurred_at, rowid LIMIT 1)
+        END")
         .map_err(|e| AppError::Internal(format!("prepare trigger evidence: {e}")))?;
     let rows = stmt
         .query_map([serde_json::json!(cutoffs).to_string()], |r| {
@@ -2142,7 +2186,9 @@ fn with_trigger_evidence(
     let cutoffs = rows
         .iter()
         .filter(|i| {
-            i.resolved_at.is_some() && i.kind == "ssh_emfile" && !i.details["trigger"].is_object()
+            i.resolved_at.is_some()
+                && (i.kind == "llm_error_rate"
+                    || (i.kind == "ssh_emfile" && !i.details["trigger"].is_object()))
         })
         .map(|i| (i.id.clone(), i.last_transition_at))
         .collect();
@@ -2449,6 +2495,143 @@ mod tests {
         );
     }
 
+    async fn llm_sample(
+        store: &AlertStore,
+        now: i64,
+        counts: Option<(u64, u64, i64, i64)>,
+    ) -> Vec<AlertTransition> {
+        let snapshot = counts.map(|(failed, succeeded, last_fault, last_ok)| {
+            let eligible = failed + succeeded;
+            crate::metrics::models::LlmMetricsSnapshot {
+                service: crate::metrics::models::ServiceWindow {
+                    failed,
+                    succeeded,
+                    error_rate: (eligible > 0).then(|| failed as f64 / eligible as f64),
+                    last_failure_at: (failed > 0).then_some(last_fault),
+                    last_success_at: (succeeded > 0).then_some(last_ok),
+                    ..Default::default()
+                },
+                ..Default::default()
+            }
+        });
+        store
+            .reconcile_samples(
+                "metrics".into(),
+                vec![],
+                now,
+                300,
+                no_delivery(),
+                Some(super::super::models::MetricsSample {
+                    snapshot,
+                    interval: 5,
+                    fd_usage_percent: Some(10.0),
+                    has_previous_process_sample: true,
+                    system_file_slots_available: Some(true),
+                }),
+            )
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn llm_incident_requires_sustained_failures_and_observed_recovery() {
+        let store = test_store("llm-evidence");
+        for t in (100..130).step_by(5) {
+            assert!(
+                llm_sample(&store, t, Some((3, 27, 100, 99)))
+                    .await
+                    .is_empty()
+            );
+        }
+        let firing = llm_sample(&store, 130, Some((3, 27, 100, 99)))
+            .await
+            .remove(0);
+        assert_eq!(
+            (&*firing.transition, &*firing.severity),
+            ("firing", "warning")
+        );
+        for t in (135..165).step_by(5) {
+            assert!(
+                llm_sample(&store, t, Some((5, 15, 135, 130)))
+                    .await
+                    .is_empty()
+            );
+        }
+        let critical = llm_sample(&store, 165, Some((5, 15, 135, 130)))
+            .await
+            .remove(0);
+        assert_eq!(
+            (&*critical.transition, &*critical.severity),
+            ("escalated", "critical")
+        );
+        for t in (170..240).step_by(5) {
+            assert!(llm_sample(&store, t, None).await.is_empty());
+        }
+        for t in (240..310).step_by(5) {
+            assert!(llm_sample(&store, t, Some((0, 0, 0, 0))).await.is_empty());
+        }
+        for t in (310..380).step_by(5) {
+            assert!(llm_sample(&store, t, Some((0, 1, 0, 132))).await.is_empty());
+        }
+        // A sample gap breaks recovery continuity even with later successful traffic.
+        for t in (380..410).step_by(5) {
+            assert!(llm_sample(&store, t, Some((0, 1, 0, 380))).await.is_empty());
+        }
+        for t in (500..560).step_by(5) {
+            assert!(llm_sample(&store, t, Some((0, 1, 0, 500))).await.is_empty());
+        }
+        let recovered = llm_sample(&store, 560, Some((0, 1, 0, 500)))
+            .await
+            .remove(0);
+        assert_eq!(recovered.transition, "resolved");
+        assert_eq!(recovered.incident_id, firing.incident_id);
+        let detail = store
+            .incident(firing.incident_id.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(detail.copy.summary_zh.contains("0%"));
+        assert!(detail.trigger_copy.unwrap().summary_zh.contains("10%"));
+        for t in (565..595).step_by(5) {
+            assert!(
+                llm_sample(&store, t, Some((3, 27, 565, 500)))
+                    .await
+                    .is_empty()
+            );
+        }
+        let reopened = llm_sample(&store, 595, Some((3, 27, 565, 500)))
+            .await
+            .remove(0);
+        assert_eq!(reopened.incident_id, firing.incident_id);
+        assert_eq!(reopened.transition, "reopened");
+    }
+
+    #[tokio::test]
+    async fn critical_flap_after_a_warning_pages_as_an_escalation() {
+        let store = test_store("llm-critical-flap");
+        for t in (100..=130).step_by(5) {
+            llm_sample(&store, t, Some((3, 27, 100, 99))).await;
+        }
+        for t in (135..=195).step_by(5) {
+            llm_sample(&store, t, Some((0, 1, 0, 135))).await;
+        }
+        for t in (200..230).step_by(5) {
+            assert!(
+                llm_sample(&store, t, Some((5, 15, 200, 135)))
+                    .await
+                    .is_empty()
+            );
+        }
+        let event = llm_sample(&store, 230, Some((5, 15, 200, 135)))
+            .await
+            .remove(0);
+        assert_eq!(
+            (&*event.transition, &*event.severity),
+            ("escalated", "critical")
+        );
+        assert_eq!(store.list_incidents(10, false).await.unwrap().len(), 1);
+    }
+
     #[tokio::test]
     async fn warning_condition_requires_a_stable_firing_window() {
         let store = test_store("warning-firing-grace");
@@ -2532,6 +2715,7 @@ mod tests {
                 300,
                 no_delivery(),
                 Some(crate::alerting::models::MetricsSample {
+                    snapshot: None,
                     interval: 10,
                     fd_usage_percent: percent,
                     has_previous_process_sample: previous,

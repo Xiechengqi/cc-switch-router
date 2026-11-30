@@ -45,6 +45,13 @@ pub struct AlertCopy {
     pub summary_en: String,
 }
 
+fn decimal(value: f64) -> String {
+    format!("{value:.2}")
+        .trim_end_matches('0')
+        .trim_end_matches('.')
+        .to_string()
+}
+
 pub fn alert_copy(kind: &str, title: &str, state: &str, facts: &serde_json::Value) -> AlertCopy {
     let entry = notification_kinds::describe(kind);
     let mut copy = AlertCopy {
@@ -54,8 +61,57 @@ pub fn alert_copy(kind: &str, title: &str, state: &str, facts: &serde_json::Valu
         summary_en: String::new(),
     };
     let resolved = state == "resolved";
-    if kind == "ssh_emfile" {
+    if kind == "llm_error_rate" && facts["ruleVersion"] == 2 {
+        copy.title_zh = "LLM 服务失败率偏高".into();
+        copy.title_en = "Elevated LLM service failure rate".into();
+        let w = &facts["service"];
+        if let (Some(failed), Some(ok), Some(rate)) = (
+            w["failed"].as_u64(),
+            w["succeeded"].as_u64(),
+            w["errorRate"].as_f64(),
+        ) {
+            let total = ok + failed;
+            let percent = decimal(rate * 100.0);
+            let when = if resolved { "恢复时的" } else { "最近" };
+            let label = if resolved { "At recovery, " } else { "" };
+            copy.summary_zh = format!(
+                "{when} 5 分钟内，{total} 个可判定请求中有 {failed} 个服务失败（{percent}%）。"
+            );
+            copy.summary_en = format!(
+                "{label}{failed} of {total} eligible requests failed in 5 minutes ({percent}%)."
+            );
+            if let Some(reasons) = w["reasons"].as_object() {
+                for (key, n) in reasons {
+                    let (zh, en) = match key.as_str() {
+                        "timeout" => ("超时", "timeouts"),
+                        "upstream_error" => ("上游错误", "upstream errors"),
+                        "transport_error" => ("传输错误", "transport errors"),
+                        "protocol_error" => ("协议错误", "protocol errors"),
+                        "upstream_auth" => ("上游鉴权失败", "upstream authentication failures"),
+                        "capacity" => ("服务容量不足", "capacity failures"),
+                        "upstream_limit" => ("上游限流", "upstream rate limits"),
+                        _ => ("服务错误", "service errors"),
+                    };
+                    if let Some(n) = n.as_u64() {
+                        copy.summary_zh.push_str(&format!(" {zh} {n} 次。"));
+                        copy.summary_en.push_str(&format!(" {en}: {n}."));
+                    }
+                }
+            }
+        }
+    } else if kind == "ssh_emfile" {
         (copy.summary_zh, copy.summary_en) = ssh_fd_summary(facts, resolved);
+    } else if kind == "llm_error_rate" {
+        let trigger = facts.get("trigger").unwrap_or(facts);
+        if let (Some(rate), Some(rpm)) = (trigger["errorRate"].as_f64(), trigger["rpm"].as_f64()) {
+            let rate = decimal(rate * 100.0);
+            let rpm = decimal(rpm);
+            copy.summary_zh =
+                format!("触发时按原口径计算的请求错误率为 {rate}%，每分钟 {rpm} 个请求。");
+            copy.summary_en = format!(
+                "At triggering, the original request error rate was {rate}% at {rpm} requests/min."
+            );
+        }
     } else if let Some(entry) = entry {
         let complete = entry
             .copy
@@ -69,7 +125,11 @@ pub fn alert_copy(kind: &str, title: &str, state: &str, facts: &serde_json::Valu
             copy.summary_en = notification_kinds::fill(entry.copy.summary_en, facts);
         }
     }
-    if resolved && copy.summary_zh.is_empty() {
+    if facts["reason"] == "rule_replaced" {
+        copy.summary_zh.push_str("原规则已停用。");
+        copy.summary_en
+            .push_str(" The previous alert rule was retired.");
+    } else if resolved && copy.summary_zh.is_empty() {
         copy.summary_zh = "告警触发条件已解除。".into();
         copy.summary_en = "The alert condition cleared.".into();
     }
@@ -160,11 +220,11 @@ impl ComposedNotice {
             summary_en,
         } = alert_copy(kind, raw_title, state, facts);
         let action_zh = registered
-            .filter(|_| state != "resolved" || kind != "ssh_emfile")
+            .filter(|_| state != "resolved" || !matches!(kind, "llm_error_rate" | "ssh_emfile"))
             .and_then(|entry| entry.copy.action_zh)
             .map(str::to_string);
         let action_en = registered
-            .filter(|_| state != "resolved" || kind != "ssh_emfile")
+            .filter(|_| state != "resolved" || !matches!(kind, "llm_error_rate" | "ssh_emfile"))
             .and_then(|entry| entry.copy.action_en)
             .map(str::to_string);
         Self {
@@ -177,7 +237,26 @@ impl ComposedNotice {
             summary_en,
             action_zh,
             action_en,
-            facts: display_facts(facts),
+            facts: if kind == "llm_error_rate" && facts["ruleVersion"] == 2 {
+                let service = &facts["service"];
+                let mut rows = Vec::new();
+                if let Some(rpm) = facts["rpm"].as_f64() {
+                    rows.push(("每分钟到达请求".into(), decimal(rpm)));
+                }
+                for (key, label) in [
+                    ("cancelled", "下游取消"),
+                    ("rejected", "请求拒绝"),
+                    ("pending", "处理中"),
+                    ("unknown", "原因未知"),
+                ] {
+                    if let Some(n) = service[key].as_u64().filter(|n| *n > 0) {
+                        rows.push((label.into(), n.to_string()));
+                    }
+                }
+                rows
+            } else {
+                display_facts(facts)
+            },
             href,
             occurred_at,
             region,
@@ -242,6 +321,9 @@ impl ComposedNotice {
         }
         for (key, value) in &self.facts {
             lines.push(format!("{key}: {value}"));
+        }
+        if !self.href.is_empty() {
+            lines.push(self.href.clone());
         }
         lines.push(self.frame_line());
         lines.join("\n")
@@ -517,6 +599,25 @@ mod tests {
             "japan".into(),
             "router.example.com".into(),
         )
+    }
+
+    #[test]
+    fn legacy_recovery_uses_trigger_facts_and_handles_expired_history() {
+        let old = alert_copy(
+            "llm_error_rate",
+            "",
+            "resolved",
+            &json!({"reason":"condition_cleared","trigger":{"errorRate":0.125,"rpm":3.2}}),
+        );
+        assert!(old.summary_zh.contains("12.5%"));
+        assert!(old.summary_en.contains("3.2"));
+        let expired = alert_copy(
+            "llm_error_rate",
+            "",
+            "resolved",
+            &json!({"reason":"condition_cleared"}),
+        );
+        assert_eq!(expired.summary_zh, "告警触发条件已解除。");
     }
 
     #[test]

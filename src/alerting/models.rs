@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 pub struct MetricsSample {
+    pub snapshot: Option<crate::metrics::models::LlmMetricsSnapshot>,
     pub interval: u64,
     pub fd_usage_percent: Option<f64>,
     pub has_previous_process_sample: bool,
@@ -78,6 +79,8 @@ pub struct AlertChannelPolicy {
 #[serde(rename_all = "camelCase")]
 pub struct AlertIncident {
     pub copy: crate::notification_compose::AlertCopy,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trigger_copy: Option<crate::notification_compose::AlertCopy>,
     pub id: String,
     pub fingerprint: String,
     pub scope: String,

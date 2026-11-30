@@ -424,7 +424,11 @@ impl AlertingService {
                 &delivery.channel,
                 &delivery.payload_text,
                 &delivery.id,
-                &format!("{}/settings/", self.dashboard_url.trim_end_matches('/')),
+                &format!(
+                    "{}/metrics/?tab=alerts&incident={}",
+                    self.dashboard_url.trim_end_matches('/'),
+                    delivery.incident_id
+                ),
             )
             .await;
             let result = match send_result {

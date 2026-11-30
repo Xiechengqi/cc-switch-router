@@ -129,16 +129,16 @@ export function TopConsumersTable({ top }: { top: LlmTopResponse | null }) {
             t("metrics.header.key"),
             t("metrics.header.requests"),
             t("metrics.header.tokens"),
-            t("metrics.header.errors"),
-            t("metrics.header.errorRate"),
+            t("metrics.llm.serviceFailures"),
+            t("metrics.llm.serviceRate"),
             t("metrics.header.p95"),
           ]}
           rows={(top?.items || []).map((item) => [
             item.key,
             formatNumber(item.requests),
             compactTokens(item.totalTokens),
-            formatNumber(item.errors),
-            percent(item.errorRate * 100),
+            item.service ? formatNumber(item.service.failed) : "—",
+            item.service ? (item.service.errorRate == null ? t("metrics.llm.noSamples") : percent(item.service.errorRate * 100)) : "—",
             item.p95LatencyMs ? `${item.p95LatencyMs}ms` : "-",
           ])}
         />

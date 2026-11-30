@@ -28,6 +28,7 @@ import {
   getAlertingOverview,
   getLlmMetricsFailover,
   getLlmMetricsTop,
+  getLlmSnapshot,
   getMetricEvents,
   getMetricsHostInfo,
   getMetricsSeries,
@@ -40,6 +41,7 @@ import type {
   HostMetricsInfo,
   AlertingOverview,
   LlmReliabilityResponse,
+  LlmMetricsSnapshot,
   LlmTopResponse,
   MetricEvent,
   MetricsSeriesResponse,
@@ -94,7 +96,8 @@ export function MetricsPage() {
   const { locale, t } = useLocaleText();
   const [activeTab, setActiveTab] = React.useState<MetricsTab>("overview");
   React.useEffect(() => {
-    if (new URLSearchParams(window.location.search).get("tab") === "alerts") setActiveTab("alerts");
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("tab") === "alerts") { setActiveTab("alerts"); setFocusedIncident(params.get("incident")); }
   }, []);
   const [range, setRange] = React.useState("1h");
   const [autoRefresh, setAutoRefresh] = React.useState(true);
@@ -102,6 +105,8 @@ export function MetricsPage() {
   const [series, setSeries] = React.useState<MetricsSeriesResponse | null>(null);
   const [hostInfo, setHostInfo] = React.useState<HostMetricsInfo | null>(null);
   const [events, setEvents] = React.useState<MetricEvent[]>([]);
+  const [rangeLlm, setRangeLlm] = React.useState<LlmMetricsSnapshot | null>(null);
+  const [focusedIncident, setFocusedIncident] = React.useState<string | null>(null);
   const [top, setTop] = React.useState<LlmTopResponse | null>(null);
   const [failover, setFailover] = React.useState<LlmReliabilityResponse | null>(null);
   const [sharePerformance, setSharePerformance] = React.useState<LlmTopResponse | null>(null);
@@ -114,8 +119,10 @@ export function MetricsPage() {
   const [banner, setBanner] = React.useState("");
 
   const isAdmin = !!session?.isAdmin;
+  const latestLoad = React.useRef(0);
 
   const load = React.useCallback(async (silent = false) => {
+    const request = ++latestLoad.current;
     if (!isAdmin) return;
     if (!silent) {
       setBusy((value) => value || "load");
@@ -128,7 +135,7 @@ export function MetricsPage() {
       const wantTop = activeTab === "llm";
       const wantAlerting = activeTab === "alerts";
       const wantShareControl = activeTab === "router";
-      const [nextSnapshot, nextSeries, nextInfo, nextEvents, nextTop, nextFailover, nextSharePerformance, nextAlerting, nextShareControl] = await Promise.all([
+      const [nextSnapshot, nextSeries, nextInfo, nextEvents, nextTop, nextFailover, nextSharePerformance, nextAlerting, nextShareControl, nextRangeLlm] = await Promise.all([
         getMetricsSnapshot(),
         wantSeries ? getMetricsSeries(range) : Promise.resolve(null),
         wantInfo ? getMetricsHostInfo() : Promise.resolve(null),
@@ -136,28 +143,32 @@ export function MetricsPage() {
         wantTop ? getLlmMetricsTop(range, "tokens") : Promise.resolve(null),
         wantTop ? getLlmMetricsFailover(range, 10) : Promise.resolve(null),
         wantTop ? getLlmMetricsTop(range, "share-performance", 50) : Promise.resolve(null),
-        wantAlerting ? getAlertingOverview(200) : Promise.resolve(null),
+        wantAlerting ? getAlertingOverview(200, focusedIncident) : Promise.resolve(null),
         wantShareControl ? getShareControlDeadLetters() : Promise.resolve(null),
+        wantTop ? getLlmSnapshot(range) : Promise.resolve(null),
       ]);
+      if (request !== latestLoad.current) return;
       setSnapshot(nextSnapshot);
       if (nextSeries) setSeries(nextSeries);
       if (nextInfo) setHostInfo(nextInfo);
       if (nextEvents) setEvents(nextEvents);
       if (nextTop) setTop(nextTop);
+      setRangeLlm(nextRangeLlm);
       if (nextFailover) setFailover(nextFailover);
       if (nextSharePerformance) setSharePerformance(nextSharePerformance);
       if (nextAlerting) setAlerting(nextAlerting);
       if (nextShareControl) setShareControl(nextShareControl);
     } catch (err) {
+      if (request !== latestLoad.current) return;
       const message = err instanceof Error ? err.message : String(err);
       if (/login required/i.test(message)) {
         await refreshAuth().catch(() => undefined);
       }
       setError(message);
     } finally {
-      if (!silent) setBusy("");
+      if (request === latestLoad.current) setBusy((value) => value === "load" ? "" : value);
     }
-  }, [isAdmin, range, activeTab, refreshAuth]);
+  }, [isAdmin, range, activeTab, refreshAuth, focusedIncident]);
 
   const requeueShareControl = React.useCallback(async (operationId: string) => {
     if (shareControlBusy) return;
@@ -317,8 +328,8 @@ export function MetricsPage() {
           {activeTab === "host" ? <HostTab snapshot={snapshot} series={series} hostInfo={hostInfo} state={chartState} /> : null}
           {activeTab === "router" ? <RouterTab snapshot={snapshot} series={series} state={chartState} shareControl={shareControl} shareControlBusy={shareControlBusy} onRequeueShareControl={requeueShareControl} onLoadMoreShareControl={loadMoreShareControl} /> : null}
           {activeTab === "clients" ? <ClientsTab clients={snapshot?.clients} series={series} state={chartState} /> : null}
-          {activeTab === "llm" ? <LlmTab snapshot={snapshot} series={series} top={top} failover={failover} sharePerformance={sharePerformance} state={chartState} /> : null}
-          {activeTab === "alerts" ? <AlertsTab overview={alerting} onReload={() => load(true)} /> : null}
+          {activeTab === "llm" ? <LlmTab llm={rangeLlm} series={series} top={top} failover={failover} sharePerformance={sharePerformance} state={chartState} /> : null}
+          {activeTab === "alerts" ? <AlertsTab focusedId={focusedIncident} overview={alerting} onReload={() => load(true)} /> : null}
           {activeTab === "events" ? <EventsTab events={alertEvents} /> : null}
         </>
       )}
@@ -451,9 +462,9 @@ function OverviewTab({
         <MetricKpiCard
           label={t("metrics.kpi.llmRpmTpm")}
           value={`${fixed(llm?.rpm)} / ${compactTokens(llm?.tpm)}`}
-          detail={t("metrics.detail.error", { value: percent((llm?.errorRate || 0) * 100) })}
+          detail={t("metrics.llm.serviceRate") + " · " + (llm?.service ? (llm.service.errorRate == null ? t("metrics.llm.noSamples") : percent(llm.service.errorRate * 100)) : "—")}
           icon={<BrainCircuit />}
-          tone={(llm?.errorRate || 0) > 0.1 ? "warning" : "default"}
+          tone={serviceRateTone(llm?.service)}
           spark={llmPts.map((p) => p.rpm)}
         />
       </KpiGrid>
@@ -711,15 +722,22 @@ function RouterTab({
   );
 }
 
+function serviceRateTone(service?: LlmMetricsSnapshot["service"]) {
+  if (!service || service.errorRate == null) return "default";
+  if (service.failed >= 5 && service.errorRate >= 0.25) return "critical";
+  if (service.failed >= 3 && service.errorRate >= 0.10) return "warning";
+  return "default";
+}
+
 function LlmTab({
-  snapshot,
+  llm,
   series,
   top,
   failover,
   sharePerformance,
   state,
 }: {
-  snapshot: MetricsSnapshot | null;
+  llm: LlmMetricsSnapshot | null;
   series: MetricsSeriesResponse | null;
   top: LlmTopResponse | null;
   failover: LlmReliabilityResponse | null;
@@ -727,7 +745,6 @@ function LlmTab({
   state: ChartState;
 }) {
   const { t } = useLocaleText();
-  const llm = snapshot?.llm;
   const llmPts = series?.llm || [];
   const failoverPct = llm?.failoverSuccessRate != null ? llm.failoverSuccessRate * 100 : null;
   const cachePct = llm?.cacheHitRate != null ? llm.cacheHitRate * 100 : null;
@@ -777,12 +794,14 @@ function LlmTab({
           icon={<Gauge />}
         />
         <MetricKpiCard
-          label={t("metrics.kpi.errorRate")}
-          value={percent((llm?.errorRate || 0) * 100)}
-          detail={t("metrics.detail.rateLimitPerMin", { value: fixed(llm?.rateLimitPerMinute) })}
+          label={t("metrics.llm.serviceRate")}
+          value={llm?.service ? (llm.service.errorRate == null ? t("metrics.llm.noSamples") : percent(llm.service.errorRate * 100)) : "—"}
+          detail={llm?.service ? t("metrics.llm.serviceCounts", {
+            failed: llm.service.failed, cancelled: llm.service.cancelled, rejected: llm.service.rejected,
+            pending: llm.service.pending, unknown: llm.service.unknown, eligible: llm.service.succeeded + llm.service.failed,
+          }) : undefined}
           icon={<AlertTriangle />}
-          tone={(llm?.errorRate || 0) > 0.1 ? "warning" : "default"}
-          spark={llmPts.map((p) => p.errorRate * 100)}
+          tone={serviceRateTone(llm?.service)}
         />
         <MetricKpiCard
           label={t("metrics.kpi.failover")}
@@ -796,16 +815,37 @@ function LlmTab({
       </KpiGrid>
       <div className="grid gap-5 xl:grid-cols-2">
         <ResourceTrendChart
+          title={t("metrics.llm.serviceRate")}
+          state={state}
+          unit="%"
+          zeroIsData
+          series={[{ label: t("metrics.llm.serviceRate"), color: "#EF4444",
+            values: llmPts.map((p) => p.service?.errorRate == null ? null : p.service.errorRate * 100) }]}
+          timestamps={llmPts.map((p) => p.timestamp)}
+        />
+        <ResourceTrendChart
+          title={t("metrics.llm.outcomeCounts")}
+          maxMode="auto"
+          state={state}
+          series={[
+            { label: t("metrics.llm.serviceFailures"), color: "#EF4444", values: llmPts.map((p) => p.service?.failed) },
+            { label: t("metrics.llm.downstreamCancelled"), color: "#64748B", values: llmPts.map((p) => p.service?.cancelled) },
+            { label: t("metrics.llm.policyRejected"), color: "#9333EA", values: llmPts.map((p) => p.service?.rejected) },
+            { label: t("metrics.llm.unknown"), color: "#2563EB", values: llmPts.map((p) => p.service?.unknown) },
+          ]}
+          zeroIsData
+          timestamps={llmPts.map((p) => p.timestamp)}
+        />
+        <ResourceTrendChart
           title={t("metrics.chart.requestErrorTrend")}
           maxMode="auto"
           state={state}
           series={[
-            { label: "RPM", color: "#06B6D4", values: series?.llm.map((p) => p.rpm) || [] },
-            { label: t("metrics.series.rateLimited"), color: "#F59E0B", values: series?.llm.map((p) => p.rateLimited) || [] },
-            { label: t("metrics.series.concurrencyLimited"), color: "#0F766E", values: series?.llm.map((p) => p.concurrencyLimited) || [] },
-            { label: "Error %", color: "#EF4444", values: series?.llm.map((p) => p.errorRate * 100) || [] },
+            { label: "RPM", color: "#06B6D4", values: llmPts.map((p) => p.rpm) },
+            { label: t("metrics.series.rateLimited"), color: "#F59E0B", values: llmPts.map((p) => p.rateLimited) },
+            { label: t("metrics.series.concurrencyLimited"), color: "#0F766E", values: llmPts.map((p) => p.concurrencyLimited) },
           ]}
-          timestamps={series?.llm.map((p) => p.timestamp) || []}
+          timestamps={llmPts.map((p) => p.timestamp)}
         />
         <ResourceTrendChart
           title={t("metrics.chart.tokenTrend")}

@@ -3694,6 +3694,7 @@ impl AppStore {
                 "marketTrialV1".into(),
                 "usdEquivalentQuotaV1".into(),
                 "cacheCreationTtlV1".into(),
+                "shareServiceTerminalV1".into(),
                 "valuePricingKnownRevisionV1".into(),
                 "valuePricingActivationV1".into(),
                 "resourceValueQuotaV2".into(),
@@ -8865,7 +8866,7 @@ impl AppStore {
                         request_kind, operation, parent_request_id, error_message, media_task_id, media_status,
                         video_duration_seconds, video_resolution, video_aspect_ratio,
                         cache_usage_observed, usage_estimated,
-                        started_at_ms, quota_source_ref, quota_source_epoch, quota_bucket_id, cache_creation_5m_tokens, cache_creation_1h_tokens
+                        started_at_ms, quota_source_ref, quota_source_epoch, quota_bucket_id, cache_creation_5m_tokens, cache_creation_1h_tokens, service_terminal_json
                  FROM share_request_logs
                  WHERE share_id = ?1
                    AND COALESCE(is_health_check, 0) = 0
@@ -12720,6 +12721,32 @@ impl AppStore {
                 return Err(AppError::Unauthorized(
                     "only share installation can sync request logs".into(),
                 ));
+            }
+            // A malformed optional extension must not block the signed usage batch.
+            log.service_terminal = log.service_terminal.take().filter(|t| {
+                log.usage_state != "pending"
+                    && t.completed_at_ms > 0
+                    && t.completed_at_ms
+                        >= log
+                            .started_at_ms
+                            .unwrap_or_else(|| log.created_at.saturating_mul(1000))
+                    && matches!(
+                        t.outcome.as_str(),
+                        "success"
+                            | "timeout"
+                            | "interrupted"
+                            | "client_error"
+                            | "rate_limited"
+                            | "upstream_error"
+                            | "internal_error"
+                    )
+            });
+            if let Some(terminal) = &mut log.service_terminal {
+                terminal.failure_kind = terminal.failure_kind.take().filter(|s| {
+                    !s.is_empty()
+                        && s.len() <= 96
+                        && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+                });
             }
             if let Some((user_country, user_country_iso3, user_email)) =
                 live_request_context_by_id.get(&log.request_id)
@@ -18291,8 +18318,8 @@ fn upsert_share_request_log_tx(
             is_streaming, session_id, user_country, user_country_iso3, user_email, is_health_check, created_at,
             request_kind, operation, parent_request_id, error_message, media_task_id, media_status,
             video_duration_seconds, video_resolution, video_aspect_ratio,
-            cache_creation_5m_tokens, cache_creation_1h_tokens
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41, ?42, ?43, ?44, ?45, ?46, ?47, ?48, ?49)
+            cache_creation_5m_tokens, cache_creation_1h_tokens, service_terminal_json
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41, ?42, ?43, ?44, ?45, ?46, ?47, ?48, ?49, ?50)
         ON CONFLICT(request_id) DO UPDATE SET
             installation_id = excluded.installation_id,
             share_id = excluded.share_id,
@@ -18341,8 +18368,14 @@ fn upsert_share_request_log_tx(
             , video_resolution = COALESCE(excluded.video_resolution, share_request_logs.video_resolution)
             , video_aspect_ratio = COALESCE(excluded.video_aspect_ratio, share_request_logs.video_aspect_ratio)
             , cache_creation_5m_tokens = excluded.cache_creation_5m_tokens
-            , cache_creation_1h_tokens = excluded.cache_creation_1h_tokens
-        WHERE excluded.usage_revision >= share_request_logs.usage_revision",
+            , cache_creation_1h_tokens = excluded.cache_creation_1h_tokens,
+              service_terminal_json = CASE
+                  WHEN excluded.service_terminal_json IS NOT NULL THEN excluded.service_terminal_json
+                  WHEN excluded.status_code = share_request_logs.status_code
+                   AND excluded.stream_status IS share_request_logs.stream_status THEN share_request_logs.service_terminal_json
+                  ELSE NULL END
+        WHERE excluded.usage_revision >= share_request_logs.usage_revision
+          AND (share_request_logs.service_terminal_json IS NULL OR excluded.usage_state != 'pending')",
         params![
             log.request_id,
             installation_id,
@@ -18393,6 +18426,7 @@ fn upsert_share_request_log_tx(
             log.video_aspect_ratio,
             cache_creation_5m_tokens.map(i64::from),
             cache_creation_1h_tokens.map(i64::from),
+            log.service_terminal.as_ref().map(serde_json::to_string).transpose().map_err(|e| AppError::Internal(e.to_string()))?,
         ],
     )
     .map_err(|e| AppError::Internal(format!("upsert share request log failed: {e}")))?;
@@ -22377,6 +22411,7 @@ mod token_period_window_tests {
                 cache_creation_tokens: 25,
                 cache_creation_5m_tokens: None,
                 cache_creation_1h_tokens: None,
+                service_terminal: None,
                 cache_usage_observed: true,
                 usage_estimated: false,
                 quota_tokens: Some(quota_tokens),
@@ -25895,7 +25930,7 @@ fn list_global_recent_share_request_logs(
                     request_kind, operation, parent_request_id, error_message, media_task_id, media_status,
                     video_duration_seconds, video_resolution, video_aspect_ratio,
                     cache_usage_observed, usage_estimated,
-                    started_at_ms, quota_source_ref, quota_source_epoch, quota_bucket_id, cache_creation_5m_tokens, cache_creation_1h_tokens
+                    started_at_ms, quota_source_ref, quota_source_epoch, quota_bucket_id, cache_creation_5m_tokens, cache_creation_1h_tokens, service_terminal_json
              FROM share_request_logs
              WHERE COALESCE(is_health_check, 0) = 0
              ORDER BY created_at DESC, request_id DESC
@@ -25924,7 +25959,7 @@ fn list_recent_share_request_logs(
                     request_kind, operation, parent_request_id, error_message, media_task_id, media_status,
                     video_duration_seconds, video_resolution, video_aspect_ratio,
                     cache_usage_observed, usage_estimated,
-                    started_at_ms, quota_source_ref, quota_source_epoch, quota_bucket_id, cache_creation_5m_tokens, cache_creation_1h_tokens
+                    started_at_ms, quota_source_ref, quota_source_epoch, quota_bucket_id, cache_creation_5m_tokens, cache_creation_1h_tokens, service_terminal_json
              FROM (
                  SELECT request_id, share_id, share_name, provider_id, provider_name, app_type, model,
                         request_model, request_agent, requested_model, actual_model, actual_model_source,
@@ -25936,7 +25971,7 @@ fn list_recent_share_request_logs(
                         request_kind, operation, parent_request_id, error_message, media_task_id, media_status,
                         video_duration_seconds, video_resolution, video_aspect_ratio,
                         cache_usage_observed, usage_estimated,
-                        started_at_ms, quota_source_ref, quota_source_epoch, quota_bucket_id, cache_creation_5m_tokens, cache_creation_1h_tokens,
+                        started_at_ms, quota_source_ref, quota_source_epoch, quota_bucket_id, cache_creation_5m_tokens, cache_creation_1h_tokens, service_terminal_json,
                         ROW_NUMBER() OVER (
                             PARTITION BY share_id
                             ORDER BY created_at DESC, request_id DESC
@@ -26026,6 +26061,17 @@ fn map_share_request_log_row(row: &crate::db::Row<'_>) -> crate::db::Result<Shar
         cache_usage_observed: row.get::<_, i64>(44)? != 0,
         cache_creation_5m_tokens: row.get::<_, Option<i64>>(50)?.map(|v| v as u32),
         cache_creation_1h_tokens: row.get::<_, Option<i64>>(51)?.map(|v| v as u32),
+        service_terminal: row
+            .get::<_, Option<String>>(52)?
+            .map(|raw| serde_json::from_str(&raw))
+            .transpose()
+            .map_err(|err| {
+                crate::db::Error::FromSqlConversionFailure(
+                    52,
+                    crate::db::types::Type::Text,
+                    Box::new(err),
+                )
+            })?,
         usage_estimated: row.get::<_, i64>(45)? != 0,
     })
 }
@@ -37082,6 +37128,7 @@ pub(crate) mod tests {
             cache_creation_tokens: 0,
             cache_creation_5m_tokens: None,
             cache_creation_1h_tokens: None,
+            service_terminal: None,
             cache_usage_observed: true,
             usage_estimated: false,
             quota_tokens: None,
@@ -53497,6 +53544,7 @@ pub(crate) mod tests {
                     cache_creation_tokens: 0,
                     cache_creation_5m_tokens: None,
                     cache_creation_1h_tokens: None,
+                    service_terminal: None,
                     cache_usage_observed: true,
                     usage_estimated: false,
                     quota_tokens: None,
@@ -53688,6 +53736,7 @@ pub(crate) mod tests {
             cache_creation_tokens: 0,
             cache_creation_5m_tokens: None,
             cache_creation_1h_tokens: None,
+            service_terminal: None,
             cache_usage_observed: true,
             usage_estimated: false,
             quota_tokens: Some(30),

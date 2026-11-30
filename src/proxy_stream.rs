@@ -79,6 +79,7 @@ impl ProxyStreamProtocol {
 pub(crate) struct ProxyStreamObservation {
     pub(crate) meaningful_progress: bool,
     pub(crate) terminal_chunk_end: Option<usize>,
+    pub(crate) terminal_status: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -133,6 +134,7 @@ impl ProxyStreamDetector {
             let parsed = parse_event(self.protocol, &event);
             observation.meaningful_progress |= parsed.meaningful;
             if parsed.terminal {
+                observation.terminal_status = parsed.status;
                 observation.terminal_chunk_end = Some(
                     consumed
                         .saturating_add(boundary_end)
@@ -160,6 +162,7 @@ impl ProxyStreamDetector {
 struct ParsedEvent {
     meaningful: bool,
     terminal: bool,
+    status: Option<&'static str>,
 }
 
 fn parse_event(protocol: ProxyStreamProtocol, event: &[u8]) -> ParsedEvent {
@@ -167,6 +170,7 @@ fn parse_event(protocol: ProxyStreamProtocol, event: &[u8]) -> ParsedEvent {
         return ParsedEvent {
             meaningful: event.iter().any(|byte| !byte.is_ascii_whitespace()),
             terminal: false,
+            status: None,
         };
     };
     let mut declared_event = None;
@@ -207,7 +211,77 @@ fn parse_event(protocol: ProxyStreamProtocol, event: &[u8]) -> ParsedEvent {
     ParsedEvent {
         meaningful,
         terminal,
+        status: terminal.then(|| terminal_status(declared_event, payload.as_deref())),
     }
+}
+
+fn terminal_status(declared: Option<&str>, payload: Option<&str>) -> &'static str {
+    let value = payload.and_then(|data| serde_json::from_str::<Value>(data).ok());
+    let value = value.as_ref().unwrap_or(&Value::Null);
+    let event = value
+        .get("type")
+        .and_then(Value::as_str)
+        .or(declared)
+        .unwrap_or("");
+    if value
+        .pointer("/promptFeedback/blockReason")
+        .or_else(|| value.pointer("/response/promptFeedback/blockReason"))
+        .or_else(|| value.pointer("/prompt_feedback/block_reason"))
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.trim().is_empty())
+    {
+        return "client_error";
+    }
+    let status = value
+        .pointer("/response/status")
+        .or_else(|| value.get("status"))
+        .and_then(Value::as_str);
+    let error = value
+        .pointer("/response/error")
+        .or_else(|| value.get("error"))
+        .filter(|e| !e.is_null());
+    if event == "error" || event.ends_with(".failed") || status == Some("failed") || error.is_some()
+    {
+        let details = error.unwrap_or(value);
+        let input_rejected = ["code", "type", "status"]
+            .iter()
+            .filter_map(|k| details.get(*k)?.as_str())
+            .any(|s| {
+                matches!(
+                    s,
+                    "invalid_request_error"
+                        | "invalid_request"
+                        | "invalid_argument"
+                        | "INVALID_ARGUMENT"
+                        | "context_length_exceeded"
+                        | "invalid_prompt"
+                        | "content_policy_violation"
+                        | "safety_violation"
+                        | "cc_switch_invalid_request"
+                        | "value_quota_exhausted"
+                        | "value_quota_busy"
+                        | "cc_switch_user_concurrency_limit_exceeded"
+                        | "cc_switch_share_concurrency_limit_exceeded"
+                        | "cc_switch_provider_account_concurrency_limit_exceeded"
+                        | "cc_switch_free_share_ip_concurrency_limit_exceeded"
+                        | "cc_switch_image_concurrency_limit_exceeded"
+                )
+            });
+        if input_rejected {
+            return "client_error";
+        }
+        return "upstream_error";
+    }
+    if event.ends_with("cancelled")
+        || event.ends_with("canceled")
+        || matches!(status, Some("cancelled" | "canceled"))
+    {
+        return "cancelled";
+    }
+    if event.ends_with("incomplete") || status == Some("incomplete") {
+        return "incomplete";
+    }
+    "completed"
 }
 
 fn is_keepalive_name(value: &str) -> bool {
@@ -567,6 +641,40 @@ mod tests {
             "/v1/models",
         ] {
             assert_eq!(ProxyStreamProtocol::from_path(path), None, "path={path}");
+        }
+    }
+
+    #[test]
+    fn terminal_observations_distinguish_failure_cancel_and_success_with_http_200() {
+        for (frame, status) in [
+            (
+                "event: response.failed\ndata: {\"response\":{\"status\":\"failed\"}}\n\n",
+                "upstream_error",
+            ),
+            (
+                "event: error\ndata: {\"error\":{\"type\":\"invalid_request_error\"}}\n\n",
+                "client_error",
+            ),
+            (
+                "event: error\ndata: {\"type\":\"error\",\"code\":\"context_length_exceeded\"}\n\n",
+                "client_error",
+            ),
+            (
+                "event: response.failed\ndata: {\"response\":{\"error\":{\"code\":\"content_policy_violation\"}}}\n\n",
+                "client_error",
+            ),
+            ("event: response.cancelled\ndata: {}\n\n", "cancelled"),
+            ("event: response.incomplete\ndata: {}\n\n", "incomplete"),
+            ("event: response.completed\ndata: {}\n\n", "completed"),
+        ] {
+            let mut detector = ProxyStreamDetector::new(ProxyStreamProtocol::OpenAiResponses);
+            assert_eq!(
+                detector
+                    .push(&Bytes::from_static(frame.as_bytes()))
+                    .unwrap()
+                    .terminal_status,
+                Some(status)
+            );
         }
     }
 

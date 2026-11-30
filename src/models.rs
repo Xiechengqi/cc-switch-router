@@ -2032,6 +2032,15 @@ pub struct ShareSyncOperation {
     pub share: Option<ShareDescriptor>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShareServiceTerminal {
+    pub outcome: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure_kind: Option<String>,
+    pub completed_at_ms: i64,
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ShareRequestLogEntry {
@@ -2123,6 +2132,8 @@ pub struct ShareRequestLogEntry {
     pub created_at: i64,
     #[serde(default)]
     pub is_health_check: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_terminal: Option<ShareServiceTerminal>,
 }
 
 fn default_request_kind() -> String {

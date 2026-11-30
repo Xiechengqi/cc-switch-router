@@ -85,7 +85,7 @@ export function MetricKpiCard({
             <p className={`mt-1 truncate font-semibold ${emphasize ? "text-2xl text-foreground" : "text-lg"}`}>
               {value}
             </p>
-            <p className="mt-1 truncate text-xs text-muted-foreground">{detail}</p>
+            <p className="mt-1 break-words text-xs text-muted-foreground">{detail}</p>
           </div>
           <div className="rounded-lg bg-muted p-2.5 text-muted-foreground transition-transform duration-200 group-hover:scale-110 [&>svg]:h-5 [&>svg]:w-5">
             {icon}
@@ -348,8 +348,8 @@ export function LiveSummaryStrip({ snapshot }: { snapshot: MetricsSnapshot | nul
     [t("metrics.kpi.rpm"), fixed(llm?.rpm), t("metrics.detail.requestsPerMin")],
     [t("metrics.kpi.tpm"), compactTokens(llm?.tpm), t("metrics.live.tokensPerMin")],
     [
-      t("metrics.kpi.errorRate"),
-      percent((llm?.errorRate || 0) * 100),
+      t("metrics.llm.serviceRate"),
+      llm?.service?.errorRate == null ? t("metrics.llm.noSamples") : percent(llm.service.errorRate * 100),
       t("metrics.live.last5m"),
     ],
     [

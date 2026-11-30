@@ -194,6 +194,7 @@ pub struct ClientMetricsItem {
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LlmMetricsSnapshot {
+    pub service: ServiceWindow,
     pub rpm: f64,
     pub tpm: f64,
     pub input_tpm: f64,
@@ -286,6 +287,7 @@ pub struct ClientMetricsPoint {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LlmMetricsPoint {
+    pub service: ServiceWindow,
     pub timestamp: i64,
     pub rpm: f64,
     pub tpm: f64,
@@ -313,6 +315,7 @@ pub struct LlmTopResponse {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LlmTopItem {
+    pub service: ServiceWindow,
     pub key: String,
     pub requests: u64,
     pub total_tokens: u64,
@@ -356,8 +359,70 @@ pub struct LlmSubstitutionItem {
     pub error_rate: f64,
 }
 
+/// Request-specific observations. Only Router-detected failures which caused the
+/// response to end may override a downstream disconnect reported by Server.
+#[derive(Debug, Clone, Default)]
+pub struct ServiceEvidence {
+    pub outcome: Option<String>,
+    pub failure_kind: Option<String>,
+    pub proxy_cause: Option<String>,
+    pub ended_at: Option<i64>,
+}
+
+impl ServiceEvidence {
+    /// Persist only attributable causes; a generic status-derived machine code cannot
+    /// displace a specific cause observed by another reporter for this request.
+    pub fn failure_reason(&self) -> Option<&'static str> {
+        Some(match self.failure_kind.as_deref()? {
+            "cc_switch_user_concurrency_limit_exceeded"
+            | "cc_switch_share_concurrency_limit_exceeded"
+            | "cc_switch_provider_account_concurrency_limit_exceeded"
+            | "cc_switch_image_concurrency_limit_exceeded"
+            | "cc_switch_free_share_ip_concurrency_limit_exceeded"
+            | "quota_exceeded"
+            | "user_quota_exceeded"
+            | "cc_switch_user_quota_exceeded"
+            | "value_quota_exhausted"
+            | "value_quota_busy"
+            | "resource_policy_required"
+            | "cc_switch_user_identity_required" => "policy_rejected",
+            "upstream_auth_rejected" | "upstream_auth_failed" => "upstream_auth",
+            "upstream_rate_limit"
+            | "upstream_rate_limited"
+            | "cc_switch_upstream_rate_limited"
+            | "usage_limit_reached"
+            | "credit_balance_exhausted" => "upstream_limit",
+            "memory_capacity"
+            | "cc_switch_upstream_capacity_shed"
+            | "cc_switch_request_memory_exhausted" => "capacity",
+            "downstream_cancelled" | "client_cancelled" | "request_cancelled" => "cancelled",
+            "cc_switch_invalid_request" | "cc_switch_user_auth_failed" => "client_error",
+            "timeout" | "cc_switch_timeout" => "timeout",
+            "transport_error" => "transport_error",
+            "protocol_error" => "protocol_error",
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServiceWindow {
+    pub succeeded: u64,
+    pub failed: u64,
+    pub cancelled: u64,
+    pub rejected: u64,
+    pub pending: u64,
+    pub unknown: u64,
+    pub error_rate: Option<f64>,
+    pub reasons: std::collections::BTreeMap<String, u64>,
+    pub last_success_at: Option<i64>,
+    pub last_failure_at: Option<i64>,
+}
+
 #[derive(Debug, Clone)]
 pub struct LlmRequestMetric {
+    pub evidence: ServiceEvidence,
     pub timestamp: i64,
     pub request_id: Option<String>,
     pub route_type: String,
@@ -389,8 +454,73 @@ pub struct LlmRequestMetric {
     pub estimated_cost_usd: Option<f64>,
 }
 
+impl LlmRequestMetric {
+    pub fn evidence_rank(&self) -> u8 {
+        if self.evidence.outcome.as_deref() == Some("not_inference") {
+            return 0;
+        }
+        let stream = self.stream_status.as_deref().unwrap_or("");
+        let http = self.http_status.unwrap_or(0);
+        let success_http = http == 0 || (200..300).contains(&http);
+        let ambiguous_http = matches!(http, 401 | 403 | 408 | 409 | 429 | 499);
+        let definite = self.evidence.proxy_cause.is_some()
+            || self.evidence.failure_reason().is_some()
+            || matches!(
+                stream,
+                "client_cancelled"
+                    | "downstream_cancelled"
+                    | "request_cancelled"
+                    | "timeout"
+                    | "protocol_error"
+                    | "transport_error"
+                    | "transport_failure"
+                    | "provider_failed"
+                    | "upstream_error"
+                    | "response.failed"
+                    | "client_error"
+            )
+            || (success_http && matches!(stream, "completed" | "success" | "response.completed"))
+            || matches!(
+                self.evidence.outcome.as_deref(),
+                Some("timeout" | "internal_error" | "upstream_error")
+            )
+            || ((400..600).contains(&http) && !ambiguous_http)
+            || self.error_kind.as_deref() == Some("concurrency_limited");
+        let reported_success = self.route_type == "direct"
+            && success_http
+            && !self.stream_started
+            && self.status == "success"
+            && (stream.is_empty() || stream == "completed")
+            && self.usage_state.is_some()
+            && self.usage_state.as_deref() != Some("pending");
+        if definite || reported_success {
+            if self.evidence.outcome.is_some() {
+                return 4;
+            }
+            return if self.usage_state.is_some() && self.route_type == "direct" {
+                3
+            } else {
+                2
+            };
+        }
+        if self.evidence.outcome.is_some() {
+            return 1;
+        }
+        if self.status == "pending"
+            || self.usage_state.as_deref() == Some("pending")
+            || (self.usage_state.is_none()
+                && stream.is_empty()
+                && self.http_status.is_some_and(|c| c < 400))
+        {
+            return 0;
+        }
+        1
+    }
+}
+
 #[derive(Debug, Deserialize)]
 pub struct MetricsRangeQuery {
+    pub incident: Option<String>,
     pub range: Option<String>,
     pub step: Option<String>,
     #[serde(rename = "groupBy")]

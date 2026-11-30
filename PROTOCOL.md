@@ -637,13 +637,16 @@ Server 通过签名接口 `POST /v1/share-request-logs/batch-sync` 上送同一 
 | `usageState` | `pending`、`observed`、`missing`、`parse_error`、`interrupted` 或媒体终态 `not_applicable` |
 | `streamStatus` | 上游流终态或失败原因，例如 `completed`、`client_cancelled`、`timeout` |
 | `usageRevision` | 同一请求内单调递增的 revision |
+| `serviceTerminal` | 可选的签名终态。含 `outcome`、Unix 毫秒 `completedAtMs`，以及有明确来源时的机器码 `failureKind` |
 | `requestKind` / `operation` | `text|image|video` 及具体入口，例如 `responses`、`image_edit`、`video_status` |
 | `parentRequestId` | 视频状态查询关联创建请求；历史任务可为空 |
 | 媒体字段 | `mediaTaskId`、`mediaStatus`、视频 duration/resolution/aspect ratio 和有界 `errorMessage` |
 
 - `observed` 允许所有 token 字段都为 `0`；这表示上游明确返回零，不能等同于 unknown。
 - `pending`、`missing`、`parse_error` 和 `interrupted` 的数字兼容字段即使为 `0`，Dashboard、ticker、吞吐量和统计采样也不得当作真实零 usage。
-- `share_request_logs` upsert 只接受 `excluded.usage_revision >= share_request_logs.usage_revision`，因此迟到或重放的低 revision pending 不能覆盖更高 revision 终态。
+- `shareServiceTerminalV1` 通过 Router 的 Share capabilities 协商。Server 只在当前 Router 地址和安装身份的能力缓存有效且请求已经结束时附加 `serviceTerminal`。缺少能力时省略整个字段，旧 Router 可以继续验签。上报只携带分类、机器码和完成时间。
+- Router 按 `requestId` 合并代理观测、签名 Share 日志和 Gateway 观测。终态优先于处理中，低版本重放不能覆盖较新的终态。代理亲自中止请求的超时、传输或协议故障会保留，即使 Server 随后记录到下游断开。
+- `share_request_logs` 接受相同或更高的 `usageRevision`，同版本的 pending 重放不会覆盖已有签名终态。
 - 旧 Server 未发送这些字段时，Router 按 `usageState=observed`、`usageRevision=0` 兼容；新 Server 必须发送明确状态。
 - `not_applicable` 不代表 token 为零；Image/Video 卡片不得渲染 token grid。`GET /v1/shares/:id/request-logs?requestKind=text|image|video` 在分页前过滤，并排除 `isHealthCheck=true` 记录。Dashboard 侧边栏以三个 Tab 读取同一接口；Image Tab 可用同一个 canonical `requestId` 关联旧图片结果表中的受控预览 URL。
 - `GET /v1/shares/:id/recent-errors` 是公开只读接口，返回该 Share 最近 3 条已提交 HTTP 状态的非 2xx 快照（文本/图片共用槽位）。响应体按原样保存，截断仅发生在 8192 字节并追加 `...`。Owner/admin 看到完整 caller email；匿名与非 owner 看到 `mask_email` 后的邮箱。本接口不返回请求体、Authorization 或 IP，也不改写 `share_request_logs`。

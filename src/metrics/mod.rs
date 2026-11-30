@@ -262,12 +262,21 @@ impl MetricsRegistry {
                     Some(error.to_string()),
                 ),
             };
-        let llm = self.store.llm_snapshot(5 * 60).await.unwrap_or_default();
+        let llm = self
+            .store
+            .llm_snapshot(5 * 60)
+            .await
+            .map_err(|error| {
+                warn!(%error, "LLM service window unavailable");
+                error
+            })
+            .ok();
+        let empty = LlmMetricsSnapshot::default();
         let conditions = build_alert_conditions(
             &host,
             &router,
             previous_router.as_ref(),
-            &llm,
+            llm.as_ref().unwrap_or(&empty),
             client_metrics_error.as_deref(),
         );
         let (persistence, reconciliation) = run_sample_sinks(
@@ -280,6 +289,7 @@ impl MetricsRegistry {
                     conditions,
                     host.timestamp,
                     crate::alerting::models::MetricsSample {
+                        snapshot: llm,
                         interval: config.metrics.sample_interval_secs,
                         fd_usage_percent: host.process.fd_usage_percent,
                         has_previous_process_sample,
@@ -688,6 +698,10 @@ impl MetricsRegistry {
             let stream_status = log.status.trim().to_ascii_lowercase();
             let status = normalize_llm_status(&stream_status, log.status_code);
             self.record_llm_request(LlmRequestMetric {
+                evidence: models::ServiceEvidence {
+                    failure_kind: Some(stream_status.clone()),
+                    ..Default::default()
+                },
                 timestamp: parse_rfc3339_timestamp(&log.created_at)
                     .unwrap_or_else(|| chrono::Utc::now().timestamp()),
                 request_id: Some(log.request_id.clone()),
@@ -762,6 +776,19 @@ impl MetricsRegistry {
                 "success"
             };
             self.record_llm_request(LlmRequestMetric {
+                evidence: models::ServiceEvidence {
+                    outcome: log.service_terminal.as_ref().map(|t| t.outcome.clone()),
+                    failure_kind: log
+                        .service_terminal
+                        .as_ref()
+                        .and_then(|t| t.failure_kind.clone()),
+                    ended_at: log
+                        .service_terminal
+                        .as_ref()
+                        .map(|t| t.completed_at_ms / 1000)
+                        .filter(|end| *end >= log.created_at),
+                    ..Default::default()
+                },
                 timestamp: log.created_at,
                 request_id: Some(log.request_id.clone()),
                 route_type: "direct".into(),
@@ -1291,23 +1318,6 @@ fn build_alert_conditions(
                 }),
             );
         }
-    }
-    if llm.rpm >= 1.0 && llm.error_rate >= 0.25 {
-        push(
-            "llm_error_rate",
-            "critical",
-            "LLM request error rate",
-            "LLM error rate is critical",
-            serde_json::json!({ "errorRate": llm.error_rate, "rpm": llm.rpm }),
-        );
-    } else if llm.rpm >= 1.0 && llm.error_rate >= 0.10 {
-        push(
-            "llm_error_rate",
-            "warning",
-            "LLM request error rate",
-            "LLM error rate is elevated",
-            serde_json::json!({ "errorRate": llm.error_rate, "rpm": llm.rpm }),
-        );
     }
     if llm.rate_limit_per_minute >= 5.0 {
         push(
