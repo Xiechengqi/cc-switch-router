@@ -700,6 +700,84 @@ pub struct UserModelRouteResolution {
     /// Ordered failover candidates after the primary target. Each carries its
     /// own subdomain so the proxy can advance without another query.
     pub candidates: Vec<RouteCandidate>,
+    /// The layer the matched rule lives in; `None` is the default layer.
+    pub agent_key: Option<crate::agent_detect::AgentKey>,
+    /// The request routed for an Agent layer, but the rule came from the
+    /// default layer (plan §5.2 item 2).
+    pub inherited: bool,
+}
+
+impl UserModelRouteResolution {
+    /// `"agent"` or `"default"`: which layer the matched rule lives in.
+    pub fn matched_layer(&self) -> &'static str {
+        if self.agent_key.is_some() {
+            "agent"
+        } else {
+            "default"
+        }
+    }
+}
+
+/// One rule considered for an Agent's effective rule set (plan §5.4 item 5).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LayerRule {
+    pub id: String,
+    /// `''` for the default layer.
+    pub agent_key: String,
+    pub requested_model: String,
+    pub target_share_id: String,
+}
+
+/// The rules an Agent's requests can reach for one protocol, in the same order
+/// of precedence as the layered resolve SQL: Agent exact, Agent `*`, default
+/// exact, default `*`. The frontend's `inheritedRoutes` mirrors this.
+///
+/// - No Agent, or the layer is disabled: default rules only.
+/// - Strict: Agent rules only.
+/// - The Agent layer has `*`: Agent rules only. That wildcard outranks every
+///   default rule, so none of them is ever reached.
+/// - Otherwise: Agent exact, default exact not shadowed by a same-name Agent
+///   rule, and the default `*`.
+pub(crate) fn effective_layer_rules(
+    rules: Vec<LayerRule>,
+    agent: Option<crate::agent_detect::AgentKey>,
+    enabled: bool,
+    strict: bool,
+) -> Vec<LayerRule> {
+    let key = match agent {
+        Some(agent) if enabled => agent.as_str(),
+        _ => {
+            return rules
+                .into_iter()
+                .filter(|r| r.agent_key.is_empty())
+                .collect();
+        }
+    };
+    let (agent_rules, default_rules): (Vec<_>, Vec<_>) =
+        rules.into_iter().partition(|rule| rule.agent_key == key);
+    let default_rules: Vec<_> = default_rules
+        .into_iter()
+        .filter(|rule| rule.agent_key.is_empty())
+        .collect();
+    if strict
+        || agent_rules
+            .iter()
+            .any(|rule| rule.requested_model == WILDCARD_REQUESTED_MODEL)
+    {
+        return agent_rules;
+    }
+    let shadowed: HashSet<String> = agent_rules
+        .iter()
+        .map(|rule| rule.requested_model.clone())
+        .collect();
+    agent_rules
+        .into_iter()
+        .chain(
+            default_rules
+                .into_iter()
+                .filter(|rule| !shadowed.contains(&rule.requested_model)),
+        )
+        .collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -988,6 +1066,10 @@ pub struct AppStore {
     pub model_route_runtime: Arc<crate::model_route_runtime::ModelRouteRuntime>,
     /// Plan P5-1: bounded per-user record of unified-API route executions.
     pub model_route_traffic: Arc<crate::model_route_traffic::ModelRouteTraffic>,
+    /// Owner detection mode snapshot and process-local detection counters.
+    pub agent_detect: Arc<crate::agent_detect::policy::AgentDetectRuntime>,
+    /// Active capture session snapshot and the channel to its writer.
+    pub agent_audit: Arc<crate::agent_audit::AgentAuditRuntime>,
     database_health: DatabaseHealthHandle,
     database_sync: DatabaseSyncHandle,
     auth_email_send_locks: Arc<Mutex<HashMap<(String, String), Weak<Mutex<()>>>>>,
@@ -1798,6 +1880,13 @@ impl AppStore {
             &boot_notification_template,
             Utc::now(),
         )?;
+        let agent_detect = crate::agent_detect::policy::AgentDetectRuntime::new(
+            crate::agent_detect::policy::policy_tx(&conn)?,
+        );
+        crate::agent_audit::store::expire_sessions(&conn, Utc::now())?;
+        let agent_audit = crate::agent_audit::AgentAuditRuntime::new(
+            crate::agent_audit::store::load_active(&conn)?,
+        );
         let salt = Alphanumeric.sample_string(&mut rand::thread_rng(), 32);
         let database_health = conn.health_handle();
         let database_sync = conn.sync_handle();
@@ -1807,6 +1896,8 @@ impl AppStore {
             route_breakers: Arc::new(crate::route_breaker::RouteBreakerRegistry::new()),
             model_route_runtime: Arc::new(crate::model_route_runtime::ModelRouteRuntime::default()),
             model_route_traffic: Arc::new(crate::model_route_traffic::ModelRouteTraffic::default()),
+            agent_detect: Arc::new(agent_detect),
+            agent_audit: Arc::new(agent_audit),
             database_health,
             database_sync,
             auth_email_send_locks: Arc::new(Mutex::new(HashMap::new())),
@@ -2059,6 +2150,13 @@ impl AppStore {
             .map_err(|error| {
                 AppError::Internal(format!("enable test foreign keys failed: {error}"))
             })?;
+        let agent_detect = crate::agent_detect::policy::AgentDetectRuntime::new(
+            crate::agent_detect::policy::policy_tx(&conn)?,
+        );
+        crate::agent_audit::store::expire_sessions(&conn, Utc::now())?;
+        let agent_audit = crate::agent_audit::AgentAuditRuntime::new(
+            crate::agent_audit::store::load_active(&conn)?,
+        );
         let salt = Alphanumeric.sample_string(&mut rand::thread_rng(), 32);
         let database_health = conn.health_handle();
         let database_sync = conn.sync_handle();
@@ -2068,6 +2166,8 @@ impl AppStore {
             route_breakers: Arc::new(crate::route_breaker::RouteBreakerRegistry::new()),
             model_route_runtime: Arc::new(crate::model_route_runtime::ModelRouteRuntime::default()),
             model_route_traffic: Arc::new(crate::model_route_traffic::ModelRouteTraffic::default()),
+            agent_detect: Arc::new(agent_detect),
+            agent_audit: Arc::new(agent_audit),
             database_health,
             database_sync,
             auth_email_send_locks: Arc::new(Mutex::new(HashMap::new())),
@@ -7889,6 +7989,13 @@ impl AppStore {
         Ok(self.model_route_traffic.snapshot(&user_id, after, instance))
     }
 
+    fn model_routing_agent_context(&self, user_id: &str) -> ModelRoutingAgentContext {
+        ModelRoutingAgentContext {
+            mode: self.agent_detect.mode(),
+            capture_until: self.agent_audit.user_notice(user_id),
+        }
+    }
+
     pub async fn get_user_model_routing(
         &self,
         config: &Config,
@@ -7906,9 +8013,13 @@ impl AppStore {
             &email,
             active_subdomains,
             &self.model_route_runtime,
+            self.model_routing_agent_context(&user.id),
         )
     }
 
+    /// Default-layer replace, kept for the store tests written before Agent
+    /// layers. Production calls [`Self::replace_user_model_routing_layers`].
+    #[cfg(test)]
     pub async fn replace_user_model_routing(
         &self,
         config: &Config,
@@ -7917,10 +8028,36 @@ impl AppStore {
         routes: Vec<UserModelRouteInput>,
         active_subdomains: &HashSet<String>,
     ) -> Result<UserModelRoutingResponse, AppError> {
+        self.replace_user_model_routing_layers(
+            config,
+            current_user_email,
+            expected_revision,
+            routes,
+            None,
+            active_subdomains,
+        )
+        .await
+    }
+
+    /// Replaces the default layer and, when `agent_layers` is present, every
+    /// Agent layer (plan §5.4 item 7). Layers not being replaced keep their
+    /// rules, route ids and breaker state.
+    pub async fn replace_user_model_routing_layers(
+        &self,
+        config: &Config,
+        current_user_email: &str,
+        expected_revision: u64,
+        routes: Vec<UserModelRouteInput>,
+        agent_layers: Option<Vec<crate::models::UserModelRoutingAgentLayerInput>>,
+        active_subdomains: &HashSet<String>,
+    ) -> Result<UserModelRoutingResponse, AppError> {
         let email = normalize_email(current_user_email)?;
         let expected_revision = i64::try_from(expected_revision)
             .map_err(|_| AppError::BadRequest("model routing revision is too large".into()))?;
         let routes = normalize_user_model_routes(routes)?;
+        let agent_layers = agent_layers
+            .map(|layers| normalize_agent_layers(layers, routes.len()))
+            .transpose()?;
         let now = Utc::now();
         let now_text = now.to_rfc3339();
         let conn = self.conn.lock().await;
@@ -7946,17 +8083,70 @@ impl AppStore {
             ));
         }
 
-        let existing = list_user_model_routes(&tx, &user.id)?;
-        let current_routes = existing
+        let replaces_agents = agent_layers.is_some();
+        let replaced = |agent_key: &str| agent_key.is_empty() || replaces_agents;
+        let existing_all = list_user_model_routes(&tx, &user.id)?;
+        let existing_settings = list_user_model_routing_agents(&tx, &user.id)?;
+        // The full post-save state, as (layer, rule) pairs plus layer settings.
+        // Layers not being replaced carry over unchanged.
+        let mut next_rules: Vec<(String, UserModelRouteInput)> = routes
             .iter()
-            .map(|route| UserModelRouteInput {
-                app_type: route.app_type.clone(),
-                requested_model: route.requested_model.clone(),
-                target_share_id: route.target_share_id.clone(),
-                candidates: route.candidates.clone(),
-            })
-            .collect::<Vec<_>>();
-        if current_routes == routes {
+            .cloned()
+            .map(|route| (String::new(), route))
+            .collect();
+        let next_settings: HashMap<String, (bool, bool)> = match &agent_layers {
+            Some(layers) => {
+                for layer in layers {
+                    next_rules.extend(
+                        layer
+                            .routes
+                            .iter()
+                            .cloned()
+                            .map(|route| (layer.agent_key.as_str().to_string(), route)),
+                    );
+                }
+                layers
+                    .iter()
+                    .filter(|layer| !layer.enabled || layer.strict)
+                    .map(|layer| {
+                        (
+                            layer.agent_key.as_str().to_string(),
+                            (layer.enabled, layer.strict),
+                        )
+                    })
+                    .collect()
+            }
+            None => existing_settings.clone(),
+        };
+        let route_input = |route: &UserModelRouteView| UserModelRouteInput {
+            app_type: route.app_type.clone(),
+            requested_model: route.requested_model.clone(),
+            target_share_id: route.target_share_id.clone(),
+            candidates: route.candidates.clone(),
+        };
+        let mut current_replaced: Vec<(String, UserModelRouteInput)> = existing_all
+            .iter()
+            .filter(|route| replaced(&route.agent_key))
+            .map(|route| (route.agent_key.clone(), route_input(route)))
+            .collect();
+        let mut next_replaced = next_rules.clone();
+        current_replaced.sort_by(|a, b| {
+            (&a.0, &a.1.app_type, &a.1.requested_model).cmp(&(
+                &b.0,
+                &b.1.app_type,
+                &b.1.requested_model,
+            ))
+        });
+        next_replaced.sort_by(|a, b| {
+            (&a.0, &a.1.app_type, &a.1.requested_model).cmp(&(
+                &b.0,
+                &b.1.app_type,
+                &b.1.requested_model,
+            ))
+        });
+        // Saved settings only ever hold non-default rows, so map equality is
+        // the same as layer-setting equality.
+        if current_replaced == next_replaced && existing_settings == next_settings {
             tx.commit().map_err(|e| {
                 AppError::Internal(format!("commit unchanged model routing update failed: {e}"))
             })?;
@@ -7967,107 +8157,65 @@ impl AppStore {
                 &email,
                 active_subdomains,
                 &self.model_route_runtime,
+                self.model_routing_agent_context(&user.id),
             );
         }
-        let existing_by_key = existing
+        let carried_rules: Vec<(String, UserModelRouteInput)> = existing_all
+            .iter()
+            .filter(|route| !replaced(&route.agent_key))
+            .map(|route| (route.agent_key.clone(), route_input(route)))
+            .collect();
+        let existing_by_key = existing_all
             .into_iter()
+            .filter(|route| replaced(&route.agent_key))
             .map(|route| {
                 (
-                    (route.app_type.clone(), route.requested_model.clone()),
+                    (
+                        route.agent_key.clone(),
+                        route.app_type.clone(),
+                        route.requested_model.clone(),
+                    ),
                     route,
                 )
             })
             .collect::<HashMap<_, _>>();
 
+        // Only the replaced layers' route ids: Agent layers left alone by a
+        // default-only PUT keep their breaker state and recent results.
         let old_route_ids: HashSet<String> =
             existing_by_key.values().map(|r| r.id.clone()).collect();
         let mut current_breaker_keys = HashSet::new();
 
-        for route in &routes {
+        for (agent_key, route) in &next_rules {
+            let key = (
+                agent_key.clone(),
+                route.app_type.clone(),
+                route.requested_model.clone(),
+            );
             let unchanged_target = existing_by_key
-                .get(&(route.app_type.clone(), route.requested_model.clone()))
+                .get(&key)
                 .is_some_and(|existing| existing.target_share_id == route.target_share_id);
             if !unchanged_target {
-                match inspect_model_route_target(
+                check_model_route_target(
                     &tx,
                     &email,
                     &route.target_share_id,
                     &route.app_type,
-                )? {
-                    ModelRouteTargetAccess::Eligible { .. } => {}
-                    ModelRouteTargetAccess::Missing => {
-                        return Err(model_routing_error(
-                            axum::http::StatusCode::UNPROCESSABLE_ENTITY,
-                            "user_model_route_target_unavailable",
-                            "target Share does not exist",
-                            serde_json::json!({ "targetShareId": route.target_share_id }),
-                        ));
-                    }
-                    ModelRouteTargetAccess::AppUnavailable => {
-                        return Err(model_routing_error(
-                            axum::http::StatusCode::CONFLICT,
-                            "user_model_route_app_unavailable",
-                            "target Share does not support this app",
-                            serde_json::json!({
-                                "targetShareId": route.target_share_id,
-                                "appType": route.app_type,
-                            }),
-                        ));
-                    }
-                    ModelRouteTargetAccess::Unauthorized => {
-                        return Err(model_routing_error(
-                            axum::http::StatusCode::FORBIDDEN,
-                            "user_model_route_unauthorized",
-                            "target Share is not authorized for this user",
-                            serde_json::json!({ "targetShareId": route.target_share_id }),
-                        ));
-                    }
-                }
+                    "target",
+                )?;
             }
             // Keeping the primary must not skip validation of newly added
             // backups. Preserve old unavailable entries, including a primary
             // demoted to a backup, so routes can still be repaired; invocation
             // always rechecks live access.
             for candidate in &route.candidates {
-                if existing_by_key
-                    .get(&(route.app_type.clone(), route.requested_model.clone()))
-                    .is_some_and(|existing| {
-                        existing.target_share_id == *candidate
-                            || existing.candidates.contains(candidate)
-                    })
-                {
+                if existing_by_key.get(&key).is_some_and(|existing| {
+                    existing.target_share_id == *candidate
+                        || existing.candidates.contains(candidate)
+                }) {
                     continue;
                 }
-                match inspect_model_route_target(&tx, &email, candidate, &route.app_type)? {
-                    ModelRouteTargetAccess::Eligible { .. } => {}
-                    ModelRouteTargetAccess::Missing => {
-                        return Err(model_routing_error(
-                            axum::http::StatusCode::UNPROCESSABLE_ENTITY,
-                            "user_model_route_target_unavailable",
-                            "candidate Share does not exist",
-                            serde_json::json!({ "targetShareId": candidate }),
-                        ));
-                    }
-                    ModelRouteTargetAccess::AppUnavailable => {
-                        return Err(model_routing_error(
-                            axum::http::StatusCode::CONFLICT,
-                            "user_model_route_app_unavailable",
-                            "candidate Share does not support this app",
-                            serde_json::json!({
-                                "targetShareId": candidate,
-                                "appType": route.app_type,
-                            }),
-                        ));
-                    }
-                    ModelRouteTargetAccess::Unauthorized => {
-                        return Err(model_routing_error(
-                            axum::http::StatusCode::FORBIDDEN,
-                            "user_model_route_unauthorized",
-                            "candidate Share is not authorized for this user",
-                            serde_json::json!({ "targetShareId": candidate }),
-                        ));
-                    }
-                }
+                check_model_route_target(&tx, &email, candidate, &route.app_type, "candidate")?;
             }
         }
 
@@ -8090,13 +8238,34 @@ impl AppStore {
         .map_err(|e| AppError::Internal(format!("update model routing profile failed: {e}")))?;
 
         tx.execute(
-            "DELETE FROM user_model_routes WHERE user_id = ?1",
-            params![user.id],
+            "DELETE FROM user_model_routes WHERE user_id = ?1 AND (agent_key = '' OR ?2)",
+            params![user.id, replaces_agents],
         )
         .map_err(|e| AppError::Internal(format!("replace model routes failed: {e}")))?;
-        for route in &routes {
-            let existing =
-                existing_by_key.get(&(route.app_type.clone(), route.requested_model.clone()));
+        if replaces_agents {
+            tx.execute(
+                "DELETE FROM user_model_routing_agents WHERE user_id = ?1",
+                params![user.id],
+            )
+            .map_err(|e| AppError::Internal(format!("replace agent layer settings failed: {e}")))?;
+            for (agent_key, (enabled, strict)) in &next_settings {
+                tx.execute(
+                    "INSERT INTO user_model_routing_agents
+                        (user_id, agent_key, enabled, strict, created_at, updated_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+                    params![user.id, agent_key, *enabled, *strict, now_text],
+                )
+                .map_err(|e| {
+                    AppError::Internal(format!("insert agent layer settings failed: {e}"))
+                })?;
+            }
+        }
+        for (agent_key, route) in &next_rules {
+            let existing = existing_by_key.get(&(
+                agent_key.clone(),
+                route.app_type.clone(),
+                route.requested_model.clone(),
+            ));
             let route_id = existing
                 .map(|record| record.id.clone())
                 .unwrap_or_else(|| Uuid::new_v4().to_string());
@@ -8106,11 +8275,13 @@ impl AppStore {
             }
             tx.execute(
                 "INSERT INTO user_model_routes (
-                    id, user_id, app_type, requested_model, target_share_id, created_at, updated_at
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    id, user_id, agent_key, app_type, requested_model, target_share_id,
+                    created_at, updated_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                 params![
                     route_id,
                     user.id,
+                    agent_key,
                     route.app_type,
                     route.requested_model,
                     route.target_share_id,
@@ -8139,8 +8310,8 @@ impl AppStore {
                 .map_err(|e| AppError::Internal(format!("insert route candidate failed: {e}")))?;
             }
         }
-        let routes_json = serde_json::to_string(&routes)
-            .map_err(|e| AppError::Internal(format!("serialize model routes failed: {e}")))?;
+        let routes_json =
+            model_route_event_json(&routes, carried_rules, &next_rules, &next_settings)?;
         tx.execute(
             "INSERT INTO user_model_route_events (id, user_id, revision, action, routes_json, created_at)
              VALUES (?1, ?2, ?3, 'replace', ?4, ?5)",
@@ -8178,6 +8349,7 @@ impl AppStore {
             &email,
             active_subdomains,
             &self.model_route_runtime,
+            self.model_routing_agent_context(&user.id),
         )
     }
 
@@ -8246,6 +8418,9 @@ impl AppStore {
         );
     }
 
+    /// Default-layer resolve, kept for the many store tests written before
+    /// Agent layers. Production paths call [`Self::resolve_agent_model_route`].
+    #[cfg(test)]
     pub async fn resolve_user_model_route(
         &self,
         user_id: &str,
@@ -8253,16 +8428,11 @@ impl AppStore {
         app_type: &str,
         requested_model: &str,
     ) -> Result<Option<UserModelRouteResolution>, AppError> {
-        self.resolve_user_model_route_at_revision(
-            user_id,
-            user_email,
-            app_type,
-            requested_model,
-            None,
-        )
-        .await
+        self.resolve_agent_model_route(user_id, user_email, app_type, requested_model, None, None)
+            .await
     }
 
+    #[cfg(test)]
     pub async fn resolve_user_model_route_at_revision(
         &self,
         user_id: &str,
@@ -8271,22 +8441,38 @@ impl AppStore {
         requested_model: &str,
         expected_revision: Option<u64>,
     ) -> Result<Option<UserModelRouteResolution>, AppError> {
+        self.resolve_agent_model_route(
+            user_id,
+            user_email,
+            app_type,
+            requested_model,
+            None,
+            expected_revision,
+        )
+        .await
+    }
+
+    /// Resolves the rule an inference request hits (plan §5.4).
+    ///
+    /// `agent` is only the Agent that picks the layer: an explicit declaration,
+    /// or a fingerprint in `route` mode. `None` behaves exactly like the
+    /// pre-layer resolver. `Ok(None)` means no rule matched; the caller builds
+    /// the 404 and, for an Agent layer, adds `agentKey` and `strict`.
+    pub async fn resolve_agent_model_route(
+        &self,
+        user_id: &str,
+        user_email: &str,
+        app_type: &str,
+        requested_model: &str,
+        agent: Option<crate::agent_detect::AgentKey>,
+        expected_revision: Option<u64>,
+    ) -> Result<Option<UserModelRouteResolution>, AppError> {
         let email = normalize_email(user_email)?;
         let app_type = normalize_share_app(app_type)?;
         let requested_model = normalize_requested_model(requested_model)?;
         let conn = self.conn.lock().await;
         if let Some(expected) = expected_revision {
-            let revision = conn
-                .query_row(
-                    "SELECT revision FROM user_model_routing_profiles WHERE user_id = ?1",
-                    params![user_id],
-                    |row| row.get::<_, u64>(0),
-                )
-                .optional()
-                .map_err(|error| {
-                    AppError::Internal(format!("read model routing revision failed: {error}"))
-                })?
-                .unwrap_or(0);
+            let revision = read_model_routing_revision(&conn, user_id)?;
             if revision != expected {
                 return Err(model_routing_error(
                     axum::http::StatusCode::CONFLICT,
@@ -8296,107 +8482,86 @@ impl AppStore {
                 ));
             }
         }
-        // One statement covers route selection *and* the target's current Share
-        // state. Every inference request takes the single global connection lock,
-        // so halving the round trips under it halves the serialized work on the
-        // hot path. The target state deliberately is not cached: PROTOCOL.md 9.2
-        // requires re-checking existence, app state and ACL against the current
-        // snapshot on every call, so a revoked grant must stop working at once.
-        //
-        // Fixed two-level precedence: an exact model match wins, otherwise the
-        // user's explicit `*` route for this app. Deterministic selection, not a
-        // fallback — the ORDER BY picks the winner up front, so there is never a
-        // "try then retry" step. Both levels missing still fails closed.
-        //
-        // LEFT JOIN, not an inner join: a route whose Share was deleted must still
-        // surface as a route (503 target unavailable) rather than disappearing
-        // into "not configured" (404) or, worse, sliding onto the wildcard.
-        let matched = conn
-            .query_row(
-                "SELECT r.requested_model,
-                        r.target_share_id,
-                        s.share_id IS NOT NULL,
-                        COALESCE(s.subdomain, ''),
-                        s.owner_email,
-                        COALESCE(s.user_grants_json, '{}'),
-                        COALESCE(s.free_access, 0),
-                        COALESCE(s.enabled_claude, 0),
-                        COALESCE(s.enabled_codex, 0),
-                        COALESCE(s.enabled_gemini, 0),
-                        EXISTS (
-                            SELECT 1 FROM share_bindings b
-                            WHERE b.share_id = r.target_share_id AND b.app_type = ?2
-                        ),
-                        r.id,
-                        COALESCE((SELECT revision FROM user_model_routing_profiles p WHERE p.user_id = r.user_id), 0)
-                 FROM user_model_routes r
-                 LEFT JOIN shares s ON s.share_id = r.target_share_id
-                 WHERE r.user_id = ?1 AND r.app_type = ?2
-                   AND r.requested_model IN (?3, ?4)
-                 ORDER BY CASE r.requested_model WHEN ?4 THEN 1 ELSE 0 END
-                 LIMIT 1",
-                params![user_id, app_type, requested_model, WILDCARD_REQUESTED_MODEL],
-                |row| {
-                    let matched_model = row.get::<_, String>(0)?;
-                    let target_share_id = row.get::<_, String>(1)?;
-                    let target = read_model_route_target(row, 2)?;
-                    Ok((matched_model, target_share_id, target, row.get::<_, String>(11)?, row.get::<_, u64>(12)?))
-                },
-            )
-            .optional()
-            .map_err(|e| AppError::Internal(format!("resolve user model route failed: {e}")))?;
-        let Some((matched_model, target_share_id, target, route_id, revision)) = matched else {
+        let Some(mut resolution) =
+            select_layered_model_route(&conn, user_id, &email, &app_type, &requested_model, agent)?
+        else {
             return Ok(None);
         };
-        // A client asking literally for `*` matches the wildcard row by exact
-        // equality; that is the same target the wildcard would have selected, so
-        // report it as a wildcard hit rather than an exact one.
-        let matched_wildcard = matched_model == WILDCARD_REQUESTED_MODEL;
-        // The primary target is settled above; now load the route's ordered
-        // failover candidates so the proxy can advance without another query.
-        let candidates = load_route_candidates(&conn, &route_id, &email, &app_type)?;
-        let (subdomain, primary_unavailable) =
-            match classify_model_route_target(target, &email, &app_type) {
-                ModelRouteTargetAccess::Eligible { subdomain } => (subdomain, None),
-                ModelRouteTargetAccess::Missing => {
-                    (String::new(), Some(ModelRoutePrimaryUnavailable::Missing))
-                }
-                ModelRouteTargetAccess::AppUnavailable => (
-                    String::new(),
-                    Some(ModelRoutePrimaryUnavailable::AppUnavailable),
-                ),
-                ModelRouteTargetAccess::Unauthorized => (
-                    String::new(),
-                    Some(ModelRoutePrimaryUnavailable::Unauthorized),
-                ),
-            };
-        if !candidates
+        if !resolution
+            .candidates
             .iter()
             .any(|candidate| candidate.unavailable.is_none())
         {
-            if let Some(reason) = primary_unavailable {
-                return Err(reason.error(&target_share_id, &app_type));
+            if let Some(reason) = resolution.primary_unavailable {
+                return Err(reason.error(&resolution.target_share_id, &app_type));
             }
         }
-        Ok(Some(UserModelRouteResolution {
-            observation_generation: self
-                .model_route_runtime
-                .register(user_id, &route_id, revision),
-            user_id: user_id.into(),
-            revision,
-            primary_unavailable,
-            target_share_id,
-            subdomain,
-            matched_wildcard,
-            route_id,
-            candidates,
-        }))
+        resolution.observation_generation =
+            self.model_route_runtime
+                .register(user_id, &resolution.route_id, resolution.revision);
+        Ok(Some(resolution))
+    }
+
+    /// Read-only dry run for `POST /v1/me/model-routing/resolve`: the same
+    /// layered selection as a real request, without the fail-closed error,
+    /// observation registration or any breaker probe. Returns the resolution
+    /// (when a rule matched), the current revision and the layer settings.
+    pub async fn dry_run_agent_model_route(
+        &self,
+        user_email: &str,
+        app_type: &str,
+        requested_model: &str,
+        agent: Option<crate::agent_detect::AgentKey>,
+    ) -> Result<(Option<UserModelRouteResolution>, u64, bool, bool), AppError> {
+        let email = normalize_email(user_email)?;
+        let app_type = normalize_share_app(app_type)?;
+        let requested_model = normalize_requested_model(requested_model)?;
+        let conn = self.conn.lock().await;
+        let Some(user) = get_user_by_email(&conn, &email)? else {
+            return Ok((None, 0, true, false));
+        };
+        let revision = read_model_routing_revision(&conn, &user.id)?;
+        let (enabled, strict) = match agent {
+            Some(agent) => read_agent_layer_settings(&conn, &user.id, agent)?,
+            None => (true, false),
+        };
+        let resolution = select_layered_model_route(
+            &conn,
+            &user.id,
+            &email,
+            &app_type,
+            &requested_model,
+            agent,
+        )?;
+        Ok((resolution, revision, enabled, strict))
+    }
+
+    /// `(enabled, strict)` for one Agent layer. No settings row means enabled
+    /// and non-strict. Read only on the 404 path, never on a hit.
+    pub async fn agent_layer_settings(
+        &self,
+        user_id: &str,
+        agent: crate::agent_detect::AgentKey,
+    ) -> Result<(bool, bool), AppError> {
+        let conn = self.conn.lock().await;
+        read_agent_layer_settings(&conn, user_id, agent)
+    }
+
+    #[cfg(test)]
+    pub async fn resolve_passthrough_model_list_route(
+        &self,
+        user_id: &str,
+        user_email: &str,
+        app_type: &str,
+    ) -> Result<Option<UserModelRouteResolution>, AppError> {
+        self.resolve_agent_passthrough_model_list_route(user_id, user_email, app_type, None)
+            .await
     }
 
     /// Resolves the target of a *pure passthrough* app, if this is one.
     ///
-    /// Returns `Some` only when the user configured exactly one route for this
-    /// app and that route is the `*` wildcard — no exact routes alongside it —
+    /// Returns `Some` only when the effective rule set for this Agent and app
+    /// (plan §5.4 item 5) is exactly one rule, that rule is the `*` wildcard,
     /// and the target passes the same live check the inference path applies.
     /// Under that configuration the unified host is nothing but a forwarding
     /// layer in front of that one Share, so `GET /v1/models` can be forwarded
@@ -8411,50 +8576,24 @@ impl AppStore {
     /// a function of configuration alone. Falling back to synthesis on a
     /// reconnecting tunnel would make one configuration return two semantically
     /// different lists depending on upstream jitter.
-    pub async fn resolve_passthrough_model_list_route(
+    pub async fn resolve_agent_passthrough_model_list_route(
         &self,
         user_id: &str,
         user_email: &str,
         app_type: &str,
+        agent: Option<crate::agent_detect::AgentKey>,
     ) -> Result<Option<UserModelRouteResolution>, AppError> {
         let email = normalize_email(user_email)?;
         let app_type = normalize_share_app(app_type)?;
         let conn = self.conn.lock().await;
-        let matched = conn
-            .query_row(
-                "SELECT r.target_share_id,
-                        s.share_id IS NOT NULL,
-                        COALESCE(s.subdomain, ''),
-                        s.owner_email,
-                        COALESCE(s.user_grants_json, '{}'),
-                        COALESCE(s.free_access, 0),
-                        COALESCE(s.enabled_claude, 0),
-                        COALESCE(s.enabled_codex, 0),
-                        COALESCE(s.enabled_gemini, 0),
-                        EXISTS (
-                            SELECT 1 FROM share_bindings b
-                            WHERE b.share_id = r.target_share_id AND b.app_type = ?2
-                        )
-                 FROM user_model_routes r
-                 LEFT JOIN shares s ON s.share_id = r.target_share_id
-                 WHERE r.user_id = ?1 AND r.app_type = ?2 AND r.requested_model = ?3
-                   AND NOT EXISTS (
-                       SELECT 1 FROM user_model_routes x
-                       WHERE x.user_id = ?1 AND x.app_type = ?2
-                         AND x.requested_model != ?3
-                   )",
-                params![user_id, app_type, WILDCARD_REQUESTED_MODEL],
-                |row| {
-                    let target_share_id = row.get::<_, String>(0)?;
-                    let target = read_model_route_target(row, 1)?;
-                    Ok((target_share_id, target))
-                },
-            )
-            .optional()
-            .map_err(|e| {
-                AppError::Internal(format!("resolve passthrough model list route failed: {e}"))
-            })?;
-        let Some((target_share_id, target)) = matched else {
+        let rules = load_effective_layer_rules(&conn, user_id, &app_type, agent)?;
+        let [rule] = rules.as_slice() else {
+            return Ok(None);
+        };
+        if rule.requested_model != WILDCARD_REQUESTED_MODEL {
+            return Ok(None);
+        }
+        let Some((_, target)) = read_route_target_by_id(&conn, &rule.id, &app_type)? else {
             return Ok(None);
         };
         // A target that fails the live check falls back to synthesis rather than
@@ -8464,50 +8603,48 @@ impl AppStore {
             ModelRouteTargetAccess::Eligible { subdomain } => {
                 // Catalog passthrough uses only the primary; candidates do not
                 // change the selected Share's catalog or its failure response.
-                let route_id: String = conn
-                    .query_row(
-                        "SELECT id FROM user_model_routes
-                         WHERE user_id = ?1 AND app_type = ?2 AND requested_model = ?3",
-                        params![user_id, app_type, WILDCARD_REQUESTED_MODEL],
-                        |row| row.get(0),
-                    )
-                    .map_err(|e| {
-                        AppError::Internal(format!("resolve passthrough route id failed: {e}"))
-                    })?;
-                let candidates = load_route_candidates(&conn, &route_id, &email, &app_type)?;
+                let candidates = load_route_candidates(&conn, &rule.id, &email, &app_type)?;
+                let agent_key = (!rule.agent_key.is_empty())
+                    .then(|| crate::agent_detect::AgentKey::parse(&rule.agent_key))
+                    .flatten();
                 Ok(Some(UserModelRouteResolution {
                     observation_generation: None,
                     user_id: user_id.into(),
-                    revision: conn
-                        .query_row(
-                            "SELECT revision FROM user_model_routing_profiles WHERE user_id = ?1",
-                            params![user_id],
-                            |row| row.get(0),
-                        )
-                        .optional()
-                        .map_err(|e| {
-                            AppError::Internal(format!("read route revision failed: {e}"))
-                        })?
-                        .unwrap_or(0),
+                    revision: read_model_routing_revision(&conn, user_id)?,
                     primary_unavailable: None,
-                    target_share_id,
+                    target_share_id: rule.target_share_id.clone(),
                     subdomain,
                     matched_wildcard: true,
-                    route_id,
+                    route_id: rule.id.clone(),
                     candidates,
+                    inherited: agent.is_some() && agent_key.is_none(),
+                    agent_key,
                 }))
             }
             _ => Ok(None),
         }
     }
 
-    /// Model names to advertise on the unified host for one app.
+    #[cfg(test)]
+    pub async fn list_user_model_names(
+        &self,
+        user_id: &str,
+        user_email: &str,
+        app_type: &str,
+    ) -> Result<Vec<String>, AppError> {
+        self.list_agent_model_names(user_id, user_email, app_type, None)
+            .await
+    }
+
+    /// Model names to advertise on the unified host for one app and Agent.
     ///
-    /// Exact route keys always appear. When the user also configured a `*` route,
-    /// the model names that target Share was actually probed with are appended, so
-    /// a passthrough-only setup still lists something useful. The reserved `*`
-    /// token itself is never emitted — it is not a callable model name, and a CLI
-    /// that picked it from this list would send `model: "*"` upstream.
+    /// Built from the effective rule set (plan §5.4 item 5), the same set the
+    /// inference path can reach. Exact route keys always appear. When the set
+    /// also holds a `*` route, the model names that target Share was actually
+    /// probed with are appended, so a passthrough-only setup still lists
+    /// something useful. The reserved `*` token itself is never emitted — it is
+    /// not a callable model name, and a CLI that picked it from this list would
+    /// send `model: "*"` upstream.
     ///
     /// The wildcard target is re-checked against the current snapshot exactly like
     /// the inference path does, and contributes nothing unless it is still
@@ -8518,68 +8655,40 @@ impl AppStore {
     /// Best-effort by design: an unprobed or no-longer-authorized wildcard target
     /// contributes nothing and the list may come back empty. That is not an error,
     /// and it does not limit which model names the wildcard route will forward.
-    pub async fn list_user_model_names(
+    pub async fn list_agent_model_names(
         &self,
         user_id: &str,
         user_email: &str,
         app_type: &str,
+        agent: Option<crate::agent_detect::AgentKey>,
     ) -> Result<Vec<String>, AppError> {
         let email = normalize_email(user_email)?;
         let app_type = normalize_share_app(app_type)?;
         let conn = self.conn.lock().await;
-        let mut statement = conn
-            .prepare(
-                "SELECT requested_model
-                 FROM user_model_routes
-                 WHERE user_id = ?1 AND app_type = ?2 AND requested_model != ?3",
-            )
-            .map_err(|e| {
-                AppError::Internal(format!("prepare configured model list failed: {e}"))
-            })?;
-        let mut models = statement
-            .query_map(
-                params![user_id, app_type, WILDCARD_REQUESTED_MODEL],
-                |row| row.get::<_, String>(0),
-            )
-            .map_err(|e| AppError::Internal(format!("query configured model list failed: {e}")))?
-            .collect::<Result<Vec<String>, _>>()
-            .map_err(|e| AppError::Internal(format!("read configured model list failed: {e}")))?;
-
-        let wildcard_target = conn
-            .query_row(
-                "SELECT r.target_share_id,
-                        s.share_id IS NOT NULL,
-                        COALESCE(s.subdomain, ''),
-                        s.owner_email,
-                        COALESCE(s.user_grants_json, '{}'),
-                        COALESCE(s.free_access, 0),
-                        COALESCE(s.enabled_claude, 0),
-                        COALESCE(s.enabled_codex, 0),
-                        COALESCE(s.enabled_gemini, 0),
-                        EXISTS (
-                            SELECT 1 FROM share_bindings b
-                            WHERE b.share_id = r.target_share_id AND b.app_type = ?2
-                        )
-                 FROM user_model_routes r
-                 LEFT JOIN shares s ON s.share_id = r.target_share_id
-                 WHERE r.user_id = ?1 AND r.app_type = ?2 AND r.requested_model = ?3",
-                params![user_id, app_type, WILDCARD_REQUESTED_MODEL],
-                |row| {
-                    let target_share_id = row.get::<_, String>(0)?;
-                    let target = read_model_route_target(row, 1)?;
-                    Ok((target_share_id, target))
-                },
-            )
-            .optional()
-            .map_err(|e| AppError::Internal(format!("query wildcard model route failed: {e}")))?;
-        let reachable_wildcard_target = wildcard_target.and_then(|(target_share_id, target)| {
-            matches!(
-                classify_model_route_target(target, &email, &app_type),
-                ModelRouteTargetAccess::Eligible { .. }
-            )
-            .then_some(target_share_id)
-        });
-        if let Some(target_share_id) = reachable_wildcard_target {
+        let rules = load_effective_layer_rules(&conn, user_id, &app_type, agent)?;
+        let mut models = Vec::with_capacity(rules.len());
+        let mut wildcard_route = None;
+        for rule in rules {
+            if rule.requested_model == WILDCARD_REQUESTED_MODEL {
+                wildcard_route = Some(rule.id);
+            } else {
+                models.push(rule.requested_model);
+            }
+        }
+        let wildcard_target = match wildcard_route {
+            Some(route_id) => {
+                read_route_target_by_id(&conn, &route_id, &app_type)?.and_then(|target| {
+                    let share_id = target.0.clone();
+                    matches!(
+                        classify_model_route_target(target.1, &email, &app_type),
+                        ModelRouteTargetAccess::Eligible { .. }
+                    )
+                    .then_some(share_id)
+                })
+            }
+            None => None,
+        };
+        if let Some(target_share_id) = wildcard_target {
             let mut probed = conn
                 .prepare(
                     "SELECT DISTINCT requested_model
@@ -14211,6 +14320,10 @@ impl AppStore {
 
             clear_inactive_setup_password_hints_tx(&tx, Utc::now())?;
 
+            // Plan §10.5: capture sessions and their samples live 30 days
+            // after they end.
+            crate::agent_audit::store::cleanup(&tx, Utc::now())?;
+
             tx.commit()
                 .map_err(|e| AppError::Internal(format!("commit cleanup tx failed: {e}")))?;
 
@@ -16209,6 +16322,17 @@ impl AppStore {
         }
     }
 
+    /// Re-reads the Owner detection mode and the active capture session
+    /// (plan §4.6, §10.3). Called every 10 seconds and before admin reads.
+    pub async fn refresh_agent_detect_policy(&self) -> Result<(), AppError> {
+        let policy = {
+            let conn = self.conn.lock().await;
+            crate::agent_detect::policy::policy_tx(&conn)?
+        };
+        self.agent_detect.install(policy);
+        crate::agent_audit::refresh(&self.conn, &self.agent_audit).await
+    }
+
     pub async fn record_admin_audit(
         &self,
         actor_email: Option<&str>,
@@ -16216,24 +16340,8 @@ impl AppStore {
         payload: Option<&serde_json::Value>,
         ip: Option<&str>,
     ) -> Result<(), AppError> {
-        let payload_json = payload
-            .map(|v| serde_json::to_string(v).unwrap_or_else(|_| "null".to_string()))
-            .or(None);
         let conn = self.conn.lock().await;
-        conn.execute(
-            "INSERT INTO admin_audit_log (id, actor_email, action, payload_json, ip, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![
-                Uuid::new_v4().to_string(),
-                actor_email,
-                action,
-                payload_json,
-                ip,
-                Utc::now().to_rfc3339(),
-            ],
-        )
-        .map_err(|e| AppError::Internal(format!("write audit log failed: {e}")))?;
-        Ok(())
+        record_admin_audit_tx(&conn, actor_email, action, payload, ip)
     }
 
     pub async fn list_admin_audit(&self, limit: usize) -> Result<Vec<AdminAuditEntry>, AppError> {
@@ -16265,6 +16373,33 @@ impl AppStore {
         }
         Ok(out)
     }
+}
+
+/// Writes one admin audit row on an open connection or transaction, so the
+/// audit entry commits or rolls back together with the change it records.
+pub(crate) fn record_admin_audit_tx(
+    conn: &Connection,
+    actor_email: Option<&str>,
+    action: &str,
+    payload: Option<&serde_json::Value>,
+    ip: Option<&str>,
+) -> Result<(), AppError> {
+    let payload_json =
+        payload.map(|v| serde_json::to_string(v).unwrap_or_else(|_| "null".to_string()));
+    conn.execute(
+        "INSERT INTO admin_audit_log (id, actor_email, action, payload_json, ip, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            Uuid::new_v4().to_string(),
+            actor_email,
+            action,
+            payload_json,
+            ip,
+            Utc::now().to_rfc3339(),
+        ],
+    )
+    .map_err(|e| AppError::Internal(format!("write audit log failed: {e}")))?;
+    Ok(())
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -29944,6 +30079,151 @@ fn normalize_configured_model(value: &str) -> Result<String, AppError> {
     Ok(model)
 }
 
+/// Total rules across the default layer and all Agent layers.
+const MAX_USER_MODEL_ROUTES_TOTAL: usize = 500;
+
+/// One validated Agent layer from `PUT /v1/me/model-routing`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct NormalizedAgentLayer {
+    agent_key: crate::agent_detect::AgentKey,
+    enabled: bool,
+    strict: bool,
+    routes: Vec<UserModelRouteInput>,
+}
+
+/// Validates `agentLayers`: known keys, each at most once, at most
+/// [`MAX_USER_MODEL_ROUTES`] rules per layer and
+/// [`MAX_USER_MODEL_ROUTES_TOTAL`] together with the default layer. Rules
+/// inside a layer follow the same checks as the default layer, including one
+/// `*` per protocol. An omitted Agent is simply absent: enabled, non-strict,
+/// no rules.
+fn normalize_agent_layers(
+    layers: Vec<crate::models::UserModelRoutingAgentLayerInput>,
+    default_rules: usize,
+) -> Result<Vec<NormalizedAgentLayer>, AppError> {
+    let mut seen = HashSet::new();
+    let mut total = default_rules;
+    let mut normalized = Vec::with_capacity(layers.len());
+    for layer in layers {
+        let Some(agent_key) = crate::agent_detect::AgentKey::parse(layer.agent_key.trim()) else {
+            return Err(model_routing_error(
+                axum::http::StatusCode::BAD_REQUEST,
+                "model_routing_agent_invalid",
+                "unknown Agent layer",
+                serde_json::json!({ "agentKey": layer.agent_key }),
+            ));
+        };
+        if !seen.insert(agent_key) {
+            return Err(model_routing_error(
+                axum::http::StatusCode::BAD_REQUEST,
+                "model_routing_agent_invalid",
+                "each Agent layer may appear once",
+                serde_json::json!({ "agentKey": agent_key.as_str(), "reason": "duplicate" }),
+            ));
+        }
+        if layer.routes.len() > MAX_USER_MODEL_ROUTES {
+            return Err(model_routing_error(
+                axum::http::StatusCode::BAD_REQUEST,
+                "model_routing_layer_limit",
+                format!("at most {MAX_USER_MODEL_ROUTES} rules per Agent layer"),
+                serde_json::json!({ "agentKey": agent_key.as_str(), "limit": MAX_USER_MODEL_ROUTES }),
+            ));
+        }
+        total += layer.routes.len();
+        if total > MAX_USER_MODEL_ROUTES_TOTAL {
+            return Err(model_routing_error(
+                axum::http::StatusCode::BAD_REQUEST,
+                "model_routing_layer_limit",
+                format!("at most {MAX_USER_MODEL_ROUTES_TOTAL} rules across all layers"),
+                serde_json::json!({ "agentKey": null, "limit": MAX_USER_MODEL_ROUTES_TOTAL }),
+            ));
+        }
+        normalized.push(NormalizedAgentLayer {
+            agent_key,
+            enabled: layer.enabled,
+            strict: layer.strict,
+            routes: normalize_user_model_routes(layer.routes)?,
+        });
+    }
+    normalized.sort_by_key(|layer| layer.agent_key.index());
+    Ok(normalized)
+}
+
+/// Save-time access check for a newly chosen primary (`role = "target"`) or
+/// backup (`role = "candidate"`).
+fn check_model_route_target(
+    conn: &Connection,
+    email: &str,
+    share_id: &str,
+    app_type: &str,
+    role: &str,
+) -> Result<(), AppError> {
+    match inspect_model_route_target(conn, email, share_id, app_type)? {
+        ModelRouteTargetAccess::Eligible { .. } => Ok(()),
+        ModelRouteTargetAccess::Missing => Err(model_routing_error(
+            axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+            "user_model_route_target_unavailable",
+            format!("{role} Share does not exist"),
+            serde_json::json!({ "targetShareId": share_id }),
+        )),
+        ModelRouteTargetAccess::AppUnavailable => Err(model_routing_error(
+            axum::http::StatusCode::CONFLICT,
+            "user_model_route_app_unavailable",
+            format!("{role} Share does not support this app"),
+            serde_json::json!({ "targetShareId": share_id, "appType": app_type }),
+        )),
+        ModelRouteTargetAccess::Unauthorized => Err(model_routing_error(
+            axum::http::StatusCode::FORBIDDEN,
+            "user_model_route_unauthorized",
+            format!("{role} Share is not authorized for this user"),
+            serde_json::json!({ "targetShareId": share_id }),
+        )),
+    }
+}
+
+/// `user_model_route_events.routes_json` for one save: the full post-save
+/// configuration. A user with no Agent layer state keeps the original array
+/// of default rules, byte-compatible with earlier rows; otherwise it is
+/// `{"routes": [...], "agentLayers": [...]}` with all six layers.
+fn model_route_event_json(
+    default_routes: &[UserModelRouteInput],
+    carried_rules: Vec<(String, UserModelRouteInput)>,
+    next_rules: &[(String, UserModelRouteInput)],
+    settings: &HashMap<String, (bool, bool)>,
+) -> Result<String, AppError> {
+    let mut by_agent: HashMap<String, Vec<UserModelRouteInput>> = HashMap::new();
+    for (agent_key, route) in carried_rules
+        .into_iter()
+        .chain(next_rules.iter().cloned())
+        .filter(|(agent_key, _)| !agent_key.is_empty())
+    {
+        by_agent.entry(agent_key).or_default().push(route);
+    }
+    let value = if by_agent.is_empty() && settings.is_empty() {
+        serde_json::to_value(default_routes)
+    } else {
+        let layers: Vec<serde_json::Value> = crate::agent_detect::AgentKey::ALL
+            .into_iter()
+            .map(|agent| {
+                let (enabled, strict) = settings
+                    .get(agent.as_str())
+                    .copied()
+                    .unwrap_or((true, false));
+                serde_json::json!({
+                    "agentKey": agent.as_str(),
+                    "enabled": enabled,
+                    "strict": strict,
+                    "routes": by_agent.remove(agent.as_str()).unwrap_or_default(),
+                })
+            })
+            .collect();
+        Ok(serde_json::json!({ "routes": default_routes, "agentLayers": layers }))
+    };
+    value
+        .and_then(|value| serde_json::to_string(&value))
+        .map_err(|e| AppError::Internal(format!("serialize model routes failed: {e}")))
+}
+
 fn normalize_user_model_routes(
     routes: Vec<UserModelRouteInput>,
 ) -> Result<Vec<UserModelRouteInput>, AppError> {
@@ -30001,22 +30281,26 @@ fn normalize_user_model_routes(
     Ok(normalized)
 }
 
+/// Every rule of every layer, ordered by layer (default `''` first), app and
+/// model. Callers split by `agent_key`.
 fn list_user_model_routes(
     conn: &Connection,
     user_id: &str,
 ) -> Result<Vec<UserModelRouteView>, AppError> {
     let mut statement = conn
         .prepare(
-            "SELECT id, app_type, requested_model, target_share_id, created_at, updated_at
+            "SELECT id, app_type, requested_model, target_share_id, created_at, updated_at,
+                    agent_key
              FROM user_model_routes
              WHERE user_id = ?1
-             ORDER BY app_type ASC, requested_model ASC",
+             ORDER BY agent_key ASC, app_type ASC, requested_model ASC",
         )
         .map_err(|e| AppError::Internal(format!("prepare model routes failed: {e}")))?;
     let mut routes = statement
         .query_map(params![user_id], |row| {
             Ok(UserModelRouteView {
                 id: row.get(0)?,
+                agent_key: row.get(6)?,
                 app_type: row.get(1)?,
                 requested_model: row.get(2)?,
                 target_share_id: row.get(3)?,
@@ -30058,6 +30342,69 @@ fn list_user_model_routes(
     }
     index_by_id.clear();
     Ok(routes)
+}
+
+/// Saved Agent layer settings keyed by agent key. A missing key means
+/// enabled and non-strict.
+fn list_user_model_routing_agents(
+    conn: &Connection,
+    user_id: &str,
+) -> Result<HashMap<String, (bool, bool)>, AppError> {
+    let mut statement = conn
+        .prepare(
+            "SELECT agent_key, enabled, strict FROM user_model_routing_agents WHERE user_id = ?1",
+        )
+        .map_err(|e| AppError::Internal(format!("prepare agent layer settings failed: {e}")))?;
+    let rows = statement
+        .query_map(params![user_id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                (row.get::<_, bool>(1)?, row.get::<_, bool>(2)?),
+            ))
+        })
+        .map_err(|e| AppError::Internal(format!("query agent layer settings failed: {e}")))?
+        .collect::<Result<HashMap<_, _>, _>>()
+        .map_err(|e| AppError::Internal(format!("read agent layer settings failed: {e}")))?;
+    Ok(rows)
+}
+
+/// Splits all rules into the default layer and the six Agent layers, always
+/// in `AgentKey::ALL` order.
+fn split_model_routing_layers(
+    routes: Vec<UserModelRouteView>,
+    settings: &HashMap<String, (bool, bool)>,
+) -> (
+    Vec<UserModelRouteView>,
+    Vec<crate::models::UserModelRoutingAgentLayerView>,
+) {
+    let mut default_routes = Vec::new();
+    let mut by_agent: HashMap<String, Vec<UserModelRouteView>> = HashMap::new();
+    for route in routes {
+        if route.agent_key.is_empty() {
+            default_routes.push(route);
+        } else {
+            by_agent
+                .entry(route.agent_key.clone())
+                .or_default()
+                .push(route);
+        }
+    }
+    let layers = crate::agent_detect::AgentKey::ALL
+        .into_iter()
+        .map(|agent| {
+            let (enabled, strict) = settings
+                .get(agent.as_str())
+                .copied()
+                .unwrap_or((true, false));
+            crate::models::UserModelRoutingAgentLayerView {
+                agent_key: agent,
+                enabled,
+                strict,
+                routes: by_agent.remove(agent.as_str()).unwrap_or_default(),
+            }
+        })
+        .collect();
+    (default_routes, layers)
 }
 
 fn active_share_grant_for_email(
@@ -30201,6 +30548,12 @@ fn first_nonempty_owned<const N: usize>(values: [Option<String>; N]) -> Option<S
     })
 }
 
+/// Owner detection state shown next to the user's routing page.
+struct ModelRoutingAgentContext {
+    mode: crate::agent_detect::policy::DetectionMode,
+    capture_until: Option<DateTime<Utc>>,
+}
+
 fn load_user_model_routing_response(
     conn: &Connection,
     config: &Config,
@@ -30208,6 +30561,7 @@ fn load_user_model_routing_response(
     email: &str,
     active_subdomains: &HashSet<String>,
     runtime: &crate::model_route_runtime::ModelRouteRuntime,
+    agent_context: ModelRoutingAgentContext,
 ) -> Result<UserModelRoutingResponse, AppError> {
     let profile = conn
         .query_row(
@@ -30222,7 +30576,12 @@ fn load_user_model_routing_response(
         )
         .optional()
         .map_err(|e| AppError::Internal(format!("query model routing profile failed: {e}")))?;
-    let routes = list_user_model_routes(conn, user_id)?;
+    let all_routes = list_user_model_routes(conn, user_id)?;
+    let enabled = !all_routes.is_empty();
+    // Recent results cover every layer: each rule has its own route_id.
+    let route_ids: HashSet<String> = all_routes.iter().map(|route| route.id.clone()).collect();
+    let settings = list_user_model_routing_agents(conn, user_id)?;
+    let (routes, agent_layers) = split_model_routing_layers(all_routes, &settings);
     let now_ms = Utc::now().timestamp_millis();
     let mut eligible_shares = Vec::new();
     for (_, share) in list_shares(conn)? {
@@ -30323,10 +30682,9 @@ fn load_user_model_routing_response(
         .as_ref()
         .and_then(|(revision, _)| u64::try_from(*revision).ok())
         .unwrap_or_default();
-    let route_ids = routes.iter().map(|route| route.id.clone()).collect();
     let route_recent_results = runtime.results(user_id, revision, &route_ids);
     Ok(UserModelRoutingResponse {
-        enabled: !routes.is_empty(),
+        enabled,
         api_base_url: config.tunnel_url("api"),
         revision: profile
             .as_ref()
@@ -30337,6 +30695,14 @@ fn load_user_model_routing_response(
         updated_at: profile.map(|(_, updated_at)| updated_at),
         test_capabilities: crate::models::ModelRouteTestCapabilities::default(),
         route_recent_results,
+        agent_layers,
+        agent_detection: crate::models::UserModelRoutingAgentDetection {
+            mode: agent_context.mode,
+            ruleset: crate::agent_detect::AGENT_DETECT_RULESET,
+        },
+        agent_capture: agent_context
+            .capture_until
+            .map(|until| crate::models::UserModelRoutingAgentCapture { until }),
     })
 }
 
@@ -30450,6 +30816,254 @@ fn inspect_model_route_target(
 /// Loads the ordered failover candidates for one route, each live-validated
 /// against the current Share snapshot. Retain ineligible entries and their
 /// original priority so diagnostics never invent positions after filtering.
+fn read_model_routing_revision(conn: &Connection, user_id: &str) -> Result<u64, AppError> {
+    Ok(conn
+        .query_row(
+            "SELECT revision FROM user_model_routing_profiles WHERE user_id = ?1",
+            params![user_id],
+            |row| row.get::<_, u64>(0),
+        )
+        .optional()
+        .map_err(|error| {
+            AppError::Internal(format!("read model routing revision failed: {error}"))
+        })?
+        .unwrap_or(0))
+}
+
+fn read_agent_layer_settings(
+    conn: &Connection,
+    user_id: &str,
+    agent: crate::agent_detect::AgentKey,
+) -> Result<(bool, bool), AppError> {
+    Ok(conn
+        .query_row(
+            "SELECT enabled, strict FROM user_model_routing_agents
+             WHERE user_id = ?1 AND agent_key = ?2",
+            params![user_id, agent.as_str()],
+            |row| Ok((row.get::<_, bool>(0)?, row.get::<_, bool>(1)?)),
+        )
+        .optional()
+        .map_err(|e| AppError::Internal(format!("read agent layer settings failed: {e}")))?
+        .unwrap_or((true, false)))
+}
+
+/// Selects the one rule a request hits (plan §5.4).
+///
+/// One statement covers route selection *and* the target's current Share
+/// state. Every inference request takes the single global connection lock,
+/// so halving the round trips under it halves the serialized work on the
+/// hot path. The target state deliberately is not cached: PROTOCOL.md 9.2
+/// requires re-checking existence, app state and ACL against the current
+/// snapshot on every call, so a revoked grant must stop working at once.
+///
+/// Precedence is fixed: Agent exact, Agent `*`, default exact, default `*`.
+/// The layer settings are subqueries in the same statement: a disabled layer
+/// matches only default rows, a strict layer only its own rows. `?4 = ''`
+/// (no Agent) makes both subqueries miss, so the result is exactly the
+/// pre-layer two-level match. Deterministic selection, not a fallback — the
+/// ORDER BY picks the winner up front, so there is never a "try then retry"
+/// step. Nothing matching still fails closed.
+///
+/// LEFT JOIN, not an inner join: a route whose Share was deleted must still
+/// surface as a route (503 target unavailable) rather than disappearing
+/// into "not configured" (404) or, worse, sliding onto the wildcard.
+///
+/// `observation_generation` is left `None`; the caller registers it.
+fn select_layered_model_route(
+    conn: &Connection,
+    user_id: &str,
+    email: &str,
+    app_type: &str,
+    requested_model: &str,
+    agent: Option<crate::agent_detect::AgentKey>,
+) -> Result<Option<UserModelRouteResolution>, AppError> {
+    let agent_key = agent
+        .map(crate::agent_detect::AgentKey::as_str)
+        .unwrap_or("");
+    let matched = conn
+        .query_row(
+            "SELECT r.requested_model,
+                    r.target_share_id,
+                    s.share_id IS NOT NULL,
+                    COALESCE(s.subdomain, ''),
+                    s.owner_email,
+                    COALESCE(s.user_grants_json, '{}'),
+                    COALESCE(s.free_access, 0),
+                    COALESCE(s.enabled_claude, 0),
+                    COALESCE(s.enabled_codex, 0),
+                    COALESCE(s.enabled_gemini, 0),
+                    EXISTS (
+                        SELECT 1 FROM share_bindings b
+                        WHERE b.share_id = r.target_share_id AND b.app_type = ?2
+                    ),
+                    r.id,
+                    COALESCE((SELECT revision FROM user_model_routing_profiles p WHERE p.user_id = r.user_id), 0),
+                    r.agent_key
+             FROM user_model_routes r
+             LEFT JOIN shares s ON s.share_id = r.target_share_id
+             WHERE r.user_id = ?1 AND r.app_type = ?2
+               AND r.requested_model IN (?3, ?5)
+               AND (
+                 r.agent_key = ''
+                   AND NOT EXISTS (SELECT 1 FROM user_model_routing_agents a
+                                   WHERE a.user_id = ?1 AND a.agent_key = ?4
+                                     AND a.enabled = 1 AND a.strict = 1)
+                 OR r.agent_key = ?4 AND ?4 <> ''
+                   AND NOT EXISTS (SELECT 1 FROM user_model_routing_agents a
+                                   WHERE a.user_id = ?1 AND a.agent_key = ?4 AND a.enabled = 0)
+               )
+             ORDER BY CASE WHEN r.agent_key = '' THEN 1 ELSE 0 END,
+                      CASE r.requested_model WHEN ?5 THEN 1 ELSE 0 END
+             LIMIT 1",
+            params![user_id, app_type, requested_model, agent_key, WILDCARD_REQUESTED_MODEL],
+            |row| {
+                let matched_model = row.get::<_, String>(0)?;
+                let target_share_id = row.get::<_, String>(1)?;
+                let target = read_model_route_target(row, 2)?;
+                Ok((
+                    matched_model,
+                    target_share_id,
+                    target,
+                    row.get::<_, String>(11)?,
+                    row.get::<_, u64>(12)?,
+                    row.get::<_, String>(13)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(|e| AppError::Internal(format!("resolve user model route failed: {e}")))?;
+    let Some((matched_model, target_share_id, target, route_id, revision, rule_layer)) = matched
+    else {
+        return Ok(None);
+    };
+    // A client asking literally for `*` matches the wildcard row by exact
+    // equality; that is the same target the wildcard would have selected, so
+    // report it as a wildcard hit rather than an exact one.
+    let matched_wildcard = matched_model == WILDCARD_REQUESTED_MODEL;
+    // The primary target is settled above; now load the route's ordered
+    // failover candidates so the proxy can advance without another query.
+    let candidates = load_route_candidates(conn, &route_id, email, app_type)?;
+    let (subdomain, primary_unavailable) =
+        match classify_model_route_target(target, email, app_type) {
+            ModelRouteTargetAccess::Eligible { subdomain } => (subdomain, None),
+            ModelRouteTargetAccess::Missing => {
+                (String::new(), Some(ModelRoutePrimaryUnavailable::Missing))
+            }
+            ModelRouteTargetAccess::AppUnavailable => (
+                String::new(),
+                Some(ModelRoutePrimaryUnavailable::AppUnavailable),
+            ),
+            ModelRouteTargetAccess::Unauthorized => (
+                String::new(),
+                Some(ModelRoutePrimaryUnavailable::Unauthorized),
+            ),
+        };
+    let rule_agent = if rule_layer.is_empty() {
+        None
+    } else {
+        Some(
+            crate::agent_detect::AgentKey::parse(&rule_layer).ok_or_else(|| {
+                AppError::Internal(format!("unknown model route agent layer {rule_layer:?}"))
+            })?,
+        )
+    };
+    Ok(Some(UserModelRouteResolution {
+        observation_generation: None,
+        user_id: user_id.into(),
+        revision,
+        primary_unavailable,
+        target_share_id,
+        subdomain,
+        matched_wildcard,
+        route_id,
+        candidates,
+        inherited: agent.is_some() && rule_agent.is_none(),
+        agent_key: rule_agent,
+    }))
+}
+
+/// The effective rule set for one Agent and app (plan §5.4 item 5). The layer
+/// settings ride along as scalar subqueries, so this is one statement.
+fn load_effective_layer_rules(
+    conn: &Connection,
+    user_id: &str,
+    app_type: &str,
+    agent: Option<crate::agent_detect::AgentKey>,
+) -> Result<Vec<LayerRule>, AppError> {
+    let agent_key = agent
+        .map(crate::agent_detect::AgentKey::as_str)
+        .unwrap_or("");
+    let mut statement = conn
+        .prepare(
+            "SELECT r.id, r.agent_key, r.requested_model, r.target_share_id,
+                    COALESCE((SELECT a.enabled FROM user_model_routing_agents a
+                              WHERE a.user_id = ?1 AND a.agent_key = ?3), 1),
+                    COALESCE((SELECT a.strict FROM user_model_routing_agents a
+                              WHERE a.user_id = ?1 AND a.agent_key = ?3), 0)
+             FROM user_model_routes r
+             WHERE r.user_id = ?1 AND r.app_type = ?2 AND r.agent_key IN ('', ?3)
+             ORDER BY r.agent_key DESC, r.requested_model ASC",
+        )
+        .map_err(|e| AppError::Internal(format!("prepare effective model rules failed: {e}")))?;
+    let mut enabled = true;
+    let mut strict = false;
+    let rules = statement
+        .query_map(params![user_id, app_type, agent_key], |row| {
+            Ok((
+                LayerRule {
+                    id: row.get(0)?,
+                    agent_key: row.get(1)?,
+                    requested_model: row.get(2)?,
+                    target_share_id: row.get(3)?,
+                },
+                row.get::<_, bool>(4)?,
+                row.get::<_, bool>(5)?,
+            ))
+        })
+        .map_err(|e| AppError::Internal(format!("query effective model rules failed: {e}")))?
+        .map(|row| {
+            row.map(|(rule, row_enabled, row_strict)| {
+                enabled = row_enabled;
+                strict = row_strict;
+                rule
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| AppError::Internal(format!("read effective model rules failed: {e}")))?;
+    Ok(effective_layer_rules(rules, agent, enabled, strict))
+}
+
+/// The target-Share block for one route row, by id. `None`: the route row is
+/// gone. The inner `None`: the Share was deleted.
+fn read_route_target_by_id(
+    conn: &Connection,
+    route_id: &str,
+    app_type: &str,
+) -> Result<Option<(String, Option<ModelRouteTargetRow>)>, AppError> {
+    conn.query_row(
+        "SELECT r.target_share_id,
+                s.share_id IS NOT NULL,
+                COALESCE(s.subdomain, ''),
+                s.owner_email,
+                COALESCE(s.user_grants_json, '{}'),
+                COALESCE(s.free_access, 0),
+                COALESCE(s.enabled_claude, 0),
+                COALESCE(s.enabled_codex, 0),
+                COALESCE(s.enabled_gemini, 0),
+                EXISTS (
+                    SELECT 1 FROM share_bindings b
+                    WHERE b.share_id = r.target_share_id AND b.app_type = ?2
+                )
+         FROM user_model_routes r
+         LEFT JOIN shares s ON s.share_id = r.target_share_id
+         WHERE r.id = ?1",
+        params![route_id, app_type],
+        |row| Ok((row.get::<_, String>(0)?, read_model_route_target(row, 1)?)),
+    )
+    .optional()
+    .map_err(|e| AppError::Internal(format!("read model route target failed: {e}")))
+}
+
 fn load_route_candidates(
     conn: &Connection,
     route_id: &str,
@@ -34350,6 +34964,435 @@ pub(crate) mod tests {
                 .expect("resolve revoked target")
                 .is_none()
         );
+
+        let _ = std::fs::remove_file(&config.database.path);
+    }
+
+    fn layer_rule(id: &str, agent_key: &str, model: &str) -> LayerRule {
+        LayerRule {
+            id: id.into(),
+            agent_key: agent_key.into(),
+            requested_model: model.into(),
+            target_share_id: format!("share-{id}"),
+        }
+    }
+
+    fn rule_ids(rules: Vec<LayerRule>) -> Vec<String> {
+        rules.into_iter().map(|rule| rule.id).collect()
+    }
+
+    #[test]
+    fn effective_layer_rules_follow_layer_precedence() {
+        use crate::agent_detect::AgentKey;
+        let rules = vec![
+            layer_rule("a-exact", "codex", "gpt-5.6"),
+            layer_rule("d-exact", "", "gpt-5.6"),
+            layer_rule("d-other", "", "gpt-5.6-mini"),
+            layer_rule("d-wild", "", "*"),
+            layer_rule("pi-exact", "pi", "gpt-5.6"),
+        ];
+        // No Agent and a disabled layer: default rules only, never another
+        // Agent's.
+        assert_eq!(
+            rule_ids(effective_layer_rules(rules.clone(), None, true, false)),
+            vec!["d-exact", "d-other", "d-wild"]
+        );
+        assert_eq!(
+            rule_ids(effective_layer_rules(
+                rules.clone(),
+                Some(AgentKey::Codex),
+                false,
+                true
+            )),
+            vec!["d-exact", "d-other", "d-wild"]
+        );
+        // Agent exact shadows the same-name default rule; others inherit.
+        assert_eq!(
+            rule_ids(effective_layer_rules(
+                rules.clone(),
+                Some(AgentKey::Codex),
+                true,
+                false
+            )),
+            vec!["a-exact", "d-other", "d-wild"]
+        );
+        // Strict: the Agent's own rules only.
+        assert_eq!(
+            rule_ids(effective_layer_rules(
+                rules.clone(),
+                Some(AgentKey::Codex),
+                true,
+                true
+            )),
+            vec!["a-exact"]
+        );
+        // An Agent with no rules inherits the whole default layer.
+        assert_eq!(
+            rule_ids(effective_layer_rules(
+                rules.clone(),
+                Some(AgentKey::Grok),
+                true,
+                false
+            )),
+            vec!["d-exact", "d-other", "d-wild"]
+        );
+        // An Agent `*` outranks every default rule.
+        let mut with_wild = rules;
+        with_wild.push(layer_rule("a-wild", "codex", "*"));
+        assert_eq!(
+            rule_ids(effective_layer_rules(
+                with_wild,
+                Some(AgentKey::Codex),
+                true,
+                false
+            )),
+            vec!["a-exact", "a-wild"]
+        );
+    }
+
+    fn agent_layer(
+        agent_key: &str,
+        enabled: bool,
+        strict: bool,
+        routes: Vec<UserModelRouteInput>,
+    ) -> crate::models::UserModelRoutingAgentLayerInput {
+        crate::models::UserModelRoutingAgentLayerInput {
+            agent_key: agent_key.into(),
+            enabled,
+            strict,
+            routes,
+        }
+    }
+
+    fn codex_route(model: &str, target: &str) -> UserModelRouteInput {
+        UserModelRouteInput {
+            app_type: "codex".into(),
+            requested_model: model.into(),
+            target_share_id: target.into(),
+            candidates: Vec::new(),
+        }
+    }
+
+    fn coded(error: AppError) -> (&'static str, serde_json::Value) {
+        match error {
+            AppError::Coded { code, details, .. } => (code, details),
+            other => panic!("expected a coded error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn agent_layers_reject_unknown_duplicate_and_oversized_layers() {
+        let (code, details) = coded(
+            normalize_agent_layers(vec![agent_layer("cursor", true, false, vec![])], 0)
+                .unwrap_err(),
+        );
+        assert_eq!(code, "model_routing_agent_invalid");
+        assert_eq!(details["agentKey"], "cursor");
+        let (code, details) = coded(
+            normalize_agent_layers(
+                vec![
+                    agent_layer("codex", true, false, vec![]),
+                    agent_layer("CODEX", true, false, vec![]),
+                ],
+                0,
+            )
+            .unwrap_err(),
+        );
+        assert_eq!(code, "model_routing_agent_invalid");
+        assert_eq!(details["reason"], "duplicate");
+
+        let many = |n: usize| {
+            (0..n)
+                .map(|i| codex_route(&format!("model-{i}"), "share-x"))
+                .collect::<Vec<_>>()
+        };
+        let (code, details) = coded(
+            normalize_agent_layers(
+                vec![agent_layer(
+                    "codex",
+                    true,
+                    false,
+                    many(MAX_USER_MODEL_ROUTES + 1),
+                )],
+                0,
+            )
+            .unwrap_err(),
+        );
+        assert_eq!(code, "model_routing_layer_limit");
+        assert_eq!(details["agentKey"], "codex");
+        assert_eq!(details["limit"], MAX_USER_MODEL_ROUTES);
+
+        // 100 default + 4 × 100 Agent rules is the total cap; one more fails.
+        let full: Vec<_> = ["claude-code", "codex", "grok", "agy"]
+            .into_iter()
+            .map(|key| agent_layer(key, true, false, many(MAX_USER_MODEL_ROUTES)))
+            .collect();
+        let normalized = normalize_agent_layers(full.clone(), MAX_USER_MODEL_ROUTES).unwrap();
+        assert_eq!(normalized.len(), 4);
+        let mut over = full;
+        over.push(agent_layer("pi", true, false, many(1)));
+        let (code, details) =
+            coded(normalize_agent_layers(over, MAX_USER_MODEL_ROUTES).unwrap_err());
+        assert_eq!(code, "model_routing_layer_limit");
+        assert!(details["agentKey"].is_null());
+        assert_eq!(details["limit"], MAX_USER_MODEL_ROUTES_TOTAL);
+
+        // Layers come back in AgentKey order whatever order they were sent in.
+        let sorted = normalize_agent_layers(
+            vec![
+                agent_layer("pi", true, false, vec![]),
+                agent_layer("claude-code", true, false, vec![]),
+            ],
+            0,
+        )
+        .unwrap();
+        assert_eq!(
+            sorted
+                .iter()
+                .map(|layer| layer.agent_key)
+                .collect::<Vec<_>>(),
+            vec![
+                crate::agent_detect::AgentKey::ClaudeCode,
+                crate::agent_detect::AgentKey::Pi
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn agent_layers_resolve_by_precedence_and_survive_default_only_saves() {
+        use crate::agent_detect::AgentKey;
+        let (store, config) = setup_store("user-model-routing-agent-layers").await;
+        insert_installation(&store, "inst-layers").await;
+        for (id, subdomain) in [
+            ("share-default", "layer-default"),
+            ("share-default-wild", "layer-default-wild"),
+            ("share-codex", "layer-codex"),
+            ("share-grok", "layer-grok"),
+        ] {
+            insert_share(&store, "inst-layers", id, subdomain, "active").await;
+        }
+        let active_subdomains: HashSet<String> = [
+            "layer-default",
+            "layer-default-wild",
+            "layer-codex",
+            "layer-grok",
+        ]
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+        let email = "owner@example.com";
+        let saved = store
+            .replace_user_model_routing_layers(
+                &config,
+                email,
+                0,
+                vec![
+                    codex_route("gpt-5.6", "share-default"),
+                    codex_route("*", "share-default-wild"),
+                ],
+                Some(vec![
+                    agent_layer(
+                        "codex",
+                        true,
+                        false,
+                        vec![codex_route("gpt-5.6", "share-codex")],
+                    ),
+                    agent_layer(
+                        "grok",
+                        true,
+                        true,
+                        vec![codex_route("grok-only", "share-grok")],
+                    ),
+                    agent_layer(
+                        "pi",
+                        false,
+                        false,
+                        vec![codex_route("gpt-5.6", "share-grok")],
+                    ),
+                ]),
+                &active_subdomains,
+            )
+            .await
+            .expect("save layered routing");
+        assert_eq!(saved.revision, 1);
+        assert_eq!(saved.routes.len(), 2, "routes stays the default layer");
+        assert_eq!(
+            saved
+                .agent_layers
+                .iter()
+                .map(|layer| layer.agent_key)
+                .collect::<Vec<_>>(),
+            AgentKey::ALL.to_vec()
+        );
+        let layer = |key: AgentKey| {
+            saved
+                .agent_layers
+                .iter()
+                .find(|layer| layer.agent_key == key)
+                .unwrap()
+                .clone()
+        };
+        assert!(layer(AgentKey::Grok).strict);
+        assert!(!layer(AgentKey::Pi).enabled);
+        assert!(layer(AgentKey::Agy).enabled && layer(AgentKey::Agy).routes.is_empty());
+        let codex_route_id = layer(AgentKey::Codex).routes[0].id.clone();
+
+        let user_id = {
+            let conn = store.conn.lock().await;
+            conn.query_row(
+                "SELECT id FROM users WHERE email_normalized = ?1",
+                params![email],
+                |row| row.get::<_, String>(0),
+            )
+            .unwrap()
+        };
+        let resolve = |agent: Option<AgentKey>, model: &'static str| {
+            let store = &store;
+            let user_id = user_id.clone();
+            async move {
+                store
+                    .resolve_agent_model_route(&user_id, email, "codex", model, agent, None)
+                    .await
+                    .expect("resolve")
+            }
+        };
+
+        // Agent exact beats default exact.
+        let hit = resolve(Some(AgentKey::Codex), "gpt-5.6").await.unwrap();
+        assert_eq!(hit.target_share_id, "share-codex");
+        assert_eq!(hit.agent_key, Some(AgentKey::Codex));
+        assert_eq!(hit.matched_layer(), "agent");
+        assert!(!hit.inherited);
+        assert_eq!(hit.route_id, codex_route_id);
+        // A model the Agent layer lacks inherits the default `*`.
+        let inherited = resolve(Some(AgentKey::Codex), "gpt-5.6-mini")
+            .await
+            .unwrap();
+        assert_eq!(inherited.target_share_id, "share-default-wild");
+        assert_eq!(inherited.agent_key, None);
+        assert!(inherited.inherited);
+        assert!(inherited.matched_wildcard);
+        // No Agent: the pre-layer behaviour.
+        let plain = resolve(None, "gpt-5.6").await.unwrap();
+        assert_eq!(plain.target_share_id, "share-default");
+        assert!(!plain.inherited);
+        // Strict layer: its own rules or nothing.
+        assert_eq!(
+            resolve(Some(AgentKey::Grok), "grok-only")
+                .await
+                .unwrap()
+                .target_share_id,
+            "share-grok"
+        );
+        assert!(resolve(Some(AgentKey::Grok), "gpt-5.6").await.is_none());
+        // Disabled layer: its rules are ignored; it behaves like no Agent.
+        let disabled = resolve(Some(AgentKey::Pi), "gpt-5.6").await.unwrap();
+        assert_eq!(disabled.target_share_id, "share-default");
+        // Lists and passthrough follow the same effective rules.
+        assert_eq!(
+            store
+                .list_agent_model_names(&user_id, email, "codex", Some(AgentKey::Grok))
+                .await
+                .unwrap(),
+            vec!["grok-only".to_string()]
+        );
+        assert!(
+            store
+                .resolve_agent_passthrough_model_list_route(
+                    &user_id,
+                    email,
+                    "codex",
+                    Some(AgentKey::Grok)
+                )
+                .await
+                .unwrap()
+                .is_none(),
+            "an exact-only layer is not passthrough"
+        );
+        assert_eq!(
+            store
+                .agent_layer_settings(&user_id, AgentKey::Grok)
+                .await
+                .unwrap(),
+            (true, true)
+        );
+        assert_eq!(
+            store
+                .agent_layer_settings(&user_id, AgentKey::Agy)
+                .await
+                .unwrap(),
+            (true, false)
+        );
+
+        // A default-only save (no `agentLayers`) keeps every Agent layer,
+        // including its route ids.
+        let saved = store
+            .replace_user_model_routing(
+                &config,
+                email,
+                1,
+                vec![codex_route("*", "share-default-wild")],
+                &active_subdomains,
+            )
+            .await
+            .expect("save default layer only");
+        assert_eq!(saved.revision, 2);
+        let codex_layer = saved
+            .agent_layers
+            .iter()
+            .find(|layer| layer.agent_key == AgentKey::Codex)
+            .unwrap();
+        assert_eq!(codex_layer.routes.len(), 1);
+        assert_eq!(codex_layer.routes[0].id, codex_route_id);
+        assert!(
+            saved
+                .agent_layers
+                .iter()
+                .find(|layer| layer.agent_key == AgentKey::Grok)
+                .unwrap()
+                .strict
+        );
+
+        // The audit event records every layer.
+        let event: String = {
+            let conn = store.conn.lock().await;
+            conn.query_row(
+                "SELECT routes_json FROM user_model_route_events
+                 WHERE user_id = ?1 ORDER BY revision DESC LIMIT 1",
+                params![user_id],
+                |row| row.get(0),
+            )
+            .unwrap()
+        };
+        let event: serde_json::Value = serde_json::from_str(&event).unwrap();
+        assert_eq!(event["routes"].as_array().unwrap().len(), 1);
+        let layers = event["agentLayers"].as_array().unwrap();
+        assert_eq!(layers.len(), AgentKey::ALL.len());
+        assert_eq!(layers[1]["agentKey"], "codex");
+        assert_eq!(layers[1]["routes"][0]["targetShareId"], "share-codex");
+        assert_eq!(layers[2]["strict"], true);
+
+        // Replacing with an empty `agentLayers` resets every layer.
+        let saved = store
+            .replace_user_model_routing_layers(
+                &config,
+                email,
+                2,
+                vec![codex_route("*", "share-default-wild")],
+                Some(Vec::new()),
+                &active_subdomains,
+            )
+            .await
+            .expect("reset agent layers");
+        assert!(
+            saved
+                .agent_layers
+                .iter()
+                .all(|layer| layer.enabled && !layer.strict && layer.routes.is_empty())
+        );
+        let hit = resolve(Some(AgentKey::Codex), "gpt-5.6").await.unwrap();
+        assert_eq!(hit.target_share_id, "share-default-wild");
+        assert!(hit.inherited);
 
         let _ = std::fs::remove_file(&config.database.path);
     }

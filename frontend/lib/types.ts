@@ -687,11 +687,37 @@ export type UserModelRoutingResponse = {
   updatedAt?: string;
   testCapabilities?: { savedRoute: boolean; revisionCheck: boolean; totalTimeoutMs: number; maxAttempts: number; responsePreviewBytes: number };
   routeRecentResults?: ModelRouteRecentResult[];
+  /** Agent-aware routing (plan §6.2). Present only on Routers that support
+   * layers: always six entries in fixed order. `routes` stays the default layer. */
+  agentLayers?: UserModelRoutingAgentLayer[];
+  agentDetection?: { mode: DetectionMode; ruleset: string };
+  /** Only while an Owner capture session covers this user (plan §10.9). */
+  agentCapture?: { until: string };
+};
+
+/** Which layer a rule came from: the Agent's own layer or the default one. */
+export type ModelRoutingMatchedLayer = "agent" | "default";
+
+export type UserModelRoutingAgentLayer = {
+  agentKey: AgentKey;
+  enabled: boolean;
+  /** Strict: never inherit the default layer when this layer has no match. */
+  strict: boolean;
+  routes: UserModelRoute[];
+};
+
+export type UserModelRoutingAgentLayerInput = {
+  agentKey: AgentKey;
+  enabled: boolean;
+  strict: boolean;
+  routes: UserModelRouteInput[];
 };
 
 export type ReplaceUserModelRoutingRequest = {
   expectedRevision: number;
   routes: UserModelRouteInput[];
+  /** Replaces every Agent layer. Sent only to Routers whose GET returned `agentLayers`. */
+  agentLayers?: UserModelRoutingAgentLayerInput[];
 };
 
 export type UserModelRoutingTestRequest = {
@@ -699,6 +725,43 @@ export type UserModelRoutingTestRequest = {
   requestedModel: string;
   mode?: "primary" | "saved_route";
   expectedRevision?: number;
+  /** Test an Agent layer's rules; omitted = default layer. */
+  agentKey?: AgentKey;
+};
+
+/** `POST /v1/me/model-routing/resolve`: read-only dry run, nothing is sent upstream. */
+export type ModelRoutingResolveRequest = {
+  agentKey?: AgentKey | null;
+  appType: ModelRoutingApp;
+  model: string;
+};
+
+export type ModelRoutingResolveCandidateStatus =
+  | "eligible" | "offline" | "circuit_open" | "missing" | "app_unavailable" | "unauthorized";
+
+export type ModelRoutingResolveCandidate = {
+  targetShareId: string;
+  /** 0 = primary. */
+  position: number;
+  status: ModelRoutingResolveCandidateStatus;
+};
+
+export type ModelRoutingResolveResponse = {
+  agentKey: AgentKey | null;
+  appType: ModelRoutingApp;
+  model: string;
+  revision: number;
+  layerEnabled: boolean;
+  strict: boolean;
+  matched: boolean;
+  matchedLayer: ModelRoutingMatchedLayer | null;
+  inherited: boolean;
+  routeId: string | null;
+  /** The matched rule key; `*` for the wildcard. */
+  ruleModel: string | null;
+  matchedWildcard: boolean;
+  candidates: ModelRoutingResolveCandidate[];
+  error: { code: string; message: string; details: Record<string, unknown> } | null;
 };
 
 export type ModelRouteBodyState = "complete" | "truncated" | "read_error" | "timeout";
@@ -717,6 +780,13 @@ export type ModelRouteTrafficEvent = {
   phase: ModelRouteTrafficPhase; statusCode?: number; errorCode?: string;
   targetShareId?: string; position?: number; continuedSearch: boolean;
   attempts: ModelRouteAttempt[]; headersMs?: number; durationMs?: number;
+  /** Agent-aware Routers always send the fields below; older ones omit them
+   * (see `normalizeTrafficEvent`). `agentKey` is set even when only observed. */
+  agentKey?: AgentKey | null; detectionSource?: AgentDetectionSource; variant?: string | null;
+  conflict?: boolean; matchedLayer?: ModelRoutingMatchedLayer | null; inherited?: boolean;
+  ruleset?: string;
+  /** A fingerprint found an Agent, but the Owner mode is not `route`, so it did not pick the layer. */
+  observed?: boolean;
 };
 export type ModelRouteTrafficSnapshot = {
   instanceId: string; cursor: string; reset: boolean;
@@ -753,6 +823,9 @@ export type UserModelRoutingTestResponse = {
   routeId?: string;
   attempts?: ModelRouteAttempt[];
   bodyState?: ModelRouteBodyState;
+  agentKey?: AgentKey | null;
+  matchedLayer?: ModelRoutingMatchedLayer | null;
+  inherited?: boolean;
 };
 
 export type NotificationChannelSettings = {
@@ -1711,6 +1784,182 @@ export type AdminAuditEntry = {
 export type AdminAuditResponse = {
   entries: AdminAuditEntry[];
 };
+
+// ---------------------------------------------------------------------------
+// Agent detection (admin)
+// Owner mode, detection counters and capture audit (plan §4.6, §10; API contract
+// sections "A0 — Owner mode" and "A1 — capture audit"). All endpoints live under
+// /v1/admin/agent-detection. `AgentKey` and `AgentDetectionSource` are shared with
+// the user-side Model Hub types.
+// ---------------------------------------------------------------------------
+
+export type AgentKey = "claude-code" | "codex" | "grok" | "agy" | "opencode" | "pi";
+export type AgentDetectionSource = "path" | "header" | "fingerprint" | "none";
+/** off = fingerprints not run; observe = run but never route; route = fingerprints pick the layer. */
+export type DetectionMode = "off" | "observe" | "route";
+
+export type AgentDetectionAgentCounter = {
+  agentKey: AgentKey;
+  path: number;
+  header: number;
+  fingerprint: number;
+};
+
+/** In-process counters since `since` (process start or last reset). Counts only, no request data. */
+export type AgentDetectionCounters = {
+  since: string;
+  total: number;
+  unidentified: number;
+  conflicts: number;
+  byAgent: AgentDetectionAgentCounter[];
+};
+
+export type CaptureScope = "all" | "user";
+export type CaptureFilter = "all" | "unidentified" | "unidentified_or_conflict";
+export type CaptureEndReason = "expired" | "limit" | "stopped";
+
+export type CaptureSession = {
+  id: string;
+  createdBy: string;
+  createdByEmail: string | null;
+  createdAt: string;
+  reason: string;
+  scope: CaptureScope;
+  scopeUserId: string | null;
+  scopeEmail: string | null;
+  filter: CaptureFilter;
+  sampleRatePercent: number;
+  maxSignatures: number;
+  expiresAt: string;
+  endedAt: string | null;
+  endReason: CaptureEndReason | null;
+  active: boolean;
+  signatureCount: number;
+  hitCount: number;
+  droppedCount: number;
+};
+
+/** GET / PUT /v1/admin/agent-detection */
+export type AgentDetectionStatus = {
+  mode: DetectionMode;
+  version: number;
+  updatedBy: string | null;
+  updatedAt: string;
+  ruleset: string;
+  counters: AgentDetectionCounters;
+  activeCapture: CaptureSession | null;
+};
+
+export type SetAgentDetectionModeRequest = {
+  mode: DetectionMode;
+  expectedVersion: number;
+};
+
+export type CaptureListResponse = { captures: CaptureSession[] };
+export type CaptureResponse = { capture: CaptureSession };
+
+/** POST /v1/admin/agent-detection/captures. Ranges: duration 15..1440, rate 1..100, max 100..5000, reason 1..200 chars. */
+export type StartCaptureRequest = {
+  scope: CaptureScope;
+  email?: string;
+  filter: CaptureFilter;
+  durationMinutes: number;
+  sampleRatePercent: number;
+  maxSignatures: number;
+  reason: string;
+};
+
+/** The six Agents, `other` (a known non-Agent client, named in the note) or `unknown`. */
+export type CaptureLabel = AgentKey | "other" | "unknown";
+/** Computed per signature, never stored (plan §10.8). */
+export type CaptureVerdict = "pending" | "match" | "misdetected" | "missed";
+/** Signature list tabs. `mismatch` = misdetected ∪ missed; `conflict` and `unidentified` cut across verdicts. */
+export type CaptureVerdictFilter = "all" | "pending" | "match" | "mismatch" | "conflict" | "unidentified";
+
+export type CaptureSignature = {
+  /** 64 hex chars. */
+  signature: string;
+  /** "" when the protocol could not be inferred. */
+  appType: string;
+  method: string;
+  pathTemplate: string;
+  /** "" when the request had no /agent/<key> prefix. */
+  pathAgentKey: string;
+  queryNames: string[];
+  /** Redacted, ordered; value "" for credential headers. */
+  headers: Array<[string, string]>;
+  truncated: boolean;
+  detectedAgent: AgentKey | null;
+  detectionSource: AgentDetectionSource;
+  variant: string | null;
+  conflict: boolean;
+  signals: string[];
+  ruleset: string;
+  hitCount: number;
+  /** Capped at 200; shown as "200+". */
+  userCount: number;
+  /** First five emails. */
+  users: string[];
+  firstSeenAt: string;
+  lastSeenAt: string;
+  label: CaptureLabel | null;
+  labelNote: string | null;
+  labelRevision: number;
+  labeledBy: string | null;
+  labeledAt: string | null;
+  verdict: CaptureVerdict;
+};
+
+export type CaptureSignatureCounts = Record<CaptureVerdictFilter, number>;
+
+export type CaptureSignaturesQuery = {
+  verdict?: CaptureVerdictFilter;
+  agent?: AgentKey | null;
+  offset?: number;
+  /** 1..200, server default 50. */
+  limit?: number;
+};
+
+export type CaptureSignaturesResponse = {
+  signatures: CaptureSignature[];
+  counts: CaptureSignatureCounts;
+  /** Total for the current filter. */
+  total: number;
+  nextOffset: number | null;
+};
+
+export type LabelCaptureSignatureRequest = {
+  label: CaptureLabel | null;
+  /** At most 500 chars. */
+  note?: string | null;
+  expectedLabelRevision: number;
+};
+
+export type LabelCaptureSignatureResponse = { signature: CaptureSignature };
+
+/** All-or-nothing; 1..200 signatures. */
+export type BatchLabelCaptureSignaturesRequest = {
+  signatures: Array<{ signature: string; expectedLabelRevision: number }>;
+  label: CaptureLabel | null;
+  note?: string | null;
+};
+
+export type BatchLabelCaptureSignaturesResponse = { updated: number };
+
+export type ReevaluateCaptureResponse = { ruleset: string; evaluated: number; changed: number };
+
+/** One exported regression case; same shape as tests/fixtures/agent_detect. */
+export type CaptureFixture = {
+  source: string;
+  ruleset: string;
+  appType: string | null;
+  path: string;
+  pathAgentKey: string | null;
+  headers: Array<[string, string]>;
+  expected: { agent: AgentKey | null };
+  note: string | null;
+};
+// ---- end Agent detection (admin) ----
 
 export type RouterUpgradeStatus = "running" | "cancelling" | "restarting" | "success" | "failed" | "cancelled" | "interrupted";
 export type RouterUpgradePhase = "preparing" | "downloading" | "validating" | "hashing" | "installing" | "restarting" | "verifying" | "complete";

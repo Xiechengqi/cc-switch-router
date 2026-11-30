@@ -3,6 +3,7 @@ import { parseGrantCapabilityPreview, type GrantCapabilityInput } from "./share-
 import { parseCapabilityPreview } from "@/lib/share-capabilities";
 import { authFetch, readAuthState, type AuthState } from "@/lib/auth";
 import { loginContextKey, sameLoginContext } from "@/lib/password-auth";
+import { fixtureFilename } from "@/lib/agent-detection";
 import type {
   DashboardResponse,
   ClearMetricsResponse,
@@ -38,6 +39,8 @@ import type {
   UserModelRoutingTestRequest,
   UserModelRoutingTestResponse,
   ReplaceUserModelRoutingRequest,
+  ModelRoutingResolveRequest,
+  ModelRoutingResolveResponse,
   NotificationSettings,
   UserNotificationHistoryResponse,
   TelegramBindLink,
@@ -69,6 +72,18 @@ import type {
   ClientNotificationDeliveriesResponse,
   ClientChatDeliveriesResponse,
   AdminAuditResponse,
+  AgentDetectionStatus,
+  DetectionMode,
+  CaptureListResponse,
+  CaptureResponse,
+  StartCaptureRequest,
+  CaptureSignaturesQuery,
+  CaptureSignaturesResponse,
+  LabelCaptureSignatureRequest,
+  LabelCaptureSignatureResponse,
+  BatchLabelCaptureSignaturesRequest,
+  BatchLabelCaptureSignaturesResponse,
+  ReevaluateCaptureResponse,
   ClientChatMessage,
   ClientChatMessageListResponse,
   ClientChatRoom,
@@ -612,25 +627,45 @@ export async function getUserModelRoutingTraffic(cursor: { after?: string; insta
   );
 }
 
+/** `agentLayers` replaces every Agent layer, so the caller includes it only
+ * when the Router's GET returned `agentLayers`; without it, only the default
+ * layer is replaced and the request body is byte-identical to the legacy one. */
 export async function replaceUserModelRouting(input: ReplaceUserModelRoutingRequest) {
   const started = readAuthState();
+  const { agentLayers, ...legacy } = input;
   const body = await parseJson<UserModelRoutingResponse>(
     await authFetch("/v1/me/model-routing", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(input),
+      body: JSON.stringify(agentLayers ? { ...legacy, agentLayers } : legacy),
     }, started),
   );
   assertCurrentLoginContext(started);
   return body;
 }
 
+/** `agentKey` is sent only when set, so default-layer tests keep the legacy body. */
 export async function testUserModelRouting(input: UserModelRoutingTestRequest) {
+  const { agentKey, ...legacy } = input;
   return parseJson<UserModelRoutingTestResponse>(
     await authFetch("/v1/me/model-routing/test", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(input),
+      body: JSON.stringify(agentKey ? { ...legacy, agentKey } : legacy),
+    }),
+  );
+}
+
+/** Read-only dry run of the saved configuration: no upstream request, no breaker
+ * change, no write. Only Routers that return `agentLayers` serve this path. */
+export async function resolveUserModelRouting(input: ModelRoutingResolveRequest, signal?: AbortSignal) {
+  return parseJson<ModelRoutingResolveResponse>(
+    await authFetch("/v1/me/model-routing/resolve", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ agentKey: input.agentKey ?? null, appType: input.appType, model: input.model }),
+      cache: "no-store",
+      signal,
     }),
   );
 }
@@ -749,6 +784,105 @@ export async function getAdminAudit(limit = 100) {
   return parseJson<AdminAuditResponse>(
     await authFetch(`/v1/admin/audit?${params}`, { cache: "no-store" }),
   );
+}
+
+// ---- Agent detection (admin): Owner mode and capture audit ----
+
+const AGENT_DETECTION_BASE = "/v1/admin/agent-detection";
+
+function agentCapturePath(captureId: string, suffix = "") {
+  return `${AGENT_DETECTION_BASE}/captures/${encodeURIComponent(captureId)}${suffix}`;
+}
+
+export async function getAgentDetection() {
+  return parseJson<AgentDetectionStatus>(await authFetch(AGENT_DETECTION_BASE, { cache: "no-store" }));
+}
+
+/** 409 `agent_detection_version_conflict` when another admin changed the mode first. */
+export async function setAgentDetectionMode(mode: DetectionMode, expectedVersion: number) {
+  return parseJson<AgentDetectionStatus>(
+    await authFetch(AGENT_DETECTION_BASE, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode, expectedVersion }),
+    }),
+  );
+}
+
+export async function listAgentCaptures() {
+  return parseJson<CaptureListResponse>(await authFetch(`${AGENT_DETECTION_BASE}/captures`, { cache: "no-store" }));
+}
+
+export async function startAgentCapture(body: StartCaptureRequest) {
+  return parseJson<CaptureResponse>(
+    await authFetch(`${AGENT_DETECTION_BASE}/captures`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  );
+}
+
+export async function stopAgentCapture(captureId: string) {
+  return parseJson<CaptureResponse>(await authFetch(agentCapturePath(captureId, "/stop"), { method: "POST" }));
+}
+
+/** 204 on success; 409 `agent_capture_still_active` while the session runs. */
+export async function deleteAgentCapture(captureId: string) {
+  await parseJson<unknown>(await authFetch(agentCapturePath(captureId), { method: "DELETE" }));
+}
+
+export async function listAgentCaptureSignatures(captureId: string, query: CaptureSignaturesQuery = {}) {
+  const params = new URLSearchParams();
+  if (query.verdict && query.verdict !== "all") params.set("verdict", query.verdict);
+  if (query.agent) params.set("agent", query.agent);
+  if (query.offset) params.set("offset", String(query.offset));
+  if (query.limit) params.set("limit", String(query.limit));
+  const search = params.toString();
+  return parseJson<CaptureSignaturesResponse>(
+    await authFetch(agentCapturePath(captureId, `/signatures${search ? `?${search}` : ""}`), { cache: "no-store" }),
+  );
+}
+
+/** 409 `agent_capture_label_conflict` when the label revision moved. */
+export async function labelAgentCaptureSignature(captureId: string, signature: string, body: LabelCaptureSignatureRequest) {
+  return parseJson<LabelCaptureSignatureResponse>(
+    await authFetch(agentCapturePath(captureId, `/signatures/${encodeURIComponent(signature)}/label`), {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  );
+}
+
+/** All-or-nothing: one stale revision rejects the whole batch with 409. */
+export async function labelAgentCaptureSignatures(captureId: string, body: BatchLabelCaptureSignaturesRequest) {
+  return parseJson<BatchLabelCaptureSignaturesResponse>(
+    await authFetch(agentCapturePath(captureId, "/labels"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  );
+}
+
+export async function reevaluateAgentCapture(captureId: string) {
+  return parseJson<ReevaluateCaptureResponse>(await authFetch(agentCapturePath(captureId, "/reevaluate"), { method: "POST" }));
+}
+
+/** Downloads the labelled signatures as regression fixtures (`agent-detect-capture-<id8>.json`). */
+export async function downloadAgentCaptureFixtures(captureId: string) {
+  const response = await authFetch(agentCapturePath(captureId, "/fixtures"), { cache: "no-store" });
+  if (!response.ok) await parseJson<unknown>(response);
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = fixtureFilename(captureId);
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(url);
 }
 
 export async function requeueClientChatDelivery(deliveryId: string) {

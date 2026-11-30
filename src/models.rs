@@ -380,6 +380,10 @@ pub struct UserModelRouteInput {
 #[serde(rename_all = "camelCase")]
 pub struct UserModelRouteView {
     pub id: String,
+    /// The layer this rule lives in: `''` for the default layer. Not serialized:
+    /// the response already groups rules by layer (`routes` / `agentLayers`).
+    #[serde(skip)]
+    pub agent_key: String,
     pub app_type: String,
     pub requested_model: String,
     pub target_share_id: String,
@@ -457,6 +461,36 @@ pub struct UserModelRoutingResponse {
     pub updated_at: Option<DateTime<Utc>>,
     pub test_capabilities: ModelRouteTestCapabilities,
     pub route_recent_results: Vec<ModelRouteRecentResult>,
+    /// Always the six Agent layers in `AgentKey::ALL` order. `routes` above
+    /// stays the default layer only, so clients without layer support keep
+    /// working unchanged.
+    pub agent_layers: Vec<UserModelRoutingAgentLayerView>,
+    pub agent_detection: UserModelRoutingAgentDetection,
+    /// Present only while an Owner capture covers this user (plan §10.4).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_capture: Option<UserModelRoutingAgentCapture>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserModelRoutingAgentLayerView {
+    pub agent_key: crate::agent_detect::AgentKey,
+    pub enabled: bool,
+    pub strict: bool,
+    pub routes: Vec<UserModelRouteView>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserModelRoutingAgentDetection {
+    pub mode: crate::agent_detect::policy::DetectionMode,
+    pub ruleset: &'static str,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserModelRoutingAgentCapture {
+    pub until: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -533,6 +567,69 @@ pub struct ModelRouteRecentResult {
 pub struct ReplaceUserModelRoutingRequest {
     pub expected_revision: u64,
     pub routes: Vec<UserModelRouteInput>,
+    /// Present: replaces every Agent layer (an omitted Agent becomes enabled,
+    /// non-strict and empty). Absent: only the default layer is replaced.
+    #[serde(default)]
+    pub agent_layers: Option<Vec<UserModelRoutingAgentLayerInput>>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UserModelRoutingAgentLayerInput {
+    pub agent_key: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub strict: bool,
+    #[serde(default)]
+    pub routes: Vec<UserModelRouteInput>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UserModelRoutingResolveRequest {
+    #[serde(default)]
+    pub agent_key: Option<String>,
+    pub app_type: String,
+    pub model: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserModelRoutingResolveCandidate {
+    pub target_share_id: String,
+    /// 0 is the primary target.
+    pub position: usize,
+    /// eligible, offline, circuit_open, missing, app_unavailable or unauthorized.
+    pub status: &'static str,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserModelRoutingResolveError {
+    pub code: &'static str,
+    pub message: String,
+    pub details: serde_json::Value,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserModelRoutingResolveResponse {
+    pub agent_key: Option<crate::agent_detect::AgentKey>,
+    pub app_type: String,
+    pub model: String,
+    pub revision: u64,
+    pub layer_enabled: bool,
+    pub strict: bool,
+    pub matched: bool,
+    pub matched_layer: Option<&'static str>,
+    pub inherited: bool,
+    pub route_id: Option<String>,
+    /// The matched rule key: the model name, or `*` for the wildcard.
+    pub rule_model: Option<String>,
+    pub matched_wildcard: bool,
+    pub candidates: Vec<UserModelRoutingResolveCandidate>,
+    pub error: Option<UserModelRoutingResolveError>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -544,6 +641,9 @@ pub struct UserModelRoutingTestRequest {
     pub mode: ModelRouteTestMode,
     #[serde(default)]
     pub expected_revision: Option<u64>,
+    /// Test the rule this Agent's requests would hit. Absent: the default layer.
+    #[serde(default)]
+    pub agent_key: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -572,6 +672,12 @@ pub struct UserModelRoutingTestResponse {
     pub attempts: Option<Vec<ModelRouteAttempt>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub body_state: Option<ModelRouteBodyState>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_key: Option<crate::agent_detect::AgentKey>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub matched_layer: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inherited: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize)]

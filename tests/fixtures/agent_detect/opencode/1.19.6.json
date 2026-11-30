@@ -1,0 +1,101 @@
+[
+  {
+    "source": "opencode 1.19.6 binary strings (same UA and session headers)",
+    "appType": "claude",
+    "path": "/v1/messages",
+    "pathAgentKey": null,
+    "headers": [
+      [
+        "user-agent",
+        "opencode/latest/1.19.6/cli"
+      ],
+      [
+        "x-opencode-session-id",
+        "ses_01JQ"
+      ],
+      [
+        "x-session-affinity",
+        "aff_01JQ"
+      ],
+      [
+        "x-session-id",
+        "aff_01JQ"
+      ],
+      [
+        "x-opencode-project",
+        "prj_01"
+      ],
+      [
+        "x-opencode-session",
+        "aff_01JQ"
+      ]
+    ],
+    "expected": {
+      "agent": "opencode",
+      "source": "fingerprint",
+      "variant": "cli"
+    }
+  },
+  {
+    "source": "opencode 1.19.6 binary strings (same UA and session headers)",
+    "appType": "codex",
+    "path": "/v1/chat/completions",
+    "pathAgentKey": null,
+    "headers": [
+      [
+        "user-agent",
+        "opencode/latest/1.19.6/cli"
+      ],
+      [
+        "x-opencode-session-id",
+        "ses_01JQ"
+      ],
+      [
+        "x-session-affinity",
+        "aff_01JQ"
+      ],
+      [
+        "x-session-id",
+        "aff_01JQ"
+      ],
+      [
+        "x-opencode-project",
+        "prj_01"
+      ],
+      [
+        "x-opencode-session",
+        "aff_01JQ"
+      ],
+      [
+        "x-opencode-parent-session-id",
+        "ses_00AA"
+      ],
+      [
+        "x-parent-session-id",
+        "ses_00AA"
+      ]
+    ],
+    "expected": {
+      "agent": "opencode",
+      "source": "fingerprint",
+      "variant": "cli+subagent"
+    },
+    "note": "subagent session"
+  },
+  {
+    "source": "opencode 1.19.6 binary strings (same UA and session headers)",
+    "appType": "claude",
+    "path": "/v1/messages",
+    "pathAgentKey": null,
+    "headers": [
+      [
+        "user-agent",
+        "opencode/latest/1.19.6/cli"
+      ]
+    ],
+    "expected": {
+      "agent": null
+    },
+    "note": "UA without session headers"
+  }
+]

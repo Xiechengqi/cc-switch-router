@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  agentTrafficCounts,
   applyTrafficSnapshot,
   EMPTY_TRAFFIC,
   isModelRouteTrafficSnapshot,
@@ -11,6 +12,8 @@ import {
   TRAFFIC_BUCKETS,
   TRAFFIC_CAPACITY,
   TRAFFIC_WINDOW_MS,
+  trafficAgentInfo,
+  trafficAgentRouted,
 } from "./model-routing-traffic";
 import type { ModelRouteTrafficEvent, ModelRouteTrafficSnapshot } from "./types";
 
@@ -93,4 +96,43 @@ test("queue counters attribute forwards, failures and landings per Share and min
   assert.equal(stats.get("a")!.buckets.length, TRAFFIC_BUCKETS);
   assert.equal(stats.get("a")!.buckets[TRAFFIC_BUCKETS - 1], 1, "the current minute holds the 30-second-old request");
   assert.equal(stats.get("a")!.buckets[TRAFFIC_BUCKETS - 4], 1, "the three-minute-old request lands three buckets back");
+});
+
+test("Agent fields default to null / none / false when an older Router omits them", () => {
+  assert.deepEqual(trafficAgentInfo(event(1)), {
+    agentKey: null, detectionSource: "none", variant: null, conflict: false,
+    matchedLayer: null, inherited: false, ruleset: "", observed: false,
+  });
+  // Unknown values from a newer Router read as absent rather than breaking the row.
+  const odd = trafficAgentInfo(event(2, {
+    agentKey: "cursor" as never, detectionSource: "magic" as never, matchedLayer: "other" as never, variant: "",
+  }));
+  assert.equal(odd.agentKey, null);
+  assert.equal(odd.detectionSource, "none");
+  assert.equal(odd.matchedLayer, null);
+  assert.equal(odd.variant, null);
+  const full = trafficAgentInfo(event(3, {
+    agentKey: "grok", detectionSource: "header", variant: "cli", conflict: false,
+    matchedLayer: "default", inherited: true, ruleset: "r7", observed: false,
+  }));
+  assert.deepEqual(full, {
+    agentKey: "grok", detectionSource: "header", variant: "cli", conflict: false,
+    matchedLayer: "default", inherited: true, ruleset: "r7", observed: false,
+  });
+});
+
+test("only detections that picked the layer count as routed, and counts are per Agent", () => {
+  const routed = event(1, { agentKey: "codex", detectionSource: "path" });
+  const fingerprint = event(2, { agentKey: "codex", detectionSource: "fingerprint" });
+  const observed = event(3, { agentKey: "codex", detectionSource: "fingerprint", observed: true });
+  const conflict = event(4, { agentKey: null, detectionSource: "fingerprint", conflict: true });
+  const pi = event(5, { agentKey: "pi", detectionSource: "header" });
+  assert.equal(trafficAgentRouted(trafficAgentInfo(routed)), true);
+  assert.equal(trafficAgentRouted(trafficAgentInfo(fingerprint)), true);
+  assert.equal(trafficAgentRouted(trafficAgentInfo(observed)), false, "observe mode did not pick the layer");
+  assert.equal(trafficAgentRouted(trafficAgentInfo(conflict)), false);
+  assert.equal(trafficAgentRouted(trafficAgentInfo(event(6))), false);
+  assert.deepEqual(agentTrafficCounts([routed, fingerprint, observed, conflict, pi, event(6)]), {
+    "claude-code": 0, codex: 2, grok: 0, agy: 0, opencode: 0, pi: 1,
+  });
 });

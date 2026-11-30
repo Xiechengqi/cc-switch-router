@@ -55,7 +55,7 @@
 | Claude Code | `anthropics/claude-code` | `800e2c899002`（v2.1.332） | 仓库只有 CHANGELOG、插件和文档，CLI 本体是闭源 bundle。特征取自本机已安装的 2.1.329 二进制的静态字符串，未运行程序 |
 | Codex CLI | `openai/codex` | `f0f10409318a`（main，最新稳定标签 rust-v0.172.0） | 有，Rust workspace `codex-rs` |
 | Grok Build | `xai-org/grok-build` | `2bdd1d6a6369`（`SOURCE_REV` 559751fd） | 有，是 2026-09-29 的源码快照。本机 1.0.92 二进制的字符串与之一致 |
-| Antigravity CLI | `google-antigravity/antigravity-cli` | `461050d89884`（1.5.20） | 无，只有 release 说明。特征取自本机已安装二进制的静态字符串 |
+| Antigravity CLI | `google-antigravity/antigravity-cli` | `461050d89884`（1.5.20） | 无，只有 release 说明。特征取自本机 `/data/antigravity/bin/agy`（含 `LINUX.1.5.20`）的静态分析：解析 Go pclntab 定位函数，反汇编后还原字符串引用，未运行程序。另参照 `/data/projects/proxy/Antigravity/` 下反代项目的实测 UA（只读） |
 | OpenCode | `anomalyco/opencode` | `7badd5f1ff81`（默认分支 `dev`，`packages/cli` 版本 2.4.3） | 有，只稀疏检出 `packages/core`、`packages/ai`、`packages/cli`。另对照了本机 `/data/opencode/bin/opencode`（2026-11-17 构建，含字符串 `opencode/1.19.6`）的静态字符串 |
 | pi | `earendil-works/pi` | `31f506b8b574`（v1.7.0） | 有，只稀疏检出 `packages/ai`、`packages/coding-agent` |
 
@@ -106,13 +106,23 @@ Grok 会访问三种上游接口：`/chat/completions`、`/responses`（这两�
 
 #### Antigravity CLI（`agy`）
 
+函数名均来自 1.5.20 二进制的 pclntab，“出处”中的“二进制”即指该版本。
+
 | 信号 | 取值 | 是否稳定 | 出处 |
 |---|---|---|---|
-| 连接方式 | 两种：Gemini API key 模式用 `GOOGLE_GEMINI_BASE_URL`；企业网关模式用 `AGY_LLM_GATEWAY_URL`，远端必须是 https。网关模型目录可用 `AGY_LLM_GATEWAY_MODELS` 设置，wire protocol（`AGY_LLM_GATEWAY_WIRE_PROTOCOL`）是 Gemini 格式（归为 `gemini` 协议）或 OpenAI 格式（归为 `codex` 协议）。接入写法见第 8 节 | 由配置决定 | `clients/agy/CHANGELOG.md:298,1097,1108`；本机二进制字符串 |
-| `User-Agent` | 二进制里有模板 `%s/%s (%s)`，参数含 `os_type=`；产品名尚未确认 | 未确认 | 本机二进制字符串 |
-| `x-goog-api-client` | 含 `google-genai-sdk/<v>`（Go genai SDK） | 不唯一，只能当佐证 | 本机二进制字符串 |
+| 连接方式 | 两种：Gemini API key 模式用 `GOOGLE_GEMINI_BASE_URL`；企业网关模式用 `AGY_LLM_GATEWAY_URL`，远端必须是 https。网关模型目录可用 `AGY_LLM_GATEWAY_MODELS` 设置。wire protocol（`AGY_LLM_GATEWAY_WIRE_PROTOCOL`）只接受 `genai`（归为 `gemini` 协议）和 `openai`（归为 `codex` 协议） | 由配置决定 | `clients/agy/CHANGELOG.md:298,1097,1108`；二进制 `AdminSettings.Validate` |
+| 请求路径 | 网关 `genai`：`<base>/v1beta/models/<m>:streamGenerateContent?alt=sse` 和 `:generateContent`；网关 `openai`：`<base>/v1/chat/completions` 或 `<base>/chat/completions`。一律 `POST`，`Content-Type: application/json` | 每个推理请求都有 | 二进制 `CodeAssistClient.buildGatewayHTTPRequest` |
+| `User-Agent` | `antigravity/cli/<ver> (aidev_client; os_type=<os>; arch=<arch>[; auth_method=<m>][; datacollection_opt_in=false][; host_path=…][; proxy_client=…][; purpose=…])`。三段是产品名、surface 和版本，括号内各项用 `; ` 连接，可选项按这个顺序出现。`os_type`、`arch` 取 Go 的 `GOOS`、`GOARCH`（如 `linux`、`amd64`、`darwin`、`arm64`）。`auth_method` 在网关模式为 `gateway`，Gemini API key 模式为 `gemini_api_key`，Google 账号登录为 `consumer` | 每个推理请求都有。网关模式由 agy 自己设置，只在请求里还没有 UA 时写入，自定义头改不了它（`User-Agent` 在保留头名单里） | 二进制 `codeassistclient.userAgent`（格式 `%s/%s/%s (%s)`，回退格式 `%s/%s`、`%s/%s/%s`）、`gateway.(*AuthProvider).SetHTTPHeaders`、`GeminiAPIKeyAuthProvider`；OmniRoute `open-sse/services/antigravityHeaders.ts:33-36` 的实测 CLI UA 与之一致 |
+| 自定义头 | 只有网关模式支持（`AGY_LLM_GATEWAY_HEADERS`）。保留头为 `Connection`、`Content-Length`、`Content-Type`、`Host`、`Transfer-Encoding`、`User-Agent`，`Authorization` 单独处理（显式给出时覆盖 API key）。自定义头只发给与网关 URL 主机和端口都相同的请求 | 由配置决定 | 二进制 `admincontrols.init`、`admincontrols.CanonicalGatewayHeaders`、`shouldAttachGatewayHeaders` |
+| `x-goog-api-client` | Go genai SDK 的 `google-genai-sdk/<v> gl-go/<v>`。二进制里只有 genaisdk 的 Vertex 编解码会加它，网关路径不经过 | 不唯一，只能当佐证 | 二进制 `appendSDKHeaders` |
 
-`agy` 闭源，目前没有可以单独成立的专有信号。第一期不对它做指纹自动识别，只靠第 4.2 节的显式声明。用第 10 节的识别审计拿到真实样本后，在 A4 补规则。网关 URL 本来就由用户填写，所以显式声明对 `agy` 是最可靠也最省事的方式。
+另外几点：
+
+- **没有 Stainless 头：** 二进制里没有 `X-Stainless-*`、`OpenAI/Go`、`Anthropic/Go`。网关 `openai` 模式由 agy 自己拼 Chat Completions 请求，不用 OpenAI SDK，所以带 `x-stainless-*` 的请求不是 agy。
+- **同名产品的其他 UA 不是 agy CLI：** 同一个构造函数也给其他 surface 用。`antigravity/ide/<ver> (aidev_client; …)` 是 Antigravity IDE（Antigravity-Manager `docs/HAR_NATIVE_PROTOCOL_ALIGNMENT_AND_BUG_AUDIT.md` 2.1 节的抓包），`antigravity/hub/<ver> (…; cl=<n>)` 是 Hub（CLIProxyAPI，`cl=` 只在 surface 为 `hub` 时出现），`antigravity/<ver> <os>/<arch>` 和带 `google-api-nodejs-client/` 的是旧版 IDE 的 Node 客户端（OmniRoute 同一文件）。IDE 走网关时也可能带 `auth_method=gateway`，所以规则必须锁定 surface `cli`。
+- **反代会伪造这些 UA：** 上面这些反代项目都向 Google 发送伪造的 Antigravity UA。它们转发到我们入口的请求一般带自己的 UA，但仍可能原样带上，所以这只是诚实客户端的识别依据，不是认证。
+- **产品名可被覆盖：** 二进制有 `SetUserAgentNameOverride`，嵌入方可以把 `antigravity` 换成别的名字。换过名字的请求识别不出，只能显式声明。
+- **还没有逐字确认的部分：** surface 的字面量 `cli` 没有在二进制里直接找到，依据是 OmniRoute 的实测 UA，加上二进制中 surface 为 3 个字符、并对 `hub` 特殊处理的逻辑。Gemini API key 模式的推理请求走同一个 UA 构造函数，这一点由调用关系推断，没有抓包。这两点在 A4 用审计样本确认。
 
 #### OpenCode（`opencode`）
 
@@ -134,7 +144,7 @@ pi 的身份头集中在 `packages/ai/src/utils/identity.ts`，coding-agent 的�
 | 信号 | 取值 | 是否稳定 | 出处 |
 |---|---|---|---|
 | `User-Agent` | 默认是详细格式：`pi/<ver> (<platform>; node/v<x> 或 bun/<x>; <arch>)`。身份可改为 `pi`（short）或任意值（custom） | coding-agent 的每个请求都有，Anthropic、OpenAI Completions、OpenAI Responses 三种接口都发 | `packages/ai/src/utils/identity.ts:75-83,141-143` |
-| `x-stainless-lang`、`x-stainless-runtime` | `js`，以及与 UA 中一致的 `node` 或 `bun` | pi 使用官方 Anthropic 和 OpenAI JS SDK，不会删掉这些头 | `packages/ai/package.json`（`@anthropic-ai/sdk` 0.129.0、`openai` 7.59.0） |
+| `x-stainless-lang`、`x-stainless-runtime` | `js`，以及与 UA 中的运行时一致的值：UA 为 `node` 时是 `node`；UA 为 `bun` 时是 `node` 或 `unknown`（Stainless 的 `internal/detect-platform` 没有 Bun 分支，Bun 下报告 `node` 或 `unknown`，从不报告 `bun`） | pi 使用官方 Anthropic 和 OpenAI JS SDK，不会删掉这些头 | `packages/ai/package.json`（`@anthropic-ai/sdk` 0.129.0、`openai` 7.59.0） |
 | `session-id` + `x-client-request-id` | 同为会话 ID | 只在 OpenAI Responses 接口、并且有会话时出现 | `packages/ai/src/api/openai-responses.ts:311-320` |
 | `x-session-affinity` | 会话 ID | 只在 OpenRouter，或模型 `compat` 显式开启时出现 | `api/openai-completions.ts:692-701`、`api/anthropic-messages.ts:1203-1206` |
 | 归属头 | `X-OpenRouter-Title`、`X-BILLING-INVOKE-ORIGIN`、`x-opencode-client: pi` | 只发给 OpenRouter、NVIDIA、opencode.ai，不会发给我们 | `identity.ts:107-130` |
@@ -152,7 +162,7 @@ pi 的身份头集中在 `packages/ai/src/utils/identity.ts`，coding-agent 的�
 1. **Agent 只是路由偏好，不是授权边界。** 伪造 Agent 最多只会让请求走到该用户自己配置的另一组 Share。每次请求照常重新检查权限。所以识别不追求防伪，只追求诚实的客户端被准确识别。
 2. **用户显式声明优先于自动识别。**
 3. **宁可识别不出，也不误判。** 只有 SDK 自带的通用信号时，一律不识别，走默认通用层。
-4. **识别是纯函数。** 只读请求头，不读请求体，不写任何状态。
+4. **识别是纯函数。** 只读请求头、协议和路径模板，不读请求体，不写任何状态。
 
 ### 4.2 判定顺序
 
@@ -174,13 +184,13 @@ pi 的身份头集中在 `packages/ai/src/utils/identity.ts`，coding-agent 的�
 | `claude-code` | UA 匹配 `^claude-cli/\d`，并且（`x-app` 为 `cli` 或 `cli-bg`，或带 `X-Claude-Code-Session-Id`） | entrypoint；有 `agent-sdk/` 时记 `agent-sdk` |
 | `codex` | 带 `originator`，UA 以 `<originator>/` 开头，originator 不是 ChatGPT 桌面端取值（`codex_atlas`、`codex_chatgpt_desktop`，上游 `is_first_party_chat_originator`），并且 originator 是官方取值（3.2 节）或请求同时带 `session-id` 和 `thread-id` | originator 值 |
 | `grok` | 带 `x-grok-client-identifier`，并且 UA 中出现 `grok-shell/`，或带 `x-grok-conv-id` / `x-grok-req-id` | identifier 值 |
-| `agy` | 第一期不做 | — |
+| `agy` | UA 完整匹配 `^antigravity/cli/\d+\.\d+\.\d+\S* \(aidev_client; os_type=[^;()]+; arch=[^;()]+(; [a-z_]+=[^;()]*)*\)$`，其中 `auth_method` 为 `gateway` 或 `gemini_api_key`；并且结构一致：`gateway` 时协议为 `gemini`（路径 `/v1beta/models` 或 `/v1beta/models/…`）或 `codex`（路径为 `/v1/chat/completions` 或 `/v1/models`），`gemini_api_key` 时只能是 `gemini`；并且不带任何 `x-stainless-*` 头 | `auth_method` 值 |
 | `opencode` | UA 匹配 `^opencode/[^/\s]+/[^/\s]+/[^/\s]+`，并且带 `x-opencode-session-id` 或 `x-session-affinity` | UA 中的 `<client>`，有 `x-opencode-parent-session-id` 时另记 `subagent` |
-| `pi` | UA 完整匹配详细格式 `^pi/\d+\.\d+\.\d+\S* \([^;]+; (node\|bun)/[^;]+; [^)]+\)$`，并且 `x-stainless-lang` 为 `js`、`x-stainless-runtime` 与 UA 中的运行时一致 | 运行时（`node` 或 `bun`） |
+| `pi` | UA 完整匹配详细格式 `^pi/\d+\.\d+\.\d+\S* \([^;]+; (node\|bun)/[^;]+; [^)]+\)$`，并且 `x-stainless-lang` 为 `js`、`x-stainless-runtime` 与 UA 中的运行时一致（UA 为 `bun` 时接受 `node` 或 `unknown`） | 运行时（`node` 或 `bun`） |
 
 **冲突：** 同一请求同时满足两个 Agent 的规则时，判为 `none` 并标记 `conflict`，不靠猜测选一个。
 
-**明确排除：** 只有 `x-stainless-*`、`x-goog-api-client`、`OpenAI/`、`Anthropic/`、`google-genai-sdk/` 这类 SDK 信号时，判为 `none`。
+**明确排除：** 只有 `x-stainless-*`、`x-goog-api-client`、`OpenAI/`、`Anthropic/`、`google-genai-sdk/` 这类 SDK 信号时，判为 `none`。`antigravity/ide/`、`antigravity/hub/` 和 `antigravity/<ver> <os>/<arch>` 形式的 UA 不判为 `agy`（3.2 节）。
 
 **pi 规则的说明：** pi 发给我们的请求里，专有信号只有 UA 一项，所以把“SDK 头与 UA 声明的运行时一致”当作结构信号。这不违反上一条：SDK 头只用来佐证 UA，不能单独成立。UA 为 short 或 custom 形式时不识别。
 
@@ -191,11 +201,13 @@ pi 的身份头集中在 `packages/ai/src/utils/identity.ts`，coding-agent 的�
 - `src/agent_detect/mod.rs`（拟新增模块，规则在 `rules.rs`，Owner 模式在 `policy.rs`）：定义
   - `AgentKey` 枚举：`ClaudeCode`、`Codex`、`Grok`、`Agy`、`OpenCode`、`Pi`，字符串值为 `claude-code`、`codex`、`grok`、`agy`、`opencode`、`pi`；
   - `AgentDetection { agent, source, variant, conflict, signals }`，其中 `signals` 只记录命中的信号名和 UA 产品名，不记录会话 ID 之类的取值；
-  - `detect_agent(path_prefix: Option<&str>, headers: &HeaderMap) -> Result<AgentDetection, AgentDetectError>`；
+  - `detect_agent(path_prefix: Option<&str>, app_type: Option<&str>, path_template: &str, headers: &HeaderMap) -> Result<AgentDetection, AgentDetectError>`。现有代码的协议是字符串（`claude` / `codex` / `gemini`），没有对应的枚举，这里沿用字符串。协议和路径模板按剥离前缀后的路径计算，只给需要结构信号的规则用（目前是 `agy`）；
   - 常量 `AGENT_DETECT_RULESET`（例如 `2026-11-30.1`），每次改规则时递增，写进路径视图和审计样本，用来比较不同规则版本的识别结果。
   - 每条规则的注释写明 3.2 节的出处和核对版本。
-- **规则只能读两类信息：** 第 10.4 节白名单中保留原值的请求头，以及其他请求头是否存在。这样审计样本可以离线重新评估（10.8 节），由单测强制检查。
+- **规则只能读三类信息：** 第 10.4 节白名单中保留原值的请求头，其他请求头是否存在，以及协议和路径模板。这样审计样本可以离线重新评估（10.8 节），由单测强制检查。
 - `user_model_proxy_handler` 在 `BodyContext::attach` 之前剥离前缀（4.5 节）。`user_model_proxy_handler_inner` 在认证之后、`GET` 模型列表分支之前调用识别。模型列表、`count_tokens` 和推理请求用同一个识别结果。
+- **识别时的协议：** 识别发生在现有的协议推断之前，所以先算出协议：`GET` 请求先用 `unified_model_list_app`，得不到时再用 `infer_user_model_request_app`；两者都得不到时传 `None`，这个请求随后照常返回 404 `path_unsupported`。现有的两个调用点改为使用这次的结果，不重复计算。
+- **命名：** 现有的 `request_agent`（客户端日志、metrics、`usage_account.rs`）存的其实是协议名，与本文的 Agent 无关。新字段一律叫 `agent_key`，不复用也不改名 `request_agent`。
 - `/agent/<key>/` 前缀只在统一入口的 host 上识别。直连 Share 的路径不变。
 
 ### 4.5 前缀与声明头的处理
@@ -317,7 +329,7 @@ Agent 精确  >  Agent `*`  >  默认精确  >  默认 `*`
        4. 重建索引 `idx_user_model_routes_target`（最新定义在 `0031`）和 `idx_user_model_route_candidates_route`（`0110`）。
      - 这样可以避免直接 `DROP TABLE user_model_routes` 级联删掉所有候选。迁移测试在外键打开的条件下证明：迁移前后候选的条数、顺序和 route_id 完全一致，两个索引都存在。
    - **新表 `user_model_routing_agents`：**
-     - 字段为 `(user_id, agent_key, enabled, strict, created_at, updated_at)`，主键 `(user_id, agent_key)`。
+     - 字段为 `(user_id, agent_key, enabled, strict, created_at, updated_at)`，主键 `(user_id, agent_key)`。`user_id` 为 `REFERENCES users(id) ON DELETE CASCADE`，与 `user_model_routes` 一致；`agent_key` 用与规则表相同的 `CHECK`。
      - 没有记录的 Agent，等同于“已启用、非严格、没有规则”，也就是完全继承默认层。
    - **审计：** `user_model_route_events.routes_json` 记录默认层规则和 `agentLayers`。
    - **容量：**
@@ -438,7 +450,7 @@ Agent 精确  >  Agent `*`  >  默认精确  >  默认 `*`
 | Claude Code | 环境变量 `ANTHROPIC_BASE_URL`（也可以写在 settings.json 的 `env` 里） | `<入口>/agent/claude-code`，**不带** `/v1`。SDK 自己拼 `/v1/messages?beta=true` | `ANTHROPIC_CUSTOM_HEADERS`，每行一个 `Name: value` | 只有设置了 `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY` 才会请求，地址为 `<base>/v1/models?limit=1000` | 本机 2.1.329 二进制字符串；`clients/claude-code/CHANGELOG.md:5963,8545` |
 | Codex CLI | `config.toml` 中 `[model_providers.<id>] base_url`；内置 openai provider 用 `openai_base_url` | `<入口>/agent/codex/v1`，**带** `/v1`。只支持 Responses 接口 | provider 的 `http_headers` 或 `env_http_headers` | 自定义 provider 会请求 `<base>/models?client_version=…`，期望的是 Codex 自己的目录格式 | `codex-rs/model-provider-info/src/lib.rs:157,206,211`、`codex-rs/codex-client/src/provider.rs:60-82`、`codex-rs/codex-api/src/endpoint/models.rs:33-45` |
 | Grok Build | `~/.grok/config.toml` 中 `[model_providers.<id>] base_url` 加 `api_backend` | `<入口>/agent/grok/v1`，**带** `/v1`，Messages 后端也一样（它拼的是 `messages`，不是 `v1/messages`） | provider 的 `extra_headers` 或 `env_http_headers` | 自定义 provider 不请求 | `crates/codegen/xai-grok-shell/src/agent/model_providers.rs:11-21`、`crates/codegen/xai-grok-sampler/src/client.rs:367-418,545-558` |
-| Antigravity CLI | Gemini API key 模式用 `GOOGLE_GEMINI_BASE_URL`；企业网关模式用 `AGY_LLM_GATEWAY_URL`，再加 `AGY_LLM_GATEWAY_WIRE_PROTOCOL` | `<入口>/agent/agy`，**不带**版本段。它自己拼 `/v1beta/...`，末尾多写的 `/v1beta` 也会被去掉。非 localhost 必须用 https | 只有网关模式支持（`AGY_LLM_GATEWAY_HEADERS`），并且有保留头名单；Gemini API key 模式不支持 | 网关模式会请求 `/v1beta/models?pageSize=1000` 或 `/v1/models` | `clients/agy/CHANGELOG.md:298,331,1097,1108`；本机二进制字符串 |
+| Antigravity CLI | Gemini API key 模式用 `GOOGLE_GEMINI_BASE_URL`；企业网关模式用 `AGY_LLM_GATEWAY_URL`，再加 `AGY_LLM_GATEWAY_WIRE_PROTOCOL` | `<入口>/agent/agy`，**不带**版本段。它自己拼 `/v1beta/...`，末尾多写的 `/v1beta` 也会被去掉。非 localhost 必须用 https | 只有网关模式支持（`AGY_LLM_GATEWAY_HEADERS`，例如 `x-cc-switch-agent: agy`）；Gemini API key 模式不支持 | 网关模式会请求 `/v1beta/models?pageSize=1000` 或 `/v1/models` | `clients/agy/CHANGELOG.md:298,331,1097,1108`；1.5.20 二进制 `buildGatewayHTTPRequest`、`admincontrols.init` |
 | OpenCode | `opencode.json` 中 `provider.<id>.options.baseURL`，由 `npm` 包决定接口 | `<入口>/agent/opencode/v1`，Anthropic 和 OpenAI 两类都**带** `/v1`；Gemini 类为 `<入口>/agent/opencode/v1beta` | provider 或 model 的 `headers` | 一般的自定义 provider 不请求 | `packages/core/src/v1/config/provider.ts:63,86-89`、`packages/ai/src/route/endpoint.ts:49-61`、`packages/core/src/aisdk-native.ts:114-139` |
 | pi | `~/.pi/agent/models.json` 中 `providers.<id>.baseUrl` 加 `api` | `openai-completions`、`openai-responses` 用 `<入口>/agent/pi/v1`；`anthropic-messages` 用 `<入口>/agent/pi`，**不带** `/v1`；`google-generative-ai` 用 `<入口>/agent/pi/v1beta` | provider、model 或 `modelOverrides` 的 `headers`，值可以是字面量、`$ENV` 或 `!command` | 自定义 provider 不请求 | `packages/coding-agent/src/core/model-config.ts:37-39,52-53,91-107`、`packages/ai/src/api/anthropic-messages.ts:771`、`packages/ai/src/providers/anthropic.ts:78` |
 
@@ -446,11 +458,12 @@ Agent 精确  >  Agent `*`  >  默认精确  >  默认 `*`
 
 - **版本段最容易写错。** pi 官方文档里的 Anthropic 示例 `"baseUrl": "https://proxy.example.com/v1"`（`packages/coding-agent/docs/models.md:74`）会拼出 `/v1/v1/messages`。`agent-access.ts` 生成配置片段时按上表处理版本段，界面上也注明哪些不带 `/v1`。
 - **自定义头的限制：**
-  - `agy` 只有网关模式能加头，保留头名单从二进制里读不出来，不能确认 `x-cc-switch-agent` 会不会被拦掉，所以 `agy` 只给路径前缀的写法。
+  - `agy` 只有网关模式能加头。保留头名单（3.2 节）不含 `x-cc-switch-agent`，所以网关模式可以用声明头。配置片段仍然只给路径前缀的写法，因为 Gemini API key 模式加不了头，而前缀两种模式都能用。
   - Claude Code 的 `ANTHROPIC_CUSTOM_HEADERS` 如果来自项目或托管 settings，设置路由类请求头时要用户确认，所以配置片段写成 shell 环境变量。
 - **模型列表：** 模型列表请求也带前缀，所以和推理请求按同一层选路（5.4 节）。Codex 期望 Codex 自己的目录格式，这是现在就存在的情况，本轮不改。
 - **本轮不改变的部分：** Codex 的 WebSocket 传输和推理请求用同一个 URL，统一入口对它的支持沿用现状。
-- 以上有两处是推断，没有源码佐证：`agy` 的 OpenAI 网关路径来自二进制字符串，pi 的 Gemini 路径由 SDK 拼接，而 SDK 源码没有镜像。这两处在 A4 用审计样本确认。
+- **`agy` 的 OpenAI 网关路径（2026-11-30 已确认）：** 统一入口只接受 `/v1/chat/completions`，不接受不带版本段的 `/chat/completions`（`infer_user_model_request_app`）。对 1.5.20 二进制 `CodeAssistClient.buildGatewayHTTPRequest` 的 `openai` 分支做了静态分析：base 以 `/v1` 结尾时只追加 `/chat/completions`，否则追加 `/v1/chat/completions`。所以两种写法都能落到 `/v1/chat/completions`，接入片段统一用 `<入口>/agent/agy`，和 `genai` 模式相同（`frontend/lib/agent-access.ts` 的 `AGY_OPENAI_GATEWAY_BASE_SUFFIX = ""`）。模型目录：`openai` 模式请求 `<base>/v1/models`；`genai` 模式先请求 `<base>/v1beta/models?pageSize=1000`，失败再回退到 `<base>/v1/models`。统一入口不放宽去接受 `/chat/completions`，因为放宽会影响所有客户端。
+- 以上有一处是推断，没有源码佐证：pi 的 Gemini 路径由 SDK 拼接，而 SDK 源码没有镜像。`agy` 的两种网关路径和 `openai` 模式的版本段处理已经在二进制的 `buildGatewayHTTPRequest` 里确认，Gemini API key 模式的路径和 UA 仍待确认。这几处在 A4 用审计样本确认。
 
 ## 9. 特征维护流程
 
@@ -458,7 +471,7 @@ Agent 精确  >  Agent `*`  >  默认精确  >  默认 `*`
 
 1. **同步上游：** 运行 `scripts/clients/sync-client-sources.sh`，或只同步相关仓库：`scripts/clients/sync-client-sources.sh codex grok`。同步前确认磁盘剩余空间。
 2. **对比实现：** 对照 `clients/SOURCES.tsv` 里上次核对的 commit，检查 3.2 节列出的构造位置有没有变化，例如 `git -C clients/codex log -p <旧commit>..HEAD -- codex-rs/login/src/auth/default_client.rs`。浅克隆没有旧 commit 时，就直接读当前实现，与本文记录逐项比较。
-3. **闭源客户端与已安装版本：** Claude Code 和 `agy` 只对本机已安装的二进制做只读的字符串分析，不运行它们。OpenCode 的上游默认分支经常领先于已发布版本，必要时也对本机二进制做同样的静态核对，把两个版本的差异记进 3.2 节。同时阅读 `clients/claude-code/CHANGELOG.md`、`clients/agy/CHANGELOG.md` 中有关请求头、UA 和网关的条目。
+3. **闭源客户端与已安装版本：** Claude Code 和 `agy` 只对本机已安装的二进制做只读的静态分析，不运行它们。`agy` 是 Go 程序，字符串不够时解析 pclntab 找到 3.2 节列出的函数，反汇编后还原它们引用的字符串；脚本用 `python3 -I` 放在新建的 `/tmp` 目录里，用完删除。OpenCode 的上游默认分支经常领先于已发布版本，必要时也对本机二进制做同样的静态核对，把两个版本的差异记进 3.2 节。同时阅读 `clients/claude-code/CHANGELOG.md`、`clients/agy/CHANGELOG.md` 中有关请求头、UA 和网关的条目。
 4. **利用审计样本：** 如果最近有采集会话，先看“不一致”和“未识别”的签名（第 10 节），导出已打标的用例。
 5. **更新规则与用例：**
    - 修改 `src/agent_detect/rules.rs` 的规则注释（出处和版本），并递增 `AGENT_DETECT_RULESET`。
@@ -526,6 +539,7 @@ Agent 精确  >  Agent `*`  >  默认精确  >  默认 `*`
 
 1. **`agent_capture_sessions`：**
    - 字段为 `id`、`created_by`、`created_at`、`reason`、`scope_kind`、`scope_user_id`、`filter`、`sample_rate_percent`、`max_signatures`、`expires_at`、`ended_at`、`end_reason`、`signature_count`、`hit_count`、`dropped_count`。
+   - `scope_user_id` 为 `REFERENCES users(id) ON DELETE SET NULL`；`created_by` 和签名表的 `labeled_by` 只存管理员用户 ID，不加外键，保证操作记录不随账号变化而丢失。
    - `CHECK` 约束限定各枚举值和取值范围。
 2. **`agent_capture_signatures`：**
    - 主键为 `(session_id, signature)`。`session_id` 外键指向会话表，`ON DELETE CASCADE`。
@@ -534,7 +548,7 @@ Agent 精确  >  Agent `*`  >  默认精确  >  默认 `*`
    - `label` 的取值为六个 Agent key、`other`（其他已知客户端，名称写在备注里）和 `unknown`（无法判断）。
    - 索引为 `(session_id, last_seen_at)` 和 `(session_id, label)`。
 3. **`agent_capture_signature_users`：**
-   - 主键为 `(session_id, signature, user_id)`，外键指向签名表，`ON DELETE CASCADE`。
+   - 主键为 `(session_id, signature, user_id)`，`(session_id, signature)` 外键指向签名表，`user_id` 外键指向 `users(id)`，两者都是 `ON DELETE CASCADE`。
    - 写入用 `INSERT OR IGNORE`，真正插入新行时才给签名的 `user_count` 加一，所以 `user_count` 是准确的去重人数。
    - 每个签名最多记 200 个用户，超过后 `user_count` 停在 200，界面显示“200+”。
    - 界面展开签名时显示前 5 个用户的邮箱，便于 Owner 联系用户核实。
@@ -583,8 +597,8 @@ Agent 精确  >  Agent `*`  >  默认精确  >  默认 `*`
    | 漏判 | 标签是六个 Agent 之一，但识别结果为空 |
 
    界面中“不一致”包括误判和漏判，冲突单独计数。
-2. **重新评估：** 规则只读白名单取值和头是否存在（4.4 节），所以能用 `path_agent_key` 和已脱敏的 `headers_json` 重新运行 `detect_agent`，写回识别结果和 `ruleset`。这样规则修改后可以立刻看到在历史样本上的效果。
-3. **导出：** 导出已打标的签名，格式与 `tests/fixtures/agent_detect` 相同：
+2. **重新评估：** 规则只读白名单取值和头是否存在（4.4 节），所以能用 `path_agent_key`、`app_type`、`path_template` 和已脱敏的 `headers_json` 重新运行 `detect_agent`，写回识别结果和 `ruleset`。这样规则修改后可以立刻看到在历史样本上的效果。
+3. **导出：** 导出已打标的签名，格式与 `tests/fixtures/agent_detect` 相同。`path` 可以是真实路径或路径模板，测试加载用例时先按 10.4 节换成模板再调用 `detect_agent`：
 
    ```json
    { "source": "capture:<会话>/<签名前 12 位>", "ruleset": "…", "appType": "codex",
@@ -603,11 +617,11 @@ Agent 精确  >  Agent `*`  >  默认精确  >  默认 `*`
 
 | 阶段 | 内容 | 改变数据面行为 | 依赖 |
 |---|---|---|---|
-| A0 | 后端：<br>• `agent_detect` 模块、用例和 Rust 单测；<br>• 前缀剥离和声明头删除（4.5 节）；<br>• `model_hub_agent_policy` 和 Owner 模式（初始为 `observe`）、识别计数、管理接口中的模式部分；<br>• 路径视图增加识别字段。<br><br>前端：<br>• 路径视图的 Agent 列；<br>• 运维页的“识别模式”和计数 | 只有前缀和声明头的解析：不认识的 key 会报错。识别结果不参与选路。同一阶段在 `PROTOCOL.md` 第 9.2、9.3 节写入前缀、声明头和 `user_model_route_agent_unknown` | 无 |
+| A0 | 后端：<br>• `agent_detect` 模块、用例和 Rust 单测；<br>• 前缀剥离和声明头删除（4.5 节）；<br>• `model_hub_agent_policy` 和 Owner 模式（初始为 `observe`）、识别计数、管理接口中的模式部分；<br>• 路径视图增加识别字段。<br><br>前端：<br>• 路径视图的 Agent 列；<br>• 运维页的“识别模式”和计数 | 只有前缀和声明头的解析：不认识的 key 会报错。识别结果不参与选路。同一阶段在 `PROTOCOL.md` 第 9.2、9.3 节写入前缀、声明头和 `user_model_route_agent_unknown`，在第 9.5 节写入路径视图的新字段 | 无 |
 | A1 | 识别审计：<br>• 后端：采集表、采集链路、签名接口、重新评估和导出；<br>• 前端：运维页的采集和打标界面，以及对用户的告知 | 否，采集不影响请求 | A0 |
 | A2 | 分层选路：<br>• Schema 迁移；<br>• GET/PUT 分层；<br>• 选路、模型列表、`/test` 和 `resolve` 改为分层；<br>• 错误码；<br>• 更新 `PROTOCOL.md` 第 9 节的分层配置、选路顺序和 `resolve` | 是。只影响配置了 Agent 层、并且使用显式声明（或 Owner 已切到 `route`）的用户 | A0 |
 | A3 | 前端模型中枢：<br>• 层切换、开关、继承区；<br>• 接入方式、选路演练、错误文案 | 否 | A2 |
-| A4 | 规则迭代：<br>• 用 A1 的样本补 `agy` 规则，修正其他 Agent；<br>• 导出的用例进入回归测试；<br>• Owner 根据识别率把模式切到 `route` | 只加识别规则 | A1、A2 |
+| A4 | 规则迭代：<br>• 用 A1 的样本核对 `agy` 规则（surface `cli` 和 Gemini API key 模式），修正其他 Agent；<br>• 导出的用例进入回归测试；<br>• Owner 根据识别率把模式切到 `route` | 只加识别规则 | A1、A2 |
 
 先单独上线 A0 和 A1 的原因：在选路依赖识别之前，Owner 可以先看到真实的识别率、冲突和误判，并补齐规则，同时确认自动识别不会误伤正常请求。A1 和 A2 互不依赖，可以并行开发。
 
@@ -644,6 +658,7 @@ Agent 精确  >  Agent `*`  >  默认精确  >  默认 `*`
 - Grok 设置了 `GROK_CLIENT_NAME` 的情况；
 - OpenCode 默认分支和本机旧版两组请求头，以及子会话请求；
 - pi 的详细 UA（node 和 bun 各一例），short 和 custom UA 不识别，OpenAI Responses 请求不被判为 `codex`；
+- `agy` 网关 `genai`、网关 `openai`、Gemini API key 三种模式各一例；`auth_method=consumer`、带 `x-stainless-*`、协议与 `auth_method` 不符（如 `gemini_api_key` 走 `/chat/completions`）、网关 `openai` 请求 `/responses` 都不识别；`antigravity/ide/`、`antigravity/hub/`、旧版 IDE 的 UA 和产品名被覆盖的 UA 都不判为 `agy`；
 - 只有 SDK 信号的请求；
 - 两个 Agent 冲突的请求；
 - 不认识的前缀和声明头取值；前缀剥离后查询串保留，请求体日志的 endpoint 按剥离后的路径分类；只有前缀没有路径；

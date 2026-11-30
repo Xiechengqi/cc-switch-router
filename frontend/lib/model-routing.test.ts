@@ -1,6 +1,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  AGENT_PROTOCOLS,
+  diffModelRoutingLayers,
+  draftAgentLayers,
+  effectiveModelRoutes,
+  inheritedRoutes,
+  layerProtocols,
+  modelRoutingErrorMessageKey,
+  modelRoutingLayerLabel,
+  totalModelRouteCount,
+  validateModelRoutingLayers,
+  type DraftAgentLayer,
+  type DraftModelRoute as AgentDraftModelRoute,
+} from "./model-routing";
+import {
   buildUnifiedModelCurl,
   modelRoutingShareAccountLines,
   modelRoutingShareAccountView,
@@ -744,4 +758,117 @@ test("all routing protocols reuse the All card Share health without changing the
   for (const app of apps) assert.match(modelRoutingShareAccountView(share, app, "en", labels, now).toneClassName!, /bg-red-50/, "canonical fallback is also shared");
   share.liveModelHealthStatus = { ...health, state: "unknown", checkedAt: undefined, staleAt: undefined };
   for (const app of apps) assert.match(modelRoutingShareAccountView(share, app, "en", labels, now).toneClassName!, /bg-slate-50/, "unknown live evidence cannot be replaced by old canonical color");
+});
+
+// ---- Agent layers (plan §5.4, §7) ----
+
+function layerRoute(clientId: string, appType: "claude" | "codex" | "gemini", requestedModel: string, targetShareId = "share-a"): AgentDraftModelRoute {
+  return { clientId, appType, requestedModel, targetShareId, candidates: [] };
+}
+function agentLayer(agentKey: DraftAgentLayer["agentKey"], routes: AgentDraftModelRoute[], options: Partial<Pick<DraftAgentLayer, "enabled" | "strict">> = {}): DraftAgentLayer {
+  return { agentKey, enabled: true, strict: false, routes, ...options };
+}
+const defaults = [
+  layerRoute("d-star", "codex", "*"),
+  layerRoute("d-gpt", "codex", "gpt-5"),
+  layerRoute("d-mini", "codex", "gpt-5-mini"),
+  layerRoute("d-claude", "claude", "*"),
+];
+const ids = (routes: Array<{ route: AgentDraftModelRoute } | AgentDraftModelRoute>) =>
+  routes.map(item => "route" in item ? `${item.route.clientId}` : item.clientId);
+
+test("effective rules: an Agent exact rule overrides the same default model and inherits the rest", () => {
+  const layer = agentLayer("grok", [layerRoute("g-gpt", "codex", "gpt-5", "share-b")]);
+  const effective = effectiveModelRoutes(defaults, layer, "codex");
+  assert.deepEqual(ids(effective), ["g-gpt", "d-mini", "d-star"]);
+  assert.deepEqual(effective.map(item => item.layer), ["agent", "default", "default"]);
+  assert.deepEqual(ids(inheritedRoutes(defaults, [layer], "grok", "codex")), ["d-mini", "d-star"]);
+});
+
+test("effective rules: an Agent `*` for the protocol replaces every default rule", () => {
+  const layer = agentLayer("grok", [layerRoute("g-star", "codex", "*")]);
+  assert.deepEqual(ids(effectiveModelRoutes(defaults, layer, "codex")), ["g-star"]);
+  assert.deepEqual(inheritedRoutes(defaults, [layer], "grok", "codex"), []);
+  // Other protocols still inherit.
+  assert.deepEqual(ids(inheritedRoutes(defaults, [layer], "grok", "claude")), ["d-claude"]);
+});
+
+test("effective rules: strict uses only the Agent's rules, even with none", () => {
+  const layer = agentLayer("codex", [], { strict: true });
+  assert.deepEqual(effectiveModelRoutes(defaults, layer, "codex"), []);
+  assert.deepEqual(inheritedRoutes(defaults, [layer], "codex", "codex"), []);
+});
+
+test("effective rules: a disabled layer uses only the default rules, before strict", () => {
+  const layer = agentLayer("codex", [layerRoute("c-gpt", "codex", "gpt-5")], { enabled: false, strict: true });
+  assert.deepEqual(ids(effectiveModelRoutes(defaults, layer, "codex")), ["d-star", "d-gpt", "d-mini"]);
+  assert.deepEqual(ids(inheritedRoutes(defaults, [layer], "codex", "codex")), ["d-star", "d-gpt", "d-mini"]);
+});
+
+test("inherited rules: none for the default layer or without Agent layers", () => {
+  assert.deepEqual(inheritedRoutes(defaults, [agentLayer("pi", [])], "default", "codex"), []);
+  assert.deepEqual(inheritedRoutes(defaults, null, "pi", "codex"), []);
+  // A missing layer behaves like the PUT default: enabled, not strict, no rules.
+  assert.deepEqual(ids(inheritedRoutes(defaults, [], "pi", "codex")), ["d-gpt", "d-mini", "d-star"]);
+});
+
+test("layer protocols follow plan §8", () => {
+  assert.deepEqual(layerProtocols("default"), ["claude", "codex", "gemini"]);
+  assert.deepEqual(layerProtocols("claude-code"), ["claude"]);
+  assert.deepEqual(layerProtocols("grok"), ["codex", "claude"]);
+  assert.deepEqual(layerProtocols("agy"), ["gemini", "codex"]);
+  assert.deepEqual(Object.keys(AGENT_PROTOCOLS), ["claude-code", "codex", "grok", "agy", "opencode", "pi"]);
+});
+
+test("draftAgentLayers is null without layer support", () => {
+  assert.equal(draftAgentLayers({}), null);
+  assert.equal(draftAgentLayers({ agentLayers: [] })!.length, 6);
+});
+
+test("validation runs per layer, then the 500-rule total", () => {
+  assert.equal(validateModelRoutingLayers(defaults, null), null);
+  // The same model in two layers is fine.
+  assert.equal(validateModelRoutingLayers(defaults, [agentLayer("grok", [layerRoute("g", "codex", "gpt-5")])]), null);
+  assert.deepEqual(validateModelRoutingLayers(defaults, [
+    agentLayer("grok", [layerRoute("g1", "codex", "gpt-5"), layerRoute("g2", "codex", "gpt-5")]),
+  ]), { layer: "grok", error: "duplicate" });
+  assert.deepEqual(validateModelRoutingLayers(defaults, [
+    agentLayer("pi", [layerRoute("p1", "codex", "*"), layerRoute("p2", "codex", "*")]),
+  ]), { layer: "pi", error: "duplicate" });
+  const many = (prefix: string) => Array.from({ length: 100 }, (_, index) => layerRoute(`${prefix}${index}`, "codex", `${prefix}-${index}`));
+  const layers = (["claude-code", "codex", "grok", "agy"] as const).map(key => agentLayer(key, many(key)));
+  assert.equal(totalModelRouteCount(defaults, layers), 404);
+  assert.equal(validateModelRoutingLayers(many("d"), layers), null);
+  assert.deepEqual(validateModelRoutingLayers(many("d"), [...layers, agentLayer("pi", [layerRoute("x", "codex", "x")])]),
+    { layer: "default", error: "too_many_total" });
+  assert.deepEqual(validateModelRoutingLayers(defaults, [agentLayer("pi", many("p").concat(layerRoute("x", "codex", "x")))]),
+    { layer: "pi", error: "too_many" });
+});
+
+test("layer diff lists route and setting changes with their layer", () => {
+  const saved = { routes: defaults, agentLayers: [agentLayer("grok", [layerRoute("g", "codex", "gpt-5")])] };
+  const draft = {
+    routes: defaults,
+    agentLayers: [agentLayer("grok", [layerRoute("g", "codex", "gpt-5.1")], { strict: true }), agentLayer("pi", [], { enabled: false })],
+  };
+  const changes = diffModelRoutingLayers(saved, draft);
+  assert.deepEqual(changes.map(change => change.key), ["grok:strict", "grok:g:model", "pi:enabled"]);
+  assert.deepEqual(changes.map(change => change.layer), ["grok", "grok", "pi"]);
+  assert.equal(changes[0].type === "setting" && changes[0].before === false && changes[0].after === true, true);
+  assert.equal(changes[1].type === "route" && changes[1].change.kind, "model");
+  // Without layer drafts only the default layer is compared.
+  assert.deepEqual(diffModelRoutingLayers(saved, { routes: defaults, agentLayers: null }), []);
+});
+
+test("Router error codes map to translated messages", () => {
+  assert.equal(modelRoutingErrorMessageKey("user_model_route_agent_unknown", { agentKey: "x", source: "path" }), "modelHub.agent.error.agentUnknownPath");
+  assert.equal(modelRoutingErrorMessageKey("user_model_route_agent_unknown", { agentKey: "x", source: "header" }), "modelHub.agent.error.agentUnknownHeader");
+  assert.equal(modelRoutingErrorMessageKey("user_model_route_not_configured", { strict: true }), "modelHub.agent.error.strictNotConfigured");
+  assert.equal(modelRoutingErrorMessageKey("user_model_route_not_configured", { strict: false }), null);
+  assert.equal(modelRoutingErrorMessageKey("model_routing_agent_invalid", { agentKey: "x" }), "modelHub.agent.error.agentInvalid");
+  assert.equal(modelRoutingErrorMessageKey("model_routing_layer_limit", { agentKey: "grok", limit: 100 }), "modelHub.agent.error.layerLimit");
+  assert.equal(modelRoutingErrorMessageKey("model_routing_revision_conflict"), null);
+  assert.equal(modelRoutingErrorMessageKey(undefined), null);
+  assert.equal(modelRoutingLayerLabel("agy", "Default"), "Antigravity");
+  assert.equal(modelRoutingLayerLabel("default", "Default"), "Default");
 });

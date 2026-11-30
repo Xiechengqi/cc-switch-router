@@ -1,0 +1,175 @@
+[
+  {
+    "source": "clients/codex@f0f10409318a:codex-rs/login/src/auth/default_client.rs:141-166; clients/codex@f0f10409318a:codex-rs/codex-api/src/requests/headers.rs:27",
+    "appType": "codex",
+    "path": "/v1/responses",
+    "pathAgentKey": null,
+    "headers": [
+      [
+        "originator",
+        "codex_cli_rs"
+      ],
+      [
+        "user-agent",
+        "codex_cli_rs/0.172.0 (Ubuntu 24.4.0; x86_64) xterm-256color"
+      ],
+      [
+        "session-id",
+        "3f1c7b8e-2a64-4d0e-9a51-6c2f0d9e4b17"
+      ],
+      [
+        "thread-id",
+        "7d2a9c41-0b3e-4f6a-8c15-2e9b7a3d5f60"
+      ],
+      [
+        "accept",
+        "text/event-stream"
+      ],
+      [
+        "content-type",
+        "application/json"
+      ]
+    ],
+    "expected": {
+      "agent": "codex",
+      "source": "fingerprint",
+      "variant": "codex_cli_rs"
+    }
+  },
+  {
+    "source": "clients/codex@f0f10409318a:codex-rs/login/src/auth/default_client.rs:141-166",
+    "appType": "codex",
+    "path": "/v1/responses",
+    "pathAgentKey": null,
+    "headers": [
+      [
+        "originator",
+        "codex-tui"
+      ],
+      [
+        "user-agent",
+        "codex-tui/0.172.0 (Mac OS 15.5.0; arm64) iTerm.app/3.6.1"
+      ]
+    ],
+    "expected": {
+      "agent": "codex",
+      "source": "fingerprint",
+      "variant": "codex-tui"
+    },
+    "note": "first-party originator without session headers"
+  },
+  {
+    "source": "clients/codex@f0f10409318a:codex-rs/login/src/auth/default_client.rs:141-166",
+    "appType": "codex",
+    "path": "/v1/responses",
+    "pathAgentKey": null,
+    "headers": [
+      [
+        "originator",
+        "codex_vscode"
+      ],
+      [
+        "user-agent",
+        "codex_vscode/0.172.0 (Windows 11; x86_64) vscode/1.105.0"
+      ],
+      [
+        "session-id",
+        "3f1c7b8e-2a64-4d0e-9a51-6c2f0d9e4b17"
+      ],
+      [
+        "thread-id",
+        "3f1c7b8e-2a64-4d0e-9a51-6c2f0d9e4b17"
+      ]
+    ],
+    "expected": {
+      "agent": "codex",
+      "source": "fingerprint",
+      "variant": "codex_vscode"
+    }
+  },
+  {
+    "source": "clients/codex@f0f10409318a:codex-rs/login/src/auth/default_client.rs:141-166",
+    "appType": "codex",
+    "path": "/v1/models?client_version=0.172.0",
+    "pathAgentKey": null,
+    "headers": [
+      [
+        "originator",
+        "codex_cli_rs"
+      ],
+      [
+        "user-agent",
+        "codex_cli_rs/0.172.0 (Ubuntu 24.4.0; x86_64) xterm-256color"
+      ],
+      [
+        "session-id",
+        "3f1c7b8e-2a64-4d0e-9a51-6c2f0d9e4b17"
+      ],
+      [
+        "thread-id",
+        "7d2a9c41-0b3e-4f6a-8c15-2e9b7a3d5f60"
+      ],
+      [
+        "accept",
+        "text/event-stream"
+      ],
+      [
+        "content-type",
+        "application/json"
+      ]
+    ],
+    "expected": {
+      "agent": "codex",
+      "source": "fingerprint"
+    },
+    "note": "custom provider model catalog"
+  },
+  {
+    "source": "clients/codex@f0f10409318a:codex-rs/login/src/auth/default_client.rs:141-166",
+    "appType": "codex",
+    "path": "/v1/responses",
+    "pathAgentKey": null,
+    "headers": [
+      [
+        "originator",
+        "codex_chatgpt_desktop"
+      ],
+      [
+        "user-agent",
+        "codex_chatgpt_desktop/0.172.0 (Mac OS 15.5.0; arm64)"
+      ],
+      [
+        "session-id",
+        "3f1c7b8e-2a64-4d0e-9a51-6c2f0d9e4b17"
+      ],
+      [
+        "thread-id",
+        "3f1c7b8e-2a64-4d0e-9a51-6c2f0d9e4b17"
+      ]
+    ],
+    "expected": {
+      "agent": null
+    },
+    "note": "ChatGPT desktop originator is not Codex CLI (is_first_party_chat_originator)"
+  },
+  {
+    "source": "clients/codex@f0f10409318a:codex-rs/login/src/auth/default_client.rs:141-166",
+    "appType": "codex",
+    "path": "/v1/responses",
+    "pathAgentKey": null,
+    "headers": [
+      [
+        "originator",
+        "codex_cli_rs"
+      ],
+      [
+        "user-agent",
+        "python-httpx/0.28.1"
+      ]
+    ],
+    "expected": {
+      "agent": null
+    },
+    "note": "originator without matching UA"
+  }
+]

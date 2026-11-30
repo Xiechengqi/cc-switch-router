@@ -1,0 +1,200 @@
+[
+  {
+    "source": "Stainless internal/detect-platform (@anthropic-ai/sdk, openai JS): X-Stainless-Runtime is node|deno|edge|browser:*|unknown",
+    "appType": "claude",
+    "path": "/v1/messages",
+    "pathAgentKey": null,
+    "headers": [
+      [
+        "user-agent",
+        "Anthropic/JS 0.129.0"
+      ],
+      [
+        "x-stainless-lang",
+        "js"
+      ],
+      [
+        "x-stainless-package-version",
+        "0.129.0"
+      ],
+      [
+        "x-stainless-os",
+        "Linux"
+      ],
+      [
+        "x-stainless-arch",
+        "x64"
+      ],
+      [
+        "x-stainless-runtime",
+        "node"
+      ],
+      [
+        "x-stainless-runtime-version",
+        "v22.11.0"
+      ]
+    ],
+    "expected": {
+      "agent": null
+    },
+    "note": "bare Anthropic SDK"
+  },
+  {
+    "source": "Stainless internal/detect-platform (@anthropic-ai/sdk, openai JS): X-Stainless-Runtime is node|deno|edge|browser:*|unknown",
+    "appType": "codex",
+    "path": "/v1/chat/completions",
+    "pathAgentKey": null,
+    "headers": [
+      [
+        "user-agent",
+        "OpenAI/JS 7.59.0"
+      ],
+      [
+        "x-stainless-lang",
+        "js"
+      ],
+      [
+        "x-stainless-package-version",
+        "0.129.0"
+      ],
+      [
+        "x-stainless-os",
+        "Linux"
+      ],
+      [
+        "x-stainless-arch",
+        "x64"
+      ],
+      [
+        "x-stainless-runtime",
+        "node"
+      ],
+      [
+        "x-stainless-runtime-version",
+        "v22.11.0"
+      ]
+    ],
+    "expected": {
+      "agent": null
+    },
+    "note": "bare OpenAI SDK"
+  },
+  {
+    "source": "google-genai SDK x-goog-api-client",
+    "appType": "gemini",
+    "path": "/v1beta/models/gemini-3-pro:generateContent",
+    "pathAgentKey": null,
+    "headers": [
+      [
+        "user-agent",
+        "google-genai-sdk/1.30.0 gl-node/v22.11.0"
+      ],
+      [
+        "x-goog-api-client",
+        "google-genai-sdk/1.30.0 gl-node/v22.11.0"
+      ]
+    ],
+    "expected": {
+      "agent": null
+    },
+    "note": "bare genai SDK"
+  },
+  {
+    "source": "plan §4.2 conflict rule",
+    "appType": "claude",
+    "path": "/v1/messages",
+    "pathAgentKey": null,
+    "headers": [
+      [
+        "user-agent",
+        "claude-cli/2.1.329 (external, cli)"
+      ],
+      [
+        "x-app",
+        "cli"
+      ],
+      [
+        "x-stainless-lang",
+        "js"
+      ],
+      [
+        "x-stainless-runtime",
+        "node"
+      ],
+      [
+        "originator",
+        "codex_cli_rs"
+      ],
+      [
+        "x-grok-client-identifier",
+        "grok-shell"
+      ],
+      [
+        "x-grok-req-id",
+        "r1"
+      ]
+    ],
+    "expected": {
+      "agent": null,
+      "conflict": true
+    },
+    "note": "two fingerprint rules match: unidentified, conflict"
+  },
+  {
+    "source": "plan §4.2 explicit declaration",
+    "appType": "codex",
+    "path": "/v1/responses",
+    "pathAgentKey": null,
+    "headers": [
+      [
+        "user-agent",
+        "curl/8.5.0"
+      ],
+      [
+        "x-cc-switch-agent",
+        "codex"
+      ]
+    ],
+    "expected": {
+      "agent": "codex",
+      "source": "header"
+    }
+  },
+  {
+    "source": "plan §4.2 path beats header",
+    "appType": "codex",
+    "path": "/v1/responses",
+    "pathAgentKey": "opencode",
+    "headers": [
+      [
+        "x-cc-switch-agent",
+        "pi"
+      ]
+    ],
+    "expected": {
+      "agent": "opencode",
+      "source": "path",
+      "conflict": true
+    }
+  },
+  {
+    "source": "plan §4.2 explicit beats fingerprint",
+    "appType": "claude",
+    "path": "/v1/messages",
+    "pathAgentKey": "pi",
+    "headers": [
+      [
+        "user-agent",
+        "claude-cli/2.1.329 (external, cli)"
+      ],
+      [
+        "x-app",
+        "cli"
+      ]
+    ],
+    "expected": {
+      "agent": "pi",
+      "source": "path"
+    }
+  }
+]

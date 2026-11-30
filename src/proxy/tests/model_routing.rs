@@ -1,6 +1,7 @@
 use super::*;
 use crate::models::UserModelRouteInput;
 
+mod agent_layers;
 mod request_body;
 
 /// Real proxy requests, but only to loopback fixtures; no model calls or UI.
@@ -10,6 +11,9 @@ struct QueueFixture {
     token: String,
     route_id: String,
     hits: Vec<Arc<AtomicUsize>>,
+    /// Every forwarded request as `(target index, path and query, carried the
+    /// Agent declaration header)`.
+    seen: Arc<std::sync::Mutex<Vec<(usize, String, bool)>>>,
     servers: Vec<tokio::task::JoinHandle<()>>,
 }
 
@@ -53,6 +57,7 @@ impl QueueFixture {
         }
         let mut hits = Vec::new();
         let mut servers = Vec::new();
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
         for index in 0..6 {
             let count = Arc::new(AtomicUsize::new(0));
             hits.push(count.clone());
@@ -61,10 +66,21 @@ impl QueueFixture {
                 .unwrap();
             let address = listener.local_addr().unwrap();
             let status = statuses[index];
-            let upstream = axum::Router::new().fallback(any(move || {
+            let seen = seen.clone();
+            let upstream = axum::Router::new().fallback(any(move |req: Request| {
                 let count = count.clone();
+                let seen = seen.clone();
                 async move {
                     count.fetch_add(1, AtomicOrdering::SeqCst);
+                    let path = req
+                        .uri()
+                        .path_and_query()
+                        .map(|value| value.as_str().to_string())
+                        .unwrap_or_default();
+                    let declared = req
+                        .headers()
+                        .contains_key(crate::agent_detect::AGENT_HEADER);
+                    seen.lock().unwrap().push((index, path, declared));
                     status
                 }
             }));
@@ -119,6 +135,7 @@ impl QueueFixture {
             token,
             route_id: profile.routes[0].id.clone(),
             hits,
+            seen,
             servers,
         }
     }
@@ -630,6 +647,7 @@ async fn model_route_api_preserves_legacy_timeout_wrapper_and_get_disables_cachi
                 requested_model: "fixture-model".into(),
                 mode,
                 expected_revision: revision,
+                agent_key: None,
             },
             tokio::time::Instant::now(),
         )
@@ -666,6 +684,7 @@ async fn model_route_api_preserves_legacy_timeout_wrapper_and_get_disables_cachi
                 target_share_id: "queue-0".into(),
                 candidates: (1..6).map(|index| format!("queue-{index}")).collect(),
             }],
+            agent_layers: None,
         }),
     )
     .await

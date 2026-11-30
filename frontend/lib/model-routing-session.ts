@@ -2,10 +2,14 @@ import type {
   ReplaceUserModelRoutingRequest, UserApiTokenResponse, UserApiTokenResetResponse,
   UserApiTokenStatus, UserModelRoutingResponse,
 } from "@/lib/types";
+import type { AgentKey } from "@/lib/types";
 import {
-  canonicalModelRoutes, hasNewUnavailableRouteTarget, validateModelRoutes,
-  applyModelRouteCommand, type ModelRouteCommand, type ModelRouteCommandError,
+  canonicalModelRoutes, hasNewUnavailableRouteTarget,
+  applyModelRouteCommand, type ModelRouteCommand, type ModelRouteCommandError, type ModelRouteCommandResult,
   type DraftModelRoute, type ModelRouteValidationError,
+  DEFAULT_MODEL_ROUTING_LAYER, MAX_TOTAL_MODEL_ROUTES, agentLayerFor, canonicalAgentLayers, draftAgentLayers,
+  layerModelRoutes, replaceAgentLayer, totalModelRouteCount, validateModelRoutingLayers,
+  type DraftAgentLayer, type ModelRoutingLayer, type ModelRoutingLayerSetting,
 } from "@/lib/model-routing";
 
 type Services = {
@@ -17,23 +21,31 @@ type Services = {
 
 export type ModelRoutingSessionState = {
   profile: UserModelRoutingResponse | null;
+  /** Default-layer drafts. */
   routes: DraftModelRoute[];
+  /** Agent-layer drafts in AGENT_KEYS order; null when the Router has no layers. */
+  agentLayers: DraftAgentLayer[] | null;
   token: UserApiTokenStatus | null;
   rawToken: string;
   showToken: boolean;
   loading: boolean;
   busy: boolean;
   error: string;
+  /** Router error code/details behind `error`, for translated messages. */
+  errorInfo: { code: string; details: Record<string, unknown> | null } | null;
   refreshError: string;
   conflict: boolean;
-  validation: ModelRouteValidationError | "target_unavailable" | null;
+  validation: ModelRouteValidationError | "target_unavailable" | "too_many_total" | null;
+  /** Layer the current `validation` refers to. */
+  validationLayer: ModelRoutingLayer | null;
   commandError: ModelRouteCommandError | null;
 };
 
 function emptyState(): ModelRoutingSessionState {
   return {
-    profile: null, routes: [], token: null, rawToken: "", showToken: false,
-    loading: false, busy: false, error: "", refreshError: "", conflict: false, validation: null, commandError: null,
+    profile: null, routes: [], agentLayers: null, token: null, rawToken: "", showToken: false,
+    loading: false, busy: false, error: "", errorInfo: null, refreshError: "", conflict: false,
+    validation: null, validationLayer: null, commandError: null,
   };
 }
 
@@ -44,9 +56,15 @@ export function routingDrafts(profile: UserModelRoutingResponse): DraftModelRout
   }));
 }
 
-export function routingDraftIsDirty(state: Pick<ModelRoutingSessionState, "profile" | "routes">) {
-  return !!state.profile && JSON.stringify(canonicalModelRoutes(state.routes))
-    !== JSON.stringify(canonicalModelRoutes(state.profile.routes));
+export function routingDraftIsDirty(
+  state: Pick<ModelRoutingSessionState, "profile" | "routes"> & Partial<Pick<ModelRoutingSessionState, "agentLayers">>,
+) {
+  if (!state.profile) return false;
+  if (JSON.stringify(canonicalModelRoutes(state.routes)) !== JSON.stringify(canonicalModelRoutes(state.profile.routes))) return true;
+  const saved = draftAgentLayers(state.profile);
+  // Layer drafts include enabled/strict, so toggling either one is a change.
+  return !!state.agentLayers && !!saved
+    && JSON.stringify(canonicalAgentLayers(state.agentLayers)) !== JSON.stringify(canonicalAgentLayers(saved));
 }
 
 /** One instance per signed-in actor. Async replies may only update their own
@@ -76,6 +94,7 @@ export class ModelRoutingSession {
     return () => { this.listeners.delete(listener); };
   };
   private patch(change: Partial<ModelRoutingSessionState>) {
+    if ("error" in change && !("errorInfo" in change)) change = { ...change, errorInfo: null };
     this.state = { ...this.state, ...change };
     this.listeners.forEach(listener => listener());
   }
@@ -142,17 +161,32 @@ export class ModelRoutingSession {
       this.patch({ ...emptyState(), error: message });
       return;
     }
-    this.patch({ [background ? "refreshError" : "error"]: message });
+    if (background) { this.patch({ refreshError: message }); return; }
+    const code = (error as { code?: unknown } | null)?.code;
+    const details = (error as { details?: unknown } | null)?.details;
+    this.patch({
+      error: message,
+      errorInfo: typeof code === "string" && code
+        ? { code, details: details && typeof details === "object" ? details as Record<string, unknown> : null }
+        : null,
+    });
   }
   private receive(profile: UserModelRoutingResponse, discard: boolean) {
     if (!discard && routingDraftIsDirty(this.state) && this.state.profile) {
+      // Keep the edited baseline (default and Agent layers) so the diff stays honest.
+      const baseline: UserModelRoutingResponse = { ...profile, revision: this.state.profile.revision, routes: this.state.profile.routes };
+      if (this.state.profile.agentLayers) baseline.agentLayers = this.state.profile.agentLayers;
+      else delete baseline.agentLayers;
       this.patch({
-        profile: { ...profile, revision: this.state.profile.revision, routes: this.state.profile.routes },
+        profile: baseline,
         conflict: this.state.conflict || profile.revision !== this.state.profile.revision,
         refreshError: "",
       });
     } else {
-      this.patch({ profile, routes: routingDrafts(profile), conflict: false, validation: null, commandError: null, refreshError: "" });
+      this.patch({
+        profile, routes: routingDrafts(profile), agentLayers: draftAgentLayers(profile),
+        conflict: false, validation: null, commandError: null, refreshError: "",
+      });
     }
   }
   private ensureKey = async (): Promise<void> => {
@@ -230,17 +264,46 @@ export class ModelRoutingSession {
     if (!this.active || !this.visible || !this.state.profile || this.state.busy || this.state.loading) return;
     this.patch({ routes: update(this.state.routes), error: "", validation: null });
   };
-  command = (command: ModelRouteCommand) => {
-    const { profile, routes } = this.state;
+  /** Applies an editor command to one layer; other layers keep their drafts. */
+  command = (command: ModelRouteCommand, layer: ModelRoutingLayer = DEFAULT_MODEL_ROUTING_LAYER) => {
+    const { profile, routes, agentLayers } = this.state;
     if (!this.active || !this.visible || !profile || this.state.busy || this.state.loading) return;
+    if (layer !== DEFAULT_MODEL_ROUTING_LAYER && !agentLayers) return;
     if (command.kind === "restore_change" && this.state.conflict) {
       this.patch({ commandError: "stale_diff" }); return;
     }
-    const result = applyModelRouteCommand(routes, command, {
-      eligibleShares: profile.eligibleShares, savedRoutes: routingDrafts(profile), baseRevision: profile.revision,
+    const current = layerModelRoutes(routes, agentLayers, layer);
+    const savedRoutes = layer === DEFAULT_MODEL_ROUTING_LAYER
+      ? routingDrafts(profile) : agentLayerFor(draftAgentLayers(profile), layer)?.routes || [];
+    const result = applyModelRouteCommand(current, command, {
+      eligibleShares: profile.eligibleShares, savedRoutes, baseRevision: profile.revision,
     });
-    this.patch({ routes: result.routes, commandError: result.error?.code || null, error: "", validation: null });
+    if (layer === DEFAULT_MODEL_ROUTING_LAYER && !agentLayers) {
+      this.patch({ routes: result.routes, commandError: result.error?.code || null, error: "", validation: null });
+      return result;
+    }
+    const total = totalModelRouteCount(routes, agentLayers) - current.length + result.routes.length;
+    if (result.changed && result.routes.length > current.length && total > MAX_TOTAL_MODEL_ROUTES) {
+      const refused: ModelRouteCommandResult = { routes: current, changed: false, error: { code: "too_many_total_routes" } };
+      this.patch({ commandError: "too_many_total_routes", error: "", validation: null });
+      return refused;
+    }
+    this.patch(layer === DEFAULT_MODEL_ROUTING_LAYER
+      ? { routes: result.routes, commandError: result.error?.code || null, error: "", validation: null }
+      : {
+        agentLayers: replaceAgentLayer(agentLayers!, layer, item => ({ ...item, routes: result.routes })),
+        commandError: result.error?.code || null, error: "", validation: null,
+      });
     return result;
+  };
+  /** Toggles an Agent layer's `enabled` or `strict` draft value. */
+  setLayerSetting = (agentKey: AgentKey, setting: ModelRoutingLayerSetting, value: boolean) => {
+    const { profile, agentLayers } = this.state;
+    if (!this.active || !this.visible || !profile || !agentLayers || this.state.busy || this.state.loading) return;
+    this.patch({
+      agentLayers: replaceAgentLayer(agentLayers, agentKey, layer => ({ ...layer, [setting]: value })),
+      commandError: null, error: "", validation: null,
+    });
   };
   setShowToken = (value: boolean | ((value: boolean) => boolean)) => {
     if (!this.active || !this.visible || !this.state.rawToken) return;
@@ -249,11 +312,21 @@ export class ModelRoutingSession {
   save = async (): Promise<void> => {
     const { profile, routes } = this.state;
     if (!this.active || !this.visible || !profile || this.state.busy || this.state.loading || this.state.conflict) return;
-    const validation = validateModelRoutes(routes) || (hasNewUnavailableRouteTarget(routes, profile) ? "target_unavailable" : null);
-    if (validation) { this.patch({ validation }); return; }
+    // Layer drafts are saved only when the Router returned layers.
+    const agentLayers = profile.agentLayers ? this.state.agentLayers : null;
+    const checked = validateModelRoutingLayers(routes, agentLayers);
+    const unavailable = hasNewUnavailableRouteTarget(routes, profile) ? DEFAULT_MODEL_ROUTING_LAYER
+      : agentLayers?.find(layer => hasNewUnavailableRouteTarget(layer.routes, {
+        ...profile, routes: profile.agentLayers?.find(saved => saved.agentKey === layer.agentKey)?.routes || [],
+      }))?.agentKey || null;
+    const validation = checked?.error || (unavailable ? "target_unavailable" : null);
+    if (validation) { this.patch({ validation, validationLayer: checked?.layer || unavailable }); return; }
     const epoch = this.epoch;
     const write = ++this.writeSequence;
-    const input = { expectedRevision: profile.revision, routes: canonicalModelRoutes(routes) };
+    const input = {
+      expectedRevision: profile.revision, routes: canonicalModelRoutes(routes),
+      ...(agentLayers ? { agentLayers: canonicalAgentLayers(agentLayers) } : {}),
+    };
     this.cancelRouteRead();
     const current = () => this.current(epoch) && write === this.writeSequence;
     this.patch({ busy: true, error: "", validation: null });

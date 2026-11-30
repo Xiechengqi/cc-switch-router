@@ -1,4 +1,4 @@
-import type { ModelRoutingApp, UserModelRoutingResponse, UserModelRoutingTestRequest, UserModelRoutingTestResponse } from "./types";
+import type { AgentKey, ModelRoutingApp, UserModelRoutingResponse, UserModelRoutingTestRequest, UserModelRoutingTestResponse } from "./types";
 
 export type ModelRoutingTestState = { running: boolean; result: UserModelRoutingTestResponse | null; error: string; unknown: boolean };
 /** An instance belongs to one login lifetime. No retries and no queued writes. */
@@ -19,7 +19,11 @@ export class ModelRoutingTestSession {
   }
   start() { this.active = true; }
   stop() { this.active = false; this.invalidate(); }
-  run = async (profile: UserModelRoutingResponse, appType: ModelRoutingApp, model: string, mode: "primary" | "saved_route") => {
+  /** `agentKey` is sent only to Routers that return `agentLayers`, and only when set. */
+  run = async (
+    profile: UserModelRoutingResponse, appType: ModelRoutingApp, model: string, mode: "primary" | "saved_route",
+    agentKey?: AgentKey | null,
+  ) => {
     if (!this.active || this.inFlight || !model.trim() || model.includes("*")) return;
     const capabilities = profile.testCapabilities;
     if (mode === "saved_route" && (!capabilities?.savedRoute || !capabilities.revisionCheck)) {
@@ -33,6 +37,7 @@ export class ModelRoutingTestSession {
     if (mode === "saved_route" || capabilities?.revisionCheck) {
       input.mode = mode; input.expectedRevision = profile.revision;
     }
+    if (agentKey && profile.agentLayers) input.agentKey = agentKey;
     const current = () => this.active && sequence === this.sequence;
     try {
       const result = await this.request(input);

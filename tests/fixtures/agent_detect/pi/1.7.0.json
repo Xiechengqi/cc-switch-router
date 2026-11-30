@@ -1,0 +1,202 @@
+[
+  {
+    "source": "clients/pi@31f506b8b574:packages/ai/src/utils/identity.ts:66-83",
+    "appType": "claude",
+    "path": "/v1/messages",
+    "pathAgentKey": null,
+    "headers": [
+      [
+        "user-agent",
+        "pi/1.7.0 (linux; node/v22.11.0; x64)"
+      ],
+      [
+        "x-stainless-lang",
+        "js"
+      ],
+      [
+        "x-stainless-package-version",
+        "0.129.0"
+      ],
+      [
+        "x-stainless-os",
+        "Linux"
+      ],
+      [
+        "x-stainless-arch",
+        "x64"
+      ],
+      [
+        "x-stainless-runtime",
+        "node"
+      ],
+      [
+        "x-stainless-runtime-version",
+        "v22.11.0"
+      ]
+    ],
+    "expected": {
+      "agent": "pi",
+      "source": "fingerprint",
+      "variant": "node"
+    }
+  },
+  {
+    "source": "clients/pi@31f506b8b574:packages/ai/src/utils/identity.ts:66-83; Stainless internal/detect-platform (@anthropic-ai/sdk, openai JS): X-Stainless-Runtime is node|deno|edge|browser:*|unknown",
+    "appType": "codex",
+    "path": "/v1/chat/completions",
+    "pathAgentKey": null,
+    "headers": [
+      [
+        "user-agent",
+        "pi/1.7.0 (darwin; bun/1.3.2; arm64)"
+      ],
+      [
+        "x-stainless-lang",
+        "js"
+      ],
+      [
+        "x-stainless-runtime",
+        "node"
+      ],
+      [
+        "x-stainless-runtime-version",
+        "v24.3.0"
+      ]
+    ],
+    "expected": {
+      "agent": "pi",
+      "source": "fingerprint",
+      "variant": "bun"
+    },
+    "note": "Stainless reports node under Bun"
+  },
+  {
+    "source": "clients/pi@31f506b8b574:packages/ai/src/utils/identity.ts:66-83; Stainless internal/detect-platform (@anthropic-ai/sdk, openai JS): X-Stainless-Runtime is node|deno|edge|browser:*|unknown",
+    "appType": "codex",
+    "path": "/v1/responses",
+    "pathAgentKey": null,
+    "headers": [
+      [
+        "user-agent",
+        "pi/1.7.0 (darwin; bun/1.3.2; arm64)"
+      ],
+      [
+        "x-stainless-lang",
+        "js"
+      ],
+      [
+        "x-stainless-runtime",
+        "unknown"
+      ]
+    ],
+    "expected": {
+      "agent": "pi",
+      "source": "fingerprint",
+      "variant": "bun"
+    }
+  },
+  {
+    "source": "clients/pi@31f506b8b574:packages/ai/src/utils/identity.ts:66-83",
+    "appType": "claude",
+    "path": "/v1/messages",
+    "pathAgentKey": null,
+    "headers": [
+      [
+        "user-agent",
+        "pi"
+      ],
+      [
+        "x-stainless-lang",
+        "js"
+      ],
+      [
+        "x-stainless-package-version",
+        "0.129.0"
+      ],
+      [
+        "x-stainless-os",
+        "Linux"
+      ],
+      [
+        "x-stainless-arch",
+        "x64"
+      ],
+      [
+        "x-stainless-runtime",
+        "node"
+      ],
+      [
+        "x-stainless-runtime-version",
+        "v22.11.0"
+      ]
+    ],
+    "expected": {
+      "agent": null
+    },
+    "note": "short identity"
+  },
+  {
+    "source": "clients/pi@31f506b8b574:packages/ai/src/utils/identity.ts:66-83",
+    "appType": "claude",
+    "path": "/v1/messages",
+    "pathAgentKey": null,
+    "headers": [
+      [
+        "user-agent",
+        "pi/1.7.0 (linux; node/v22.11.0; x64)"
+      ],
+      [
+        "x-stainless-lang",
+        "js"
+      ],
+      [
+        "x-stainless-runtime",
+        "deno"
+      ]
+    ],
+    "expected": {
+      "agent": null
+    },
+    "note": "runtime disagrees with the UA"
+  },
+  {
+    "source": "clients/pi@31f506b8b574:packages/ai/src/utils/identity.ts:66-83",
+    "appType": "claude",
+    "path": "/v1/messages",
+    "pathAgentKey": null,
+    "headers": [
+      [
+        "user-agent",
+        "pi/1.7.0 (browser)"
+      ],
+      [
+        "x-stainless-lang",
+        "js"
+      ],
+      [
+        "x-stainless-package-version",
+        "0.129.0"
+      ],
+      [
+        "x-stainless-os",
+        "Linux"
+      ],
+      [
+        "x-stainless-arch",
+        "x64"
+      ],
+      [
+        "x-stainless-runtime",
+        "node"
+      ],
+      [
+        "x-stainless-runtime-version",
+        "v22.11.0"
+      ]
+    ],
+    "expected": {
+      "agent": null
+    },
+    "note": "browser identity"
+  }
+]

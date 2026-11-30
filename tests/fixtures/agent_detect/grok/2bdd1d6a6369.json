@@ -1,0 +1,126 @@
+[
+  {
+    "source": "clients/grok@2bdd1d6a6369:crates/codegen/xai-grok-sampler/src/client.rs:48,51,71-75,457-466,595-605",
+    "appType": "codex",
+    "path": "/v1/chat/completions",
+    "pathAgentKey": null,
+    "headers": [
+      [
+        "x-grok-client-identifier",
+        "grok-shell"
+      ],
+      [
+        "user-agent",
+        "grok-shell/0.1.0 (linux; x86_64)"
+      ],
+      [
+        "x-grok-conv-id",
+        "c-91d2"
+      ],
+      [
+        "x-grok-req-id",
+        "r-0001"
+      ],
+      [
+        "x-grok-session-id",
+        "3f1c7b8e-2a64-4d0e-9a51-6c2f0d9e4b17"
+      ],
+      [
+        "x-grok-agent-id",
+        "a-1"
+      ],
+      [
+        "x-grok-model-override",
+        "grok-code"
+      ]
+    ],
+    "expected": {
+      "agent": "grok",
+      "source": "fingerprint",
+      "variant": "grok-shell"
+    }
+  },
+  {
+    "source": "clients/grok@2bdd1d6a6369:crates/codegen/xai-grok-sampler/src/client.rs:48,51,71-75,457-466,595-605",
+    "appType": "claude",
+    "path": "/v1/messages",
+    "pathAgentKey": null,
+    "headers": [
+      [
+        "x-grok-client-identifier",
+        "grok-shell"
+      ],
+      [
+        "user-agent",
+        "grok-shell/0.1.0 (linux; x86_64)"
+      ],
+      [
+        "x-grok-conv-id",
+        "c-91d2"
+      ],
+      [
+        "x-grok-req-id",
+        "r-0001"
+      ],
+      [
+        "x-grok-session-id",
+        "3f1c7b8e-2a64-4d0e-9a51-6c2f0d9e4b17"
+      ],
+      [
+        "x-grok-agent-id",
+        "a-1"
+      ],
+      [
+        "x-grok-model-override",
+        "grok-code"
+      ]
+    ],
+    "expected": {
+      "agent": "grok",
+      "source": "fingerprint",
+      "variant": "grok-shell"
+    },
+    "note": "Messages backend appends messages to a /v1 base"
+  },
+  {
+    "source": "clients/grok@2bdd1d6a6369:crates/codegen/xai-grok-sampler/src/client.rs:48,51,71-75,457-466,595-605",
+    "appType": "codex",
+    "path": "/v1/responses",
+    "pathAgentKey": null,
+    "headers": [
+      [
+        "x-grok-client-identifier",
+        "grok-shell"
+      ],
+      [
+        "user-agent",
+        "grok-shell/0.1.0 (darwin; aarch64)"
+      ]
+    ],
+    "expected": {
+      "agent": "grok",
+      "source": "fingerprint"
+    },
+    "note": "identifier plus UA, no per-request ids"
+  },
+  {
+    "source": "clients/grok@2bdd1d6a6369:crates/codegen/xai-grok-sampler/src/client.rs:48,51,71-75,457-466,595-605",
+    "appType": "codex",
+    "path": "/v1/chat/completions",
+    "pathAgentKey": null,
+    "headers": [
+      [
+        "x-grok-client-identifier",
+        "grok-shell"
+      ],
+      [
+        "user-agent",
+        "curl/8.5.0"
+      ]
+    ],
+    "expected": {
+      "agent": null
+    },
+    "note": "identifier alone"
+  }
+]

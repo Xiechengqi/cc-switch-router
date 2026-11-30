@@ -440,3 +440,150 @@ test("resetting the key fences old credential reads across visibility changes", 
   await f.session.resume();
   assert.equal(f.session.getSnapshot().rawToken, "reset-secret");
 });
+
+// ---- Agent layers (plan §7) ----
+
+function layeredProfile(revision = 1): UserModelRoutingResponse {
+  const base = profile(revision);
+  return {
+    ...base,
+    agentLayers: [
+      // Out of order on purpose: drafts follow AGENT_KEYS.
+      { agentKey: "grok", enabled: true, strict: true, routes: [
+        { id: "grok-route", appType: "codex", requestedModel: "grok-4", targetShareId: "share", candidates: [], createdAt: "", updatedAt: "" },
+      ] },
+      { agentKey: "claude-code", enabled: true, strict: false, routes: [] },
+    ],
+    agentDetection: { mode: "observe", ruleset: "2026.11.1" },
+  };
+}
+
+function layeredFixture(initial = layeredProfile()) {
+  const inputs: Parameters<ConstructorParameters<typeof ModelRoutingSession>[0]["replaceRouting"]>[0][] = [];
+  const services: ConstructorParameters<typeof ModelRoutingSession>[0] = {
+    getRouting: async () => initial,
+    getToken: async () => ({ token: { prefix: "fixture", scopes: ["shares:use"], createdAt: "" }, apiToken: "fixture-only-secret" }),
+    replaceRouting: async input => { inputs.push(input); return { ...initial, revision: input.expectedRevision + 1 }; },
+    resetToken: async () => { throw new Error("unused"); },
+  };
+  const session = new ModelRoutingSession(services);
+  session.start();
+  return { session, services, inputs };
+}
+
+test("layer drafts follow AGENT_KEYS order and fill missing Agents with the PUT default", async () => {
+  const f = layeredFixture();
+  await f.session.load();
+  const layers = f.session.getSnapshot().agentLayers!;
+  assert.deepEqual(layers.map(layer => layer.agentKey), ["claude-code", "codex", "grok", "agy", "opencode", "pi"]);
+  assert.deepEqual(layers[1], { agentKey: "codex", enabled: true, strict: false, routes: [] });
+  assert.equal(layers[2].strict, true);
+  assert.equal(layers[2].routes[0].clientId, "grok-route");
+  assert.equal(routingDraftIsDirty(f.session.getSnapshot()), false);
+});
+
+test("a legacy profile has no layer drafts and saves without agentLayers", async () => {
+  const f = layeredFixture(profile());
+  await f.session.load();
+  assert.equal(f.session.getSnapshot().agentLayers, null);
+  f.session.command({ kind: "set_model", clientId: "route", value: "gpt-5" });
+  await f.session.save();
+  assert.equal(f.inputs.length, 1);
+  assert.equal("agentLayers" in f.inputs[0], false);
+  // An Agent-layer command is ignored when the Router has no layers.
+  assert.equal(f.session.command({ kind: "add_exact", clientId: "new:x", appType: "codex" }, "grok"), undefined);
+});
+
+test("toggling enabled or strict is a change and is saved with every layer", async () => {
+  const f = layeredFixture();
+  await f.session.load();
+  f.session.setLayerSetting("codex", "enabled", false);
+  assert.equal(routingDraftIsDirty(f.session.getSnapshot()), true);
+  f.session.setLayerSetting("codex", "enabled", true);
+  assert.equal(routingDraftIsDirty(f.session.getSnapshot()), false);
+  f.session.setLayerSetting("grok", "strict", false);
+  await f.session.save();
+  const input = f.inputs[0];
+  assert.deepEqual(input.agentLayers!.map(layer => layer.agentKey), ["claude-code", "codex", "grok", "agy", "opencode", "pi"]);
+  assert.deepEqual(input.agentLayers![2], {
+    agentKey: "grok", enabled: true, strict: false,
+    routes: [{ appType: "codex", requestedModel: "grok-4", targetShareId: "share", candidates: [] }],
+  });
+  assert.deepEqual(input.routes, [{ appType: "codex", requestedModel: "*", targetShareId: "share", candidates: [] }]);
+});
+
+test("commands edit only the chosen layer", async () => {
+  const f = layeredFixture();
+  await f.session.load();
+  const result = f.session.command({ kind: "add_exact", clientId: "new:a", appType: "codex", shareId: "share" }, "pi");
+  assert.equal(result?.changed, true);
+  const state = f.session.getSnapshot();
+  assert.equal(state.routes.length, 1);
+  assert.deepEqual(state.agentLayers!.find(layer => layer.agentKey === "pi")!.routes.map(route => route.clientId), ["new:a"]);
+  f.session.command({ kind: "remove_rule", clientId: "grok-route" }, "grok");
+  assert.equal(f.session.getSnapshot().agentLayers!.find(layer => layer.agentKey === "grok")!.routes.length, 0);
+  assert.equal(f.session.getSnapshot().routes.length, 1);
+});
+
+test("the same model may exist in two layers; duplicates are checked within a layer", async () => {
+  const f = layeredFixture();
+  await f.session.load();
+  f.session.command({ kind: "add_exact", clientId: "new:a", appType: "codex", shareId: "share" }, "codex");
+  f.session.command({ kind: "set_model", clientId: "new:a", value: "grok-4" }, "codex");
+  await f.session.save();
+  assert.equal(f.inputs.length, 1);
+  const g = layeredFixture();
+  await g.session.load();
+  g.session.command({ kind: "add_exact", clientId: "new:b", appType: "codex", shareId: "share" }, "grok");
+  g.session.command({ kind: "set_model", clientId: "new:b", value: "grok-4" }, "grok");
+  await g.session.save();
+  assert.equal(g.inputs.length, 0);
+  assert.equal(g.session.getSnapshot().validation, "duplicate");
+  assert.equal(g.session.getSnapshot().validationLayer, "grok");
+});
+
+test("adding past 500 rules across all layers is refused", async () => {
+  const many = (prefix: string) => Array.from({ length: 100 }, (_, index) => ({
+    id: `${prefix}-${index}`, appType: "codex" as const, requestedModel: `${prefix}-${index}`, targetShareId: "share",
+    candidates: [], createdAt: "", updatedAt: "",
+  }));
+  const full: UserModelRoutingResponse = {
+    ...profile(), routes: many("default"),
+    agentLayers: (["claude-code", "codex", "grok", "agy"] as const).map(agentKey => ({ agentKey, enabled: true, strict: false, routes: many(agentKey) })),
+  };
+  const f = layeredFixture(full);
+  await f.session.load();
+  const result = f.session.command({ kind: "add_exact", clientId: "new:x", appType: "codex", shareId: "share" }, "pi");
+  assert.equal(result?.changed, false);
+  assert.equal(f.session.getSnapshot().commandError, "too_many_total_routes");
+  assert.equal(f.session.getSnapshot().agentLayers!.find(layer => layer.agentKey === "pi")!.routes.length, 0);
+});
+
+test("a failed save keeps the Router error code for translated messages", async () => {
+  const f = layeredFixture();
+  await f.session.load();
+  f.services.replaceRouting = async () => {
+    throw Object.assign(new Error("layer limit"), { status: 400, code: "model_routing_layer_limit", details: { agentKey: "grok", limit: 100 } });
+  };
+  f.session.setLayerSetting("grok", "enabled", false);
+  await f.session.save();
+  const state = f.session.getSnapshot();
+  assert.equal(state.error, "layer limit");
+  assert.deepEqual(state.errorInfo, { code: "model_routing_layer_limit", details: { agentKey: "grok", limit: 100 } });
+  // The next edit clears both.
+  f.session.setLayerSetting("grok", "enabled", true);
+  assert.equal(f.session.getSnapshot().errorInfo, null);
+});
+
+test("a background refresh keeps edited layer drafts and their saved baseline", async () => {
+  const f = layeredFixture();
+  await f.session.load();
+  f.session.setLayerSetting("agy", "strict", true);
+  f.services.getRouting = async () => ({ ...layeredProfile(2), agentLayers: [] });
+  await f.session.refresh();
+  const state = f.session.getSnapshot();
+  assert.equal(state.conflict, true);
+  assert.equal(state.agentLayers!.find(layer => layer.agentKey === "agy")!.strict, true);
+  assert.equal(state.profile!.agentLayers!.length, 2);
+  assert.equal(routingDraftIsDirty(state), true);
+});

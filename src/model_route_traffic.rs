@@ -2,6 +2,7 @@
 //! (plan P5-1). Facts the executor already computed: matched rule, attempts,
 //! final target and stream phase. No credentials, bodies, IPs or emails, and no
 //! schema: a restart or another Router instance starts empty.
+use crate::agent_detect::{AGENT_DETECT_RULESET, AgentDetection, AgentKey, DetectionSource};
 use crate::models::ModelRouteAttempt;
 use axum::body::{Body, Bytes};
 use chrono::{DateTime, Utc};
@@ -46,6 +47,9 @@ pub struct ModelRouteTrafficEvent {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub revision: Option<u64>,
     pub matched_wildcard: bool,
+    /// Agent detection and layer facts (plan §7.2); always serialized.
+    #[serde(flatten)]
+    pub agent: ModelRouteTrafficAgent,
     pub started_at: DateTime<Utc>,
     pub phase: ModelRouteTrafficPhase,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -77,6 +81,62 @@ pub struct ModelRouteTrafficSnapshot {
     pub events: Vec<ModelRouteTrafficEvent>,
 }
 
+/// Which Agent a request came from and which layer its rule came from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelRouteTrafficAgent {
+    /// The detected Agent, even when it only was observed.
+    pub agent_key: Option<AgentKey>,
+    pub detection_source: DetectionSource,
+    pub variant: Option<String>,
+    pub conflict: bool,
+    /// `agent` or `default`; `None` when no rule matched.
+    pub matched_layer: Option<&'static str>,
+    /// Routed for an Agent layer, but the rule came from the default layer.
+    pub inherited: bool,
+    pub ruleset: &'static str,
+    /// A fingerprint found an Agent but the Owner mode kept it out of routing.
+    pub observed: bool,
+}
+
+impl Default for ModelRouteTrafficAgent {
+    fn default() -> Self {
+        Self {
+            agent_key: None,
+            detection_source: DetectionSource::None,
+            variant: None,
+            conflict: false,
+            matched_layer: None,
+            inherited: false,
+            ruleset: AGENT_DETECT_RULESET,
+            observed: false,
+        }
+    }
+}
+
+impl ModelRouteTrafficAgent {
+    /// `routing_agent` is the Agent that took part in layer selection.
+    pub fn new(detection: &AgentDetection, routing_agent: Option<AgentKey>) -> Self {
+        Self {
+            agent_key: detection.agent,
+            detection_source: detection.source,
+            variant: detection.variant.clone(),
+            conflict: detection.conflict,
+            matched_layer: None,
+            inherited: false,
+            ruleset: AGENT_DETECT_RULESET,
+            observed: detection.agent.is_some() && routing_agent.is_none(),
+        }
+    }
+
+    /// Adds the layer of the matched rule.
+    pub fn with_layer(mut self, matched_layer: Option<&'static str>, inherited: bool) -> Self {
+        self.matched_layer = matched_layer;
+        self.inherited = inherited;
+        self
+    }
+}
+
 /// What is known when a request starts routing.
 pub struct ModelRouteTrafficStart {
     pub app_type: String,
@@ -84,6 +144,7 @@ pub struct ModelRouteTrafficStart {
     pub route_id: Option<String>,
     pub revision: Option<u64>,
     pub matched_wildcard: bool,
+    pub agent: ModelRouteTrafficAgent,
 }
 
 /// Final-header facts from the candidate executor.
@@ -293,6 +354,7 @@ impl ModelRouteTraffic {
             route_id: start.route_id,
             revision: start.revision,
             matched_wildcard: start.matched_wildcard,
+            agent: start.agent,
             started_at: Utc::now(),
             phase,
             status_code: None,
@@ -540,6 +602,7 @@ mod tests {
             route_id: route.map(Into::into),
             revision: route.map(|_| 1),
             matched_wildcard: false,
+            agent: ModelRouteTrafficAgent::default(),
         }
     }
     fn headers(status: u16) -> ModelRouteTrafficHeaders {
@@ -868,6 +931,53 @@ mod tests {
             phase(&traffic, "u", 6),
             ModelRouteTrafficPhase::Complete,
             "an empty body ends immediately"
+        );
+    }
+
+    #[test]
+    fn model_route_traffic_event_always_carries_agent_fields() {
+        let event = ModelRouteTraffic::event(1, start(None), ModelRouteTrafficPhase::Complete);
+        let value = serde_json::to_value(&event).unwrap();
+        assert_eq!(value["agentKey"], serde_json::Value::Null);
+        assert_eq!(value["detectionSource"], "none");
+        assert_eq!(value["variant"], serde_json::Value::Null);
+        assert_eq!(value["conflict"], false);
+        assert_eq!(value["matchedLayer"], serde_json::Value::Null);
+        assert_eq!(value["inherited"], false);
+        assert_eq!(value["ruleset"], AGENT_DETECT_RULESET);
+        assert_eq!(value["observed"], false);
+
+        let detection = AgentDetection {
+            agent: Some(AgentKey::Grok),
+            source: DetectionSource::Fingerprint,
+            variant: Some("grok-cli".into()),
+            conflict: false,
+            signals: vec!["x-grok-client-identifier".into()],
+        };
+        let observed = ModelRouteTrafficAgent::new(&detection, None);
+        assert!(
+            observed.observed,
+            "fingerprint outside route mode is observed only"
+        );
+        let routed = ModelRouteTrafficAgent::new(&detection, Some(AgentKey::Grok))
+            .with_layer(Some("default"), true);
+        assert!(!routed.observed);
+        let mut routed_start = start(Some("r"));
+        routed_start.agent = routed;
+        let value = serde_json::to_value(ModelRouteTraffic::event(
+            2,
+            routed_start,
+            ModelRouteTrafficPhase::Routing,
+        ))
+        .unwrap();
+        assert_eq!(value["agentKey"], "grok");
+        assert_eq!(value["detectionSource"], "fingerprint");
+        assert_eq!(value["variant"], "grok-cli");
+        assert_eq!(value["matchedLayer"], "default");
+        assert_eq!(value["inherited"], true);
+        assert!(
+            value.get("signals").is_none(),
+            "signal names stay out of the user view"
         );
     }
 }

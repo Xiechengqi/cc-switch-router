@@ -2582,10 +2582,38 @@ pub async fn user_model_proxy_handler(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     mut req: Request,
 ) -> Response {
+    strip_agent_path_prefix(&mut req);
     let context = BodyContext::attach(&mut req, peer);
     context.finish(with_unified_api_cors(
         user_model_proxy_handler_inner(state, peer, req).await,
     ))
+}
+
+/// Removes a reserved `/agent/<key>/` prefix before anything else reads the
+/// path, so body logs, app inference and the forwarded request all see the
+/// plain API path (plan §4.5). The key travels on as a request extension; it
+/// is validated after authentication so an unauthenticated caller cannot probe
+/// which keys exist. A prefix with nothing after it leaves `/`, which no app
+/// accepts.
+fn strip_agent_path_prefix(req: &mut Request) {
+    let Some((key, rest)) = crate::agent_detect::split_agent_prefix(req.uri().path()) else {
+        return;
+    };
+    let path_and_query = match req.uri().query() {
+        Some(query) => format!("{rest}?{query}"),
+        None => rest,
+    };
+    let mut uri_parts = req.uri().clone().into_parts();
+    let Ok(path_and_query) = axum::http::uri::PathAndQuery::try_from(path_and_query) else {
+        return;
+    };
+    uri_parts.path_and_query = Some(path_and_query);
+    let Ok(uri) = axum::http::Uri::from_parts(uri_parts) else {
+        return;
+    };
+    *req.uri_mut() = uri;
+    req.extensions_mut()
+        .insert(crate::agent_detect::AgentPathPrefix(key));
 }
 
 async fn user_model_proxy_handler_inner(
@@ -2634,6 +2662,55 @@ async fn user_model_proxy_handler_inner(
         Err(response) => return response,
     };
 
+    // Agent detection (plan §4): after authentication, before any routing.
+    let path_agent_key = parts
+        .extensions
+        .get::<crate::agent_detect::AgentPathPrefix>()
+        .map(|prefix| prefix.0.clone());
+    let detection_app = if method == axum::http::Method::GET {
+        unified_model_list_app(&path, &parts.headers).map(str::to_string)
+    } else {
+        None
+    }
+    .or_else(|| infer_user_model_request_app(&path));
+    let request_template = crate::agent_detect::path_template(&path);
+    let detection = match crate::agent_detect::detect_agent_with(
+        path_agent_key.as_deref(),
+        detection_app.as_deref(),
+        &request_template,
+        &parts.headers,
+        state.store.agent_detect.mode() != crate::agent_detect::policy::DetectionMode::Off,
+    ) {
+        Ok(detection) => detection,
+        Err(error) => {
+            let (status, source) = match error.source {
+                crate::agent_detect::DetectionSource::Path => (StatusCode::NOT_FOUND, "path"),
+                _ => (StatusCode::BAD_REQUEST, "header"),
+            };
+            return unified_api_error_response(
+                status,
+                "user_model_route_agent_unknown",
+                "unknown agent key",
+                serde_json::json!({ "agentKey": error.agent_key, "source": source }),
+            );
+        }
+    };
+    state.store.agent_detect.record(&detection);
+    state
+        .store
+        .agent_audit
+        .observe(crate::agent_audit::ObservedRequest {
+            user_id: &principal.user_id,
+            app_type: detection_app.as_deref(),
+            method: method.as_str(),
+            path_template: &request_template,
+            path_agent_key: path_agent_key.as_deref(),
+            query: parts.uri.query(),
+            headers: &parts.headers,
+            detection: &detection,
+        });
+    let routing_agent = state.store.agent_detect.routing_agent(&detection);
+
     let observation_sequence = state.store.model_route_runtime.next_sequence();
 
     if method == axum::http::Method::GET {
@@ -2645,10 +2722,11 @@ async fn user_model_proxy_handler_inner(
             // for it and falls through to the synthesised list. PROTOCOL.md 9.2.
             match state
                 .store
-                .resolve_passthrough_model_list_route(
+                .resolve_agent_passthrough_model_list_route(
                     &principal.user_id,
                     &principal.email,
                     app_type,
+                    routing_agent,
                 )
                 .await
             {
@@ -2666,7 +2744,12 @@ async fn user_model_proxy_handler_inner(
             }
             return match state
                 .store
-                .list_user_model_names(&principal.user_id, &principal.email, app_type)
+                .list_agent_model_names(
+                    &principal.user_id,
+                    &principal.email,
+                    app_type,
+                    routing_agent,
+                )
                 .await
             {
                 Ok(models) => unified_model_list_response(app_type, models),
@@ -2738,6 +2821,14 @@ async fn user_model_proxy_handler_inner(
             route_id: route.map(|route| route.route_id.clone()),
             revision: route.map(|route| route.revision),
             matched_wildcard: route.is_some_and(|route| route.matched_wildcard),
+            agent: crate::model_route_traffic::ModelRouteTrafficAgent::new(
+                &detection,
+                routing_agent,
+            )
+            .with_layer(
+                route.map(UserModelRouteResolution::matched_layer),
+                route.is_some_and(|route| route.inherited),
+            ),
         }
     };
     let record_rejection = |status: StatusCode, code: &'static str| {
@@ -2753,26 +2844,36 @@ async fn user_model_proxy_handler_inner(
     };
     let resolution = match state
         .store
-        .resolve_user_model_route(
+        .resolve_agent_model_route(
             &principal.user_id,
             &principal.email,
             &app_type,
             &requested_model,
+            routing_agent,
+            None,
         )
         .await
     {
         Ok(Some(resolution)) => resolution,
         Ok(None) => {
             record_rejection(StatusCode::NOT_FOUND, "user_model_route_not_configured");
-            return unified_api_error_response(
-                StatusCode::NOT_FOUND,
-                "user_model_route_not_configured",
-                "no Share is configured for this app and model",
-                serde_json::json!({
-                    "appType": app_type,
-                    "requestedModel": requested_model,
-                }),
-            );
+            return match model_route_not_configured(
+                &state,
+                &principal.user_id,
+                &app_type,
+                &requested_model,
+                routing_agent,
+            )
+            .await
+            {
+                crate::error::AppError::Coded {
+                    status,
+                    code,
+                    message,
+                    details,
+                } => unified_api_error_response(status, code, &message, details),
+                error => error.into_response(),
+            };
         }
         Err(crate::error::AppError::Coded {
             status,
@@ -3166,6 +3267,9 @@ async fn forward_to_selected_share(
     // unified inference host is API-key-only, so never let an explicitly
     // credentialed browser request carry that session into a selected Share.
     parts.headers.remove(header::COOKIE);
+    // The Agent declaration is a Router-level routing hint; the Share sees the
+    // same request a direct connection would send.
+    parts.headers.remove(crate::agent_detect::AGENT_HEADER);
     let request = Request::from_parts(parts, body);
     proxy_handler(State(state), ConnectInfo(peer), request).await
 }
@@ -3348,6 +3452,9 @@ pub struct UserModelRouteTestProbe {
     pub requested_model: String,
     pub path: String,
     pub body: String,
+    /// Test the rule this Agent's requests would hit; `None` is the default
+    /// layer. Set by the caller after building the probe.
+    pub agent: Option<crate::agent_detect::AgentKey>,
 }
 
 pub fn build_user_model_route_test_probe(
@@ -3413,6 +3520,7 @@ pub fn build_user_model_route_test_probe(
         requested_model,
         path,
         body,
+        agent: None,
     })
 }
 
@@ -3469,6 +3577,36 @@ pub async fn execute_user_model_route_test(
     .await
 }
 
+/// 404 `user_model_route_not_configured`. For an Agent layer the details also
+/// carry `agentKey` and `strict` (plan §5.4 item 4), so the UI can say that
+/// strict mode, not a missing default rule, is why nothing matched. The layer
+/// settings are read only here, on the error path.
+pub(crate) async fn model_route_not_configured(
+    state: &ServerState,
+    user_id: &str,
+    app_type: &str,
+    requested_model: &str,
+    agent: Option<crate::agent_detect::AgentKey>,
+) -> AppError {
+    let mut details = serde_json::json!({
+        "appType": app_type,
+        "requestedModel": requested_model,
+    });
+    if let Some(agent) = agent {
+        details["agentKey"] = serde_json::json!(agent.as_str());
+        match state.store.agent_layer_settings(user_id, agent).await {
+            Ok((enabled, strict)) => details["strict"] = serde_json::json!(enabled && strict),
+            Err(error) => return error,
+        }
+    }
+    AppError::Coded {
+        status: StatusCode::NOT_FOUND,
+        code: "user_model_route_not_configured",
+        message: "no Share is configured for this app and model".into(),
+        details,
+    }
+}
+
 pub(crate) fn model_route_test_timeout() -> AppError {
     AppError::Coded {
         status: StatusCode::GATEWAY_TIMEOUT,
@@ -3502,26 +3640,26 @@ async fn execute_user_model_route_test_inner(
     let (resolution, mut execution) = tokio::time::timeout_at(deadline, async {
         let resolution = match state
             .store
-            .resolve_user_model_route_at_revision(
+            .resolve_agent_model_route(
                 user_id,
                 user_email,
                 &probe.app_type,
                 &probe.requested_model,
+                probe.agent,
                 expected_revision,
             )
             .await?
         {
             Some(resolution) => resolution,
             None => {
-                return Err(AppError::Coded {
-                    status: StatusCode::NOT_FOUND,
-                    code: "user_model_route_not_configured",
-                    message: "no Share is configured for this app and model".into(),
-                    details: serde_json::json!({
-                        "appType": probe.app_type,
-                        "requestedModel": probe.requested_model,
-                    }),
-                });
+                return Err(model_route_not_configured(
+                    &state,
+                    user_id,
+                    &probe.app_type,
+                    &probe.requested_model,
+                    probe.agent,
+                )
+                .await);
             }
         };
         if mode == ModelRouteTestMode::Primary {
@@ -3658,6 +3796,8 @@ async fn execute_user_model_route_test_inner(
     let duration_ms = started.elapsed().as_millis() as u64;
     Ok(UserModelRouteTestOutcome {
         success: status.is_success() && !body_truncated,
+        matched_agent: resolution.agent_key,
+        inherited: resolution.inherited,
         target_share_id: execution.target_share_id,
         revision: resolution.revision,
         route_id: resolution.route_id,
@@ -3709,6 +3849,9 @@ async fn read_model_route_test_preview(
 #[derive(Debug, Clone)]
 pub struct UserModelRouteTestOutcome {
     pub success: bool,
+    /// The layer of the rule that matched; `None` is the default layer.
+    pub matched_agent: Option<crate::agent_detect::AgentKey>,
+    pub inherited: bool,
     pub target_share_id: Option<String>,
     pub revision: u64,
     pub route_id: String,

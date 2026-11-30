@@ -5,6 +5,7 @@ import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import { ArrowRight, Loader2 } from "lucide-react";
 import {
   protocolTrafficSummary,
+  trafficAgentInfo,
   trafficEnded,
   trafficRuleKind,
   TRAFFIC_BUCKETS,
@@ -12,6 +13,7 @@ import {
   type ShareRouteTraffic,
 } from "@/lib/model-routing-traffic";
 import type { ModelRouteAttempt, ModelRouteTrafficEvent, ModelRoutingApp, UserModelRoutingShare } from "@/lib/types";
+import { AGENT_DISPLAY_NAMES, modelRoutingErrorMessageKey } from "@/lib/model-routing";
 import type { ModelRoutingTrafficStatus } from "@/lib/use-model-routing-traffic";
 import type { AppLocale, MessageKey } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -62,7 +64,10 @@ function AttemptChip({ attempt, name, t }: { attempt: ModelRouteAttempt; name: s
 
 function TrafficPath({ event, names, t }: { event: ModelRouteTrafficEvent; names: Map<string, string>; t: T }) {
   if (!event.routeId) {
-    return <span className="text-xs text-muted-foreground">{event.errorCode === "user_model_route_not_configured" ? t("modelHub.traffic.noRule") : event.errorCode || "—"}</span>;
+    const agentError = event.errorCode === "user_model_route_agent_unknown"
+      ? modelRoutingErrorMessageKey(event.errorCode, { source: trafficAgentInfo(event).detectionSource }) : null;
+    return <span className="text-xs text-muted-foreground">{event.errorCode === "user_model_route_not_configured" ? t("modelHub.traffic.noRule")
+      : agentError ? t(agentError) : event.errorCode || "—"}</span>;
   }
   if (!event.attempts.length) {
     return <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
@@ -101,11 +106,58 @@ function TrafficResult({ event, now, t }: { event: ModelRouteTrafficEvent; now: 
   </span>;
 }
 
-/** Live, read-only list of the viewer's own unified-API requests for one protocol. */
-export function ModelHubTraffic({ events, app, shares, status, locale, t }: {
+const SOURCE_KEYS = {
+  path: "modelHub.agent.source.path", header: "modelHub.agent.source.header",
+  fingerprint: "modelHub.agent.source.fingerprint", none: "modelHub.agent.source.none",
+} as const satisfies Record<string, MessageKey>;
+
+/** Plan §7.2: who sent the request, how the Router knew, and which layer routed it. */
+export function TrafficAgent({ event, t }: { event: ModelRouteTrafficEvent; t: T }) {
+  const info = trafficAgentInfo(event);
+  const name = info.agentKey ? AGENT_DISPLAY_NAMES[info.agentKey] : "";
+  if (info.conflict) {
+    const hint = t("modelHub.agent.traffic.conflictHint");
+    return <span className="flex min-w-0 flex-col" title={name ? `${name} · ${hint}` : hint}>
+      <span className="truncate text-xs font-medium text-amber-700">{t("modelHub.agent.traffic.conflict")}</span>
+      <span className="sr-only">{hint}</span>
+      {name ? <span className="truncate text-[10px] text-amber-600">{name}</span> : null}
+    </span>;
+  }
+  if (!info.agentKey) return <span className="truncate text-xs text-slate-400">{t("modelHub.agent.traffic.unidentified")}</span>;
+  const source = t(SOURCE_KEYS[info.detectionSource]);
+  if (info.observed) {
+    return <span className="flex min-w-0 flex-col" title={t("modelHub.agent.traffic.observedHint")}>
+      <span className="truncate text-xs text-slate-400">{name}</span>
+      <span className="truncate text-[10px] text-slate-400">{t("modelHub.agent.traffic.observed")} · {source}</span>
+    </span>;
+  }
+  const layer = info.matchedLayer === "agent" ? t("modelHub.agent.traffic.layerAgent")
+    : info.matchedLayer === "default" ? info.inherited ? t("modelHub.agent.traffic.layerInherited") : t("modelHub.agent.traffic.layerDefault")
+    : "";
+  return <span className="flex min-w-0 flex-col" title={info.variant ? `${name} · ${info.variant}` : name}>
+    <span className="truncate text-xs font-medium text-slate-700">{name}</span>
+    <span className="truncate text-[10px] text-slate-400">{[source, layer].filter(Boolean).join(" · ")}</span>
+  </span>;
+}
+
+/** Plan §10.9: shown while a Router admin's capture session covers this user. */
+export function TrafficCaptureNotice({ until, locale, t }: { until: string; locale: AppLocale; t: T }) {
+  const time = Number.isFinite(Date.parse(until))
+    ? new Date(until).toLocaleString(locale, { hour12: false, month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })
+    : until;
+  return <p role="note" className="text-xs text-slate-500">
+    {t("modelHub.agent.capture.notice", { time })}
+  </p>;
+}
+
+/** Live, read-only list of the viewer's own unified-API requests for one protocol.
+ * `showAgent` adds the Agent column; it is set only by Routers with Agent layers. */
+export function ModelHubTraffic({ events, app, shares, status, locale, t, showAgent = false, captureUntil = null }: {
   events: ModelRouteTrafficEvent[]; app: ModelRoutingApp; shares: UserModelRoutingShare[];
   status: ModelRoutingTrafficStatus; locale: AppLocale; t: T;
+  showAgent?: boolean; captureUntil?: string | null;
 }) {
+  const notice = captureUntil ? <TrafficCaptureNotice until={captureUntil} locale={locale} t={t} /> : null;
   const [expanded, setExpanded] = React.useState(false);
   const rows = events.filter(event => event.appType === app);
   const summary = protocolTrafficSummary(events, app);
@@ -116,13 +168,14 @@ export function ModelHubTraffic({ events, app, shares, status, locale, t }: {
     default: t("modelHub.traffic.kind.default"), exact: t("modelHub.traffic.kind.exact"), unmatched: t("modelHub.traffic.kind.unmatched"),
   };
 
-  if (status === "unsupported") return <p className="rounded-lg border border-dashed border-border px-3 py-3 text-xs text-muted-foreground">{t("modelHub.traffic.unsupported")}</p>;
-  if (status === "idle") return <p className="flex items-center gap-2 px-1 py-2 text-xs text-muted-foreground"><Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden />{t("common.loading")}</p>;
+  if (status === "unsupported") return <>{notice}<p className="rounded-lg border border-dashed border-border px-3 py-3 text-xs text-muted-foreground">{t("modelHub.traffic.unsupported")}</p></>;
+  if (status === "idle") return <>{notice}<p className="flex items-center gap-2 px-1 py-2 text-xs text-muted-foreground"><Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden />{t("common.loading")}</p></>;
 
   const stat = "inline-flex items-center gap-1 rounded-full bg-secondary px-2 py-0.5 tabular-nums";
   return (
     <MotionConfig reducedMotion="user">
       <div className="grid min-w-0 gap-2">
+        {notice}
         <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
           <span className={stat}>{t("modelHub.traffic.summary", { minutes: WINDOW_MINUTES, total: summary.total })}</span>
           {summary.ended ? <span className={stat}>{t("modelHub.traffic.successRate", { rate: Math.round((summary.succeeded / summary.ended) * 100) })}</span> : null}
@@ -137,11 +190,13 @@ export function ModelHubTraffic({ events, app, shares, status, locale, t }: {
                 <motion.li key={event.sequence} layout="position"
                   initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
                   transition={{ duration: 0.35, ease: EASE_OUT }}
-                  className={cn("grid min-w-0 items-center gap-x-3 gap-y-1.5 px-3 py-2 sm:grid-cols-[4.25rem_minmax(0,11rem)_minmax(0,1fr)_auto]",
+                  className={cn("grid min-w-0 items-center gap-x-3 gap-y-1.5 px-3 py-2",
+                    showAgent ? "sm:grid-cols-[4.25rem_minmax(0,7rem)_minmax(0,11rem)_minmax(0,1fr)_auto]" : "sm:grid-cols-[4.25rem_minmax(0,11rem)_minmax(0,1fr)_auto]",
                     event.phase === "interrupted" && "bg-amber-50/30", !trafficEnded(event) && "bg-primary/[0.02]")}>
                   <time dateTime={event.startedAt} className="font-mono text-[11px] tabular-nums text-muted-foreground">
                     {new Date(event.startedAt).toLocaleTimeString(locale, { hour12: false })}
                   </time>
+                  {showAgent ? <TrafficAgent event={event} t={t} /> : null}
                   <span className="flex min-w-0 items-center gap-1.5">
                     <span className="min-w-0 truncate font-mono text-xs text-foreground" title={event.requestedModel}>{event.requestedModel}</span>
                     <span className={cn("shrink-0 rounded-full px-1.5 py-px text-[10px] font-medium",

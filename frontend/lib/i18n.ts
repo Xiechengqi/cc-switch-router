@@ -32,6 +32,8 @@ import { shareRentMessagesEn, shareRentMessagesZh } from "@/lib/share-rent-messa
 import { shareSeatTermsMessagesEn, shareSeatTermsMessagesZh } from "@/lib/share-seat-terms-messages";
 import { marketNotificationCopyEn, marketNotificationCopyZh } from "@/lib/market-notification-copy";
 import { clientMarketShopMessagesEn, clientMarketShopMessagesZh } from "@/lib/client-market-shop-messages";
+import { agentDetectionMessagesEn, agentDetectionMessagesZh } from "@/lib/agent-detection-messages";
+import { modelHubAgentMessagesEn, modelHubAgentMessagesZh } from "@/lib/model-hub-agent-messages";
 
 export const LOCALE_STORAGE_KEY = "cc_switch_router_locale_v1";
 export const SUPPORTED_LOCALES = ["en", "zh-CN"] as const;
@@ -3164,6 +3166,8 @@ export const messages = {
     ...shareMeteringMessagesEn,
     ...marketNotificationCopyEn,
     ...clientMarketShopMessagesEn,
+    ...agentDetectionMessagesEn,
+    ...modelHubAgentMessagesEn,
   },
   "zh-CN": {
     "dashboard.grantMedia.title": "媒体生成与工具",
@@ -6218,6 +6222,8 @@ export const messages = {
     ...shareMeteringMessagesZh,
     ...marketNotificationCopyZh,
     ...clientMarketShopMessagesZh,
+    ...agentDetectionMessagesZh,
+    ...modelHubAgentMessagesZh,
   },
 } as const;
 

@@ -1,7 +1,11 @@
 // Plan P5-1: pure helpers for the Router's bounded record of unified-API route
 // executions. Everything shown is a fact the Router observed; nothing here
 // predicts where a future request will land.
-import type { ModelRouteTrafficEvent, ModelRouteTrafficSnapshot, ModelRoutingApp } from "@/lib/types";
+import type {
+  AgentDetectionSource, AgentKey, ModelRouteTrafficEvent, ModelRouteTrafficSnapshot, ModelRoutingApp,
+  ModelRoutingMatchedLayer,
+} from "@/lib/types";
+import { AGENT_KEYS, isAgentKey } from "@/lib/agent-detection";
 
 export const TRAFFIC_WINDOW_MS = 15 * 60_000;
 export const TRAFFIC_CAPACITY = 200;
@@ -104,4 +108,52 @@ export function routeShareTraffic(events: ModelRouteTrafficEvent[], routeId: str
     if (landed && forwarded.length > 1 && forwarded[0].targetShareId !== landed) entry(landed).landedAfterFailure += 1;
   }
   return byShare;
+}
+
+// ---- Agent fields (plan §6.4, §7) ----
+
+export type TrafficAgentInfo = {
+  agentKey: AgentKey | null;
+  detectionSource: AgentDetectionSource;
+  variant: string | null;
+  conflict: boolean;
+  matchedLayer: ModelRoutingMatchedLayer | null;
+  inherited: boolean;
+  ruleset: string;
+  observed: boolean;
+};
+
+const DETECTION_SOURCES: readonly AgentDetectionSource[] = ["path", "header", "fingerprint", "none"];
+
+/** Older Routers omit the Agent fields and newer ones may add values this build
+ * does not know: anything unexpected reads as null / false / "none". */
+export function trafficAgentInfo(event: ModelRouteTrafficEvent): TrafficAgentInfo {
+  const source = event.detectionSource;
+  const layer = event.matchedLayer;
+  return {
+    agentKey: isAgentKey(event.agentKey) ? event.agentKey : null,
+    detectionSource: source && DETECTION_SOURCES.includes(source) ? source : "none",
+    variant: typeof event.variant === "string" && event.variant ? event.variant : null,
+    conflict: event.conflict === true,
+    matchedLayer: layer === "agent" || layer === "default" ? layer : null,
+    inherited: event.inherited === true,
+    ruleset: typeof event.ruleset === "string" ? event.ruleset : "",
+    observed: event.observed === true,
+  };
+}
+
+/** True when an Agent picked the routing layer (path, header, or a fingerprint in
+ * `route` mode). Observed-only and conflicting detections do not count. */
+export function trafficAgentRouted(info: TrafficAgentInfo) {
+  return !!info.agentKey && !info.observed && info.detectionSource !== "none";
+}
+
+/** Requests per Agent in the recent window, counting only ones the Agent routed. */
+export function agentTrafficCounts(events: ModelRouteTrafficEvent[]): Record<AgentKey, number> {
+  const counts = Object.fromEntries(AGENT_KEYS.map(key => [key, 0])) as Record<AgentKey, number>;
+  for (const event of events) {
+    const info = trafficAgentInfo(event);
+    if (trafficAgentRouted(info)) counts[info.agentKey!] += 1;
+  }
+  return counts;
 }

@@ -116,6 +116,22 @@ impl RouteBreakerRegistry {
         Self::default()
     }
 
+    /// Read-only: would `acquire` reject this target right now? Never takes or
+    /// touches a probe, so a dry run can report `circuit_open` without changing
+    /// what the next real request sees.
+    pub fn rejects(&self, route: &str, target: &str) -> bool {
+        let now = Instant::now();
+        let inner = self.inner.read().unwrap_or_else(|e| e.into_inner());
+        inner
+            .states
+            .get(&BreakerKey::new(route, target))
+            .is_some_and(|state| match state.phase {
+                BreakerPhase::Closed => false,
+                BreakerPhase::Open if state.open_until.is_some_and(|until| now < until) => true,
+                _ => state.probe.is_some(),
+            })
+    }
+
     /// `allow_probe: false` returns `ProbeDeferred` instead of taking a probe.
     pub fn acquire(&self, route: &str, target: &str, allow_probe: bool) -> BreakerPermit {
         self.acquire_at(route, target, allow_probe, Instant::now())

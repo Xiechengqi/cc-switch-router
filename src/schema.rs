@@ -476,6 +476,15 @@ const MIGRATIONS: &[(i64, &str)] = &[
         136,
         include_str!("../schema/0136_share_value_quota_breakdown.sql"),
     ),
+    (
+        137,
+        include_str!("../schema/0137_model_hub_agent_policy.sql"),
+    ),
+    (138, include_str!("../schema/0138_agent_capture_audit.sql")),
+    (
+        139,
+        include_str!("../schema/0139_model_hub_agent_layers.sql"),
+    ),
 ];
 
 pub fn apply(conn: &Connection) -> Result<(), AppError> {
@@ -1106,7 +1115,9 @@ mod tests {
     // Migration 127 adds seven online leasing tables and removes obsolete SSH operations.
     // Migration 132 adds the durable Client identity and audited identity alias tables.
     // Migration 136 adds the per-window Share value quota breakdown table.
-    const CURRENT_SCHEMA_TABLE_COUNT: i64 = 300;
+    // Migrations 137–139 add the Agent detection policy, three capture audit
+    // tables and the per-Agent routing layer settings.
+    const CURRENT_SCHEMA_TABLE_COUNT: i64 = 305;
 
     #[test]
     fn migration_114_revokes_existing_sessions_and_rotation_grace_only_once() {
@@ -6616,5 +6627,176 @@ mod tests {
             .unwrap();
         assert_eq!(after, before);
         check_compatibility(&conn).unwrap();
+    }
+
+    #[test]
+    fn migration_139_rebuilds_routes_with_agent_layers_and_keeps_candidates() {
+        let conn = memory_connection();
+        conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        install_schema_through(&conn, 138);
+        conn.execute_batch(
+            "INSERT INTO users (id, email_normalized, created_at, last_login_at)
+             VALUES ('layer-user', 'layer@example.com', 'now', 'now');
+             INSERT INTO user_model_routes
+                (id, user_id, app_type, requested_model, target_share_id, created_at, updated_at)
+             VALUES
+                ('route-a', 'layer-user', 'codex', 'gpt-5', 'share-1', 'c1', 'u1'),
+                ('route-b', 'layer-user', 'codex', '*', 'share-2', 'c2', 'u2');
+             INSERT INTO user_model_route_candidates
+                (id, route_id, target_share_id, priority, created_at, updated_at)
+             VALUES
+                ('cand-1', 'route-a', 'share-3', 1, 'c', 'u'),
+                ('cand-2', 'route-a', 'share-4', 2, 'c', 'u'),
+                ('cand-3', 'route-b', 'share-5', 1, 'c', 'u');",
+        )
+        .expect("seed routes before the layer migration");
+        let foreign_keys: i64 = conn
+            .query_row("PRAGMA foreign_keys", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(
+            foreign_keys, 1,
+            "the rebuild must survive enforced foreign keys"
+        );
+
+        apply(&conn).expect("upgrade through the agent layer schema");
+
+        let routes = conn
+            .prepare(
+                "SELECT id, agent_key, app_type, requested_model, target_share_id, created_at
+                 FROM user_model_routes ORDER BY id",
+            )
+            .unwrap()
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, String>(5)?,
+                ))
+            })
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(
+            routes,
+            vec![
+                (
+                    "route-a".into(),
+                    String::new(),
+                    "codex".into(),
+                    "gpt-5".into(),
+                    "share-1".into(),
+                    "c1".into()
+                ),
+                (
+                    "route-b".into(),
+                    String::new(),
+                    "codex".into(),
+                    "*".into(),
+                    "share-2".into(),
+                    "c2".into()
+                ),
+            ]
+        );
+        let candidates = conn
+            .prepare(
+                "SELECT id, route_id, target_share_id, priority
+                 FROM user_model_route_candidates ORDER BY route_id, priority",
+            )
+            .unwrap()
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, i64>(3)?,
+                ))
+            })
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(
+            candidates,
+            vec![
+                ("cand-1".into(), "route-a".into(), "share-3".into(), 1),
+                ("cand-2".into(), "route-a".into(), "share-4".into(), 2),
+                ("cand-3".into(), "route-b".into(), "share-5".into(), 1),
+            ]
+        );
+        for index in [
+            "idx_user_model_routes_target",
+            "idx_user_model_route_candidates_route",
+        ] {
+            let present: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?1",
+                    crate::db::params![index],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(present, 1, "{index} must be rebuilt");
+        }
+        let temp_left: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_temp_master
+                 WHERE name = 'user_model_route_candidates_backup'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(temp_left, 0);
+
+        // The same model may now exist once per layer, still once per layer.
+        conn.execute(
+            "INSERT INTO user_model_routes
+                (id, user_id, agent_key, app_type, requested_model, target_share_id, created_at, updated_at)
+             VALUES ('route-grok', 'layer-user', 'grok', 'codex', 'gpt-5', 'share-9', 'c', 'u')",
+            [],
+        )
+        .expect("an agent layer may reuse a default-layer model key");
+        assert!(
+            conn.execute(
+                "INSERT INTO user_model_routes
+                    (id, user_id, agent_key, app_type, requested_model, target_share_id, created_at, updated_at)
+                 VALUES ('route-grok-2', 'layer-user', 'grok', 'codex', 'gpt-5', 'share-8', 'c', 'u')",
+                [],
+            )
+            .is_err(),
+            "one rule per (user, agent, app, model)"
+        );
+        assert!(
+            conn.execute(
+                "INSERT INTO user_model_routes
+                    (id, user_id, agent_key, app_type, requested_model, target_share_id, created_at, updated_at)
+                 VALUES ('route-bad', 'layer-user', 'cursor', 'codex', 'x', 'share-8', 'c', 'u')",
+                [],
+            )
+            .is_err(),
+            "unknown agent keys are rejected by the CHECK"
+        );
+        assert!(
+            conn.execute(
+                "INSERT INTO user_model_routing_agents
+                    (user_id, agent_key, enabled, strict, created_at, updated_at)
+                 VALUES ('layer-user', '', 1, 0, 'c', 'u')",
+                [],
+            )
+            .is_err(),
+            "the default layer has no settings row"
+        );
+        // Cascades still run from users through routes to candidates.
+        conn.execute("DELETE FROM users WHERE id = 'layer-user'", [])
+            .unwrap();
+        let left: i64 = conn
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM user_model_routes)
+                      + (SELECT COUNT(*) FROM user_model_route_candidates)",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(left, 0);
     }
 }

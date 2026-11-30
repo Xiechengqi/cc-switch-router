@@ -1,5 +1,7 @@
 mod abuse;
 mod admin;
+mod agent_audit;
+mod agent_detect;
 mod alerting;
 mod api;
 mod bark;
@@ -553,6 +555,32 @@ async fn main() -> Result<()> {
             #[allow(unreachable_code)]
             Ok(())
         });
+    // Plan §4.6 / §10.3: other instances converge on the Owner detection mode
+    // and the active capture session within one interval.
+    let agent_detect_store = state.store.clone();
+    let agent_detect_task = spawn_background_task(
+        "Agent detection policy",
+        background_shutdown_rx.clone(),
+        async move {
+            let mut interval = tokio::time::interval(Duration::from_secs(
+                crate::agent_detect::policy::REFRESH_INTERVAL_SECS,
+            ));
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                interval.tick().await;
+                if let Err(error) = agent_detect_store.refresh_agent_detect_policy().await {
+                    tracing::warn!(error = %error, "Agent detection policy refresh failed");
+                }
+            }
+            #[allow(unreachable_code)]
+            Ok(())
+        },
+    );
+    let agent_capture_task = spawn_background_task(
+        "Agent capture writer",
+        background_shutdown_rx.clone(),
+        crate::agent_audit::run_writer(state.store.conn.clone(), state.store.agent_audit.clone()),
+    );
     let share_request_watchdog_task = spawn_background_task(
         "Share request watchdog",
         background_shutdown_rx.clone(),
@@ -1012,6 +1040,8 @@ async fn main() -> Result<()> {
         ("password security notifications", password_notice_task),
         ("cleanup", cleanup_task),
         ("Share request watchdog", share_request_watchdog_task),
+        ("Agent detection policy", agent_detect_task),
+        ("Agent capture writer", agent_capture_task),
         ("IP blacklist logger", ip_blacklist_log_task),
         ("route health probe", probe_task),
         ("Share runtime refresh", runtime_task),

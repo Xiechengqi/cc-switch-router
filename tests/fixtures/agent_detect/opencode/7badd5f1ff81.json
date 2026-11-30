@@ -1,0 +1,61 @@
+[
+  {
+    "source": "clients/opencode@7badd5f1ff81:packages/core/src/app.ts:22, packages/core/src/session/model-request.ts:323-327",
+    "appType": "codex",
+    "path": "/v1/responses",
+    "pathAgentKey": null,
+    "headers": [
+      [
+        "user-agent",
+        "opencode/dev/2.4.3/cli"
+      ],
+      [
+        "x-opencode-session-id",
+        "ses_01JQ"
+      ],
+      [
+        "x-session-affinity",
+        "aff_01JQ"
+      ],
+      [
+        "x-session-id",
+        "aff_01JQ"
+      ],
+      [
+        "x-opencode-project",
+        "prj_01"
+      ],
+      [
+        "x-opencode-session",
+        "aff_01JQ"
+      ]
+    ],
+    "expected": {
+      "agent": "opencode",
+      "source": "fingerprint",
+      "variant": "cli"
+    },
+    "note": "default branch"
+  },
+  {
+    "source": "clients/opencode@7badd5f1ff81:packages/core/src/app.ts:22, packages/core/src/session/model-request.ts:323-327",
+    "appType": "gemini",
+    "path": "/v1beta/models/gemini-3-pro:streamGenerateContent",
+    "pathAgentKey": null,
+    "headers": [
+      [
+        "user-agent",
+        "opencode/latest/2.4.3/cli"
+      ],
+      [
+        "x-session-affinity",
+        "aff_01JQ"
+      ]
+    ],
+    "expected": {
+      "agent": "opencode",
+      "source": "fingerprint",
+      "variant": "cli"
+    }
+  }
+]

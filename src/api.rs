@@ -318,6 +318,8 @@ pub fn router(state: ServerState) -> Router {
         .merge(crate::market_risk::router())
         .merge(crate::market_platform_contracts::router())
         .merge(crate::market_service_disputes::router())
+        .merge(crate::agent_detect::policy::router())
+        .merge(crate::agent_audit::api::router())
         .merge(crate::market_providers::router())
         .merge(crate::client_logs::router())
         .merge(crate::server_logs::router())
@@ -461,6 +463,10 @@ pub fn router(state: ServerState) -> Router {
             get(get_my_model_routing).put(replace_my_model_routing),
         )
         .route("/v1/me/model-routing/test", post(test_my_model_routing))
+        .route(
+            "/v1/me/model-routing/resolve",
+            post(resolve_my_model_routing),
+        )
         .route(
             "/v1/me/model-routing/traffic",
             get(get_my_model_routing_traffic),
@@ -3844,11 +3850,12 @@ pub(crate) async fn replace_my_model_routing(
         Json(
             state
                 .store
-                .replace_user_model_routing(
+                .replace_user_model_routing_layers(
                     &state.config,
                     &email,
                     input.expected_revision,
                     input.routes,
+                    input.agent_layers,
                     &active_subdomains,
                 )
                 .await?,
@@ -3873,7 +3880,8 @@ pub(crate) async fn test_my_model_routing_at(
     input: UserModelRoutingTestRequest,
     deadline: tokio::time::Instant,
 ) -> Result<Json<UserModelRoutingTestResponse>, AppError> {
-    let probe = build_user_model_route_test_probe(&input.app_type, &input.requested_model)?;
+    let mut probe = build_user_model_route_test_probe(&input.app_type, &input.requested_model)?;
+    probe.agent = parse_routing_agent_key(input.agent_key.as_deref())?;
     let curl = unified_model_test_curl(&state.config.tunnel_url("api"), &probe);
     let started = std::time::Instant::now();
     let identity = tokio::time::timeout_at(deadline, async {
@@ -3922,6 +3930,15 @@ pub(crate) async fn test_my_model_routing_at(
             duration_ms: outcome.duration_ms,
             error: outcome.error,
             code: None,
+            agent_key: probe.agent,
+            matched_layer: probe.agent.map(|_| {
+                if outcome.matched_agent.is_some() {
+                    "agent"
+                } else {
+                    "default"
+                }
+            }),
+            inherited: probe.agent.map(|_| outcome.inherited),
         })),
         Err(AppError::Coded {
             status: _,
@@ -3947,10 +3964,152 @@ pub(crate) async fn test_my_model_routing_at(
                 route_id: None,
                 attempts: None,
                 body_state: None,
+                agent_key: probe.agent,
+                matched_layer: None,
+                inherited: None,
             }))
         }
         Err(error) => Err(error),
     }
+}
+
+/// `agentKey` on `/test` and `/resolve`: absent or null is the default layer.
+fn parse_routing_agent_key(
+    raw: Option<&str>,
+) -> Result<Option<crate::agent_detect::AgentKey>, AppError> {
+    match raw.map(str::trim) {
+        None | Some("") => Ok(None),
+        Some(key) => crate::agent_detect::AgentKey::parse(key)
+            .map(Some)
+            .ok_or_else(|| {
+                AppError::coded_bad_request(
+                    "model_routing_agent_invalid",
+                    "unknown Agent layer",
+                    serde_json::json!({ "agentKey": key }),
+                )
+            }),
+    }
+}
+
+/// Read-only dry run: which rule and candidates a request for this Agent,
+/// app and model would use right now. Shares the layered selection with real
+/// requests and `/test` (plan §5.4 item 6), but sends nothing upstream, takes
+/// no breaker probe and records no observation.
+async fn resolve_my_model_routing(
+    State(state): State<ServerState>,
+    headers: HeaderMap,
+    Json(input): Json<crate::models::UserModelRoutingResolveRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    use crate::models::{
+        UserModelRoutingResolveCandidate, UserModelRoutingResolveError,
+        UserModelRoutingResolveResponse,
+    };
+    let email = require_session_email(&state, &headers).await?;
+    let agent = parse_routing_agent_key(input.agent_key.as_deref())?;
+    let app_type = input.app_type.trim().to_ascii_lowercase();
+    let model = input.model.trim().to_string();
+    let (resolution, revision, layer_enabled, strict) = state
+        .store
+        .dry_run_agent_model_route(&email, &app_type, &model, agent)
+        .await?;
+    let mut response = UserModelRoutingResolveResponse {
+        agent_key: agent,
+        app_type: app_type.clone(),
+        model: model.clone(),
+        revision,
+        layer_enabled,
+        strict,
+        matched: resolution.is_some(),
+        matched_layer: resolution.as_ref().map(|r| r.matched_layer()),
+        inherited: resolution.as_ref().is_some_and(|r| r.inherited),
+        route_id: resolution.as_ref().map(|r| r.route_id.clone()),
+        rule_model: resolution.as_ref().map(|r| {
+            if r.matched_wildcard {
+                "*".to_string()
+            } else {
+                model.clone()
+            }
+        }),
+        matched_wildcard: resolution.as_ref().is_some_and(|r| r.matched_wildcard),
+        candidates: Vec::new(),
+        error: None,
+    };
+    let Some(resolution) = resolution else {
+        let mut details = serde_json::json!({ "appType": app_type, "requestedModel": model });
+        if let Some(agent) = agent {
+            details["agentKey"] = serde_json::json!(agent.as_str());
+            details["strict"] = serde_json::json!(layer_enabled && strict);
+        }
+        response.error = Some(UserModelRoutingResolveError {
+            code: "user_model_route_not_configured",
+            message: "no Share is configured for this app and model".into(),
+            details,
+        });
+        return Ok(([(header::CACHE_CONTROL, "no-store")], Json(response)));
+    };
+    let targets = std::iter::once((
+        resolution.target_share_id.clone(),
+        resolution.subdomain.clone(),
+        0,
+        resolution.primary_unavailable,
+    ))
+    .chain(resolution.candidates.iter().map(|candidate| {
+        (
+            candidate.target_share_id.clone(),
+            candidate.subdomain.clone(),
+            candidate.priority,
+            candidate.unavailable,
+        )
+    }));
+    for (target_share_id, subdomain, position, unavailable) in targets {
+        let status = match unavailable {
+            Some(crate::store::ModelRoutePrimaryUnavailable::Missing) => "missing",
+            Some(crate::store::ModelRoutePrimaryUnavailable::AppUnavailable) => "app_unavailable",
+            Some(crate::store::ModelRoutePrimaryUnavailable::Unauthorized) => "unauthorized",
+            None if state
+                .store
+                .route_breakers
+                .rejects(&resolution.route_id, &target_share_id) =>
+            {
+                "circuit_open"
+            }
+            None if !state
+                .proxy
+                .route_by_share_id(&target_share_id)
+                .await
+                .is_some_and(|route| route.subdomain() == subdomain) =>
+            {
+                "offline"
+            }
+            None => "eligible",
+        };
+        response.candidates.push(UserModelRoutingResolveCandidate {
+            target_share_id,
+            position,
+            status,
+        });
+    }
+    // The real request fails closed here: report the error it would return.
+    let no_reachable_backup = resolution
+        .candidates
+        .iter()
+        .all(|candidate| candidate.unavailable.is_some());
+    if let (true, Some(reason)) = (no_reachable_backup, resolution.primary_unavailable) {
+        if let AppError::Coded {
+            code,
+            message,
+            details,
+            ..
+        } = reason.error(&resolution.target_share_id, &app_type)
+        {
+            response.error = Some(UserModelRoutingResolveError {
+                code,
+                message,
+                details,
+            });
+        }
+    }
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(response)))
 }
 
 async fn my_shares(

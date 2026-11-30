@@ -1,0 +1,259 @@
+[
+  {
+    "source": "claude-code 2.1.329 binary strings (UA builder, x-app, X-Claude-Code-Session-Id)",
+    "appType": "claude",
+    "path": "/v1/messages?beta=true",
+    "pathAgentKey": null,
+    "headers": [
+      [
+        "user-agent",
+        "claude-cli/2.1.329 (external, cli)"
+      ],
+      [
+        "x-app",
+        "cli"
+      ],
+      [
+        "x-claude-code-session-id",
+        "3f1c7b8e-2a64-4d0e-9a51-6c2f0d9e4b17"
+      ],
+      [
+        "anthropic-version",
+        "2023-06-01"
+      ],
+      [
+        "anthropic-beta",
+        "claude-code-20250219,interleaved-thinking-2025-05-14"
+      ],
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "x-stainless-lang",
+        "js"
+      ],
+      [
+        "x-stainless-package-version",
+        "0.129.0"
+      ],
+      [
+        "x-stainless-os",
+        "Linux"
+      ],
+      [
+        "x-stainless-arch",
+        "x64"
+      ],
+      [
+        "x-stainless-runtime",
+        "node"
+      ],
+      [
+        "x-stainless-runtime-version",
+        "v22.11.0"
+      ]
+    ],
+    "expected": {
+      "agent": "claude-code",
+      "source": "fingerprint",
+      "variant": "cli"
+    },
+    "note": "interactive CLI"
+  },
+  {
+    "source": "claude-code 2.1.329 binary strings (UA builder, x-app, X-Claude-Code-Session-Id)",
+    "appType": "claude",
+    "path": "/v1/messages/count_tokens",
+    "pathAgentKey": null,
+    "headers": [
+      [
+        "user-agent",
+        "claude-cli/2.1.329 (external, cli)"
+      ],
+      [
+        "x-app",
+        "cli"
+      ],
+      [
+        "anthropic-version",
+        "2023-06-01"
+      ],
+      [
+        "x-stainless-lang",
+        "js"
+      ],
+      [
+        "x-stainless-package-version",
+        "0.129.0"
+      ],
+      [
+        "x-stainless-os",
+        "Linux"
+      ],
+      [
+        "x-stainless-arch",
+        "x64"
+      ],
+      [
+        "x-stainless-runtime",
+        "node"
+      ],
+      [
+        "x-stainless-runtime-version",
+        "v22.11.0"
+      ]
+    ],
+    "expected": {
+      "agent": "claude-code",
+      "source": "fingerprint",
+      "variant": "cli"
+    },
+    "note": "count_tokens before a request; x-app alone is the second signal"
+  },
+  {
+    "source": "claude-code 2.1.329 binary strings (UA builder, x-app, X-Claude-Code-Session-Id)",
+    "appType": "claude",
+    "path": "/v1/messages",
+    "pathAgentKey": null,
+    "headers": [
+      [
+        "user-agent",
+        "claude-cli/2.1.329 (external, sdk-ts, agent-sdk/0.2.329)"
+      ],
+      [
+        "x-app",
+        "cli"
+      ],
+      [
+        "x-claude-code-session-id",
+        "3f1c7b8e-2a64-4d0e-9a51-6c2f0d9e4b17"
+      ],
+      [
+        "x-stainless-lang",
+        "js"
+      ],
+      [
+        "x-stainless-package-version",
+        "0.129.0"
+      ],
+      [
+        "x-stainless-os",
+        "Linux"
+      ],
+      [
+        "x-stainless-arch",
+        "x64"
+      ],
+      [
+        "x-stainless-runtime",
+        "node"
+      ],
+      [
+        "x-stainless-runtime-version",
+        "v22.11.0"
+      ]
+    ],
+    "expected": {
+      "agent": "claude-code",
+      "source": "fingerprint",
+      "variant": "agent-sdk"
+    },
+    "note": "Claude Agent SDK host"
+  },
+  {
+    "source": "claude-code 2.1.329 binary strings (UA builder, x-app, X-Claude-Code-Session-Id)",
+    "appType": "claude",
+    "path": "/v1/messages",
+    "pathAgentKey": null,
+    "headers": [
+      [
+        "user-agent",
+        "claude-cli/2.1.329 (external, cli)"
+      ],
+      [
+        "x-app",
+        "cli-bg"
+      ],
+      [
+        "x-claude-code-session-id",
+        "3f1c7b8e-2a64-4d0e-9a51-6c2f0d9e4b17"
+      ]
+    ],
+    "expected": {
+      "agent": "claude-code",
+      "source": "fingerprint",
+      "variant": "cli"
+    },
+    "note": "background request"
+  },
+  {
+    "source": "claude-code 2.1.329 binary strings (UA builder, x-app, X-Claude-Code-Session-Id)",
+    "appType": "claude",
+    "path": "/v1/models?limit=1000",
+    "pathAgentKey": null,
+    "headers": [
+      [
+        "user-agent",
+        "claude-cli/2.1.329 (external, cli)"
+      ],
+      [
+        "x-app",
+        "cli"
+      ],
+      [
+        "anthropic-version",
+        "2023-06-01"
+      ]
+    ],
+    "expected": {
+      "agent": "claude-code",
+      "source": "fingerprint"
+    },
+    "note": "gateway model discovery"
+  },
+  {
+    "source": "claude-code 2.1.329 binary strings (UA builder, x-app, X-Claude-Code-Session-Id)",
+    "appType": "claude",
+    "path": "/v1/messages",
+    "pathAgentKey": null,
+    "headers": [
+      [
+        "user-agent",
+        "claude-cli/2.1.329 (external, cli)"
+      ],
+      [
+        "anthropic-version",
+        "2023-06-01"
+      ],
+      [
+        "x-stainless-lang",
+        "js"
+      ],
+      [
+        "x-stainless-package-version",
+        "0.129.0"
+      ],
+      [
+        "x-stainless-os",
+        "Linux"
+      ],
+      [
+        "x-stainless-arch",
+        "x64"
+      ],
+      [
+        "x-stainless-runtime",
+        "node"
+      ],
+      [
+        "x-stainless-runtime-version",
+        "v22.11.0"
+      ]
+    ],
+    "expected": {
+      "agent": null
+    },
+    "note": "UA alone is one signal"
+  }
+]
