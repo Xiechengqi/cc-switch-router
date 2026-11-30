@@ -6,6 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { verifyBuildInfo, verifyEmbeddedAssets } from "./verify-release.mjs";
+import { partitionTests } from "./rust-test-shards.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const sha = "1234567890abcdef1234567890abcdef12345678";
@@ -26,60 +27,97 @@ test("parallel CI retains every existing financial gate and separates profile ca
     return next === -1 ? rest : rest.slice(0, next + 1);
   };
   assert.doesNotMatch(job("frontend"), /^    needs:/m);
-  assert.doesNotMatch(job("rust-tests"), /^    needs:/m);
+  assert.doesNotMatch(job("rust-test-build"), /^    needs:/m);
+  assert.match(job("rust-tests"), /needs: \[frontend, rust-test-build\]/);
   assert.match(job("build"), /needs: frontend/);
   assert.match(job("release"), /needs: \[frontend, rust-tests, build\]/);
   assert.match(job("release"), /if: github.ref == 'refs\/heads\/master'/);
-  for (const name of ["frontend", "rust-tests", "build"]) {
+  for (const name of ["frontend", "rust-test-build", "rust-tests", "build"]) {
     assert.match(job(name), /cancel-in-progress: true/);
     assert.doesNotMatch(job(name), /contents: write/);
   }
   assert.match(job("release"), /cancel-in-progress: false/);
-  assert.match(job("rust-tests"), /shared-key: router-tests/);
-  assert.match(job("rust-tests"), /mkdir -p frontend\/out\s+bash [^\n]*cargo test --locked --no-run/);
+  const compile = job("rust-test-build");
+  const runner = job("rust-tests");
+  assert.match(compile, /shared-key: router-tests/);
+  assert.match(compile, /mkdir -p frontend\/out\s+bash [^\n]*rust-test-shards\.mjs prepare/);
+  assert.match(compile, /name: rust-tests-\$\{\{ github.sha \}\}-\$\{\{ github.run_attempt \}\}/);
+  assert.match(compile, /artifact-id: \$\{\{ steps.upload.outputs.artifact-id \}\}/);
+  assert.match(runner, /artifact-ids: \$\{\{ needs.rust-test-build.outputs.artifact-id \}\}/);
+  assert.match(runner, /group: router-tests-\$\{\{ github.ref \}\}-\$\{\{ matrix.shard \}\}/);
+  assert.match(runner, /rust-test-shards\.mjs run "\$RUNNER_TEMP\/router-rust-tests" "\$SHARD"/);
+  const rules = JSON.parse(readFileSync(join(root, "scripts/ci/rust-test-shards.json"), "utf8"));
+  const matrix = /shard: \[([^\]]+)\]/.exec(runner);
+  assert.deepEqual(matrix?.[1].split(",").map(name => name.trim()).sort(), Object.keys(rules).sort());
   assert.match(job("build"), /shared-key: router-release-x86_64-unknown-linux-gnu/);
+  const [beforeBuild, buildStep] = job("build").split("      - name: Build release binary\n");
+  assert.doesNotMatch(beforeBuild, /CC_SWITCH_ROUTER_BUILD_COMMIT/);
+  assert.match(buildStep, /^        env:\n          CC_SWITCH_ROUTER_BUILD_COMMIT: \$\{\{ github.sha \}\}\n        run: [^\n]*cargo build --locked --release/);
   assert.match(job("frontend"), /path: frontend\/\.next\/cache/);
   assert.match(job("frontend"), /node --test [^\n]*scripts\/audit\/share-contract-versions\.test\.mjs/);
   assert.doesNotMatch(source, /path: frontend\/\.next\s*$/m);
   assert.match(job("frontend"), /name: frontend-\$\{\{ github.sha \}\}/);
   assert.match(job("build"), /name: frontend-\$\{\{ github.sha \}\}/);
-  for (const command of ["test:flags", "test:token-units", "test:usd-micros", "test:market-wallet", "test:market-notifications", "test:share-model-probe", "test:share-model-health-heatmap", "audit:settings-i18n", "audit:market-billing-contract", "audit:web-token-units", "audit:share-model-health-contract", "audit:model-prices", "test:auth-password"]) {
+  for (const command of ["test:flags", "test:token-units", "test:usd-micros", "test:market-wallet", "test:market-notifications", "test:share-model-probe", "test:share-model-health-heatmap", "audit:settings-i18n", "audit:market-billing-contract", "audit:web-token-units", "audit:share-model-health-contract", "audit:model-prices", "test:auth-password", "test:share-market", "test:client-market", "test:providers", "test:share-value-quota", "test:model-routing"]) {
     assert.ok(job("frontend").includes(`npm run ${command}`), `lost frontend gate: ${command}`);
   }
   assert.doesNotMatch(source, /npm run test:[a-z0-9-]*browser|playwright|chromium|google-chrome/i, "GitHub Actions must not run UI automation");
-  assert.match(job("rust-tests"), /cargo test --locked market_ -- --skip schema::tests/);
-  assert.match(job("rust-tests"), /cargo test --locked share_market::(?:\s|$)/m);
-  assert.match(job("rust-tests"), /require-tests\.sh cargo test --locked online_client_market::/);
-  assert.match(job("rust-tests"), /cargo test --locked client_termination_chat_/);
-  assert.match(job("rust-tests"), /cargo test --locked user_notifications::tests/);
-  assert.match(job("rust-tests"), /cargo test --locked alerting::store::tests/);
-  for (const suite of ["test:share-market", "test:client-market", "test:providers"]) {
-    assert.ok(job("frontend").includes(`npm run ${suite}`), `lost checkout gate: ${suite}`);
-  }
-  assert.match(job("rust-tests"), /cargo test --locked schema::tests/);
-  assert.match(job("rust-tests"), /cargo test --locked test_support::tests/);
-  assert.match(job("rust-tests"), /cargo test --locked db::tests/);
-  for (const suite of ["model_pricing::tests", "model_price_catalog::tests", "share_listing_usage_rollup"]) {
-    assert.ok(job("rust-tests").includes(`require-tests.sh cargo test --locked ${suite}`), `missing database pricing gate: ${suite}`);
-  }
-  assert.match(job("rust-tests"), /cargo test --locked browser_share_cors/);
-  assert.match(job("frontend"), /npm run test:share-value-quota/);
-  assert.match(job("frontend"), /npm run test:model-routing/);
-  for (const suite of ["model_rout", "failover_candidates", "route_breaker", "metrics::tests", "notification_kinds::tests"]) {
-    assert.ok(job("rust-tests").includes(`cargo test --locked ${suite}`), `lost routing gate: ${suite}`);
-    assert.ok(job("rust-tests").includes(`require-tests.sh cargo test --locked ${suite}`), `routing gate allows zero tests: ${suite}`);
-  }
-  for (const suite of ["proxy_request_body::tests", "config::tests::request_body_", "admin::settings::tests::request_body_settings_", "proxy::tests::model_routing::request_body"]) {
-    assert.ok(job("rust-tests").includes(`require-tests.sh cargo test --locked ${suite}`), `missing guarded ingress gate: ${suite}`);
-  }
-  for (const suite of ["share_value", "share_contract_reader", "share_user", "value_usage_initialization_tests"]) {
-    assert.ok(job("rust-tests").includes(`cargo test --locked ${suite}`), `lost Share quota gate: ${suite}`);
-  }
-  for (const suite of ["password_auth::tests", "password_", "user_cli::tests", "session_", "auth_code_verification_"]) {
-    assert.ok(job("rust-tests").includes(`cargo test --locked ${suite}`), `lost authentication gate: ${suite}`);
+  const filters = Object.assign({}, ...Object.values(rules));
+  const exclusions = { market_: ["schema::tests"], password_: ["password_auth::tests"] };
+  // These gates predate sharding. Their union defines the minimum CI coverage.
+  for (const filter of [
+    "db::tests", "test_support::tests", "model_pricing::tests", "model_price_catalog::tests", "share_listing_usage_rollup",
+    "user_notifications::tests", "alerting::store::tests", "model_health", "connection_live_health",
+    "market_", "share_market::", "fresh_client_market_", "online_client_market::", "direct_share_edit_", "client_termination_chat_",
+    "model_rout", "agent_layers", "effective_layer_rules", "agent_detect::", "agent_audit::",
+    "failover_candidates", "route_breaker", "metrics::tests", "notification_kinds::tests",
+    "proxy_request_body::tests", "config::tests::request_body_", "admin::settings::tests::request_body_settings_", "proxy::tests::model_routing::request_body",
+    "password_auth::tests", "password_", "user_cli::tests", "session_", "auth_code_verification_",
+    "financial_http_", "credential_boundary_tests", "share_http_never_", "browser_cookie_", "browser_credentials_",
+    "same_key_restores_original_identity_domain_and_notification_epoch", "historical_identity_repair_", "schema::tests",
+    "share_value", "share_capabilities", "share_contract_reader", "share_user", "share_account_identity", "browser_share_cors", "value_usage_initialization_tests",
+  ]) {
+    assert.deepEqual(filters[filter], exclusions[filter] ?? [], `changed Rust gate: ${filter}`);
   }
   assert.match(job("build"), /verify-release\.mjs/);
   assert.doesNotMatch(source, /git push|release delete|continue-on-error/);
+});
+
+test("overlapping Rust gates execute each case once per binary and keep narrow gates mandatory", () => {
+  const inventory = {
+    unit: ["schema::tests::market_case", "market_case", "market_extra", "other"],
+    integration: ["market_case"],
+  };
+  const rules = { migrations: { "schema::tests": [] }, contracts: { market_: ["schema::tests"], market_case: [] } };
+  const { matches, shards } = partitionTests(inventory, rules);
+  assert.deepEqual(matches, { "schema::tests": 1, market_: 3, market_case: 3 });
+  assert.deepEqual(shards, {
+    migrations: { unit: ["schema::tests::market_case"] },
+    contracts: { unit: ["market_case", "market_extra"], integration: ["market_case"] },
+  });
+  assert.throws(() => partitionTests(inventory, { contracts: { market_: [], market_missing: [] } }), /market_missing/);
+  assert.throws(() => partitionTests(inventory, { contracts: { market_extra: ["extra"] } }), /market_extra/);
+});
+
+test("a downloaded shard checks the commit, restores execute permission and forwards exact names and failures", t => {
+  const directory = temporary(t);
+  const names = ["routes::short", "routes::shorter"];
+  writeFileSync(join(directory, "manifest.json"), JSON.stringify({ commit: sha, shards: { routes: { harness: names } } }));
+  writeFileSync(join(directory, "harness"), [
+    "#!/usr/bin/env bash",
+    'printf "%s\\n" "$@" > "$ARGUMENT_LOG"',
+    'echo "test result: ok. 2 passed; 0 failed;"',
+    'exit "$HARNESS_STATUS"',
+  ].join("\n"), { mode: 0o644 });
+  const log = join(directory, "arguments");
+  const run = (commit, status) => spawnSync(process.execPath, [
+    join(root, "scripts/ci/rust-test-shards.mjs"), "run", directory, "routes",
+  ], { encoding: "utf8", env: { ...process.env, GITHUB_SHA: commit, ARGUMENT_LOG: log, HARNESS_STATUS: status, GITHUB_STEP_SUMMARY: "" } });
+  assert.match(run("different-commit", "0").stderr, /another commit/);
+  const success = run(sha, "0");
+  assert.equal(success.status, 0, success.stderr);
+  assert.deepEqual(readFileSync(log, "utf8").trimEnd().split("\n"), ["--exact", "--format=pretty", "--color=never", ...names]);
+  assert.equal(run(sha, "23").status, 23);
 });
 
 test("timing wrapper preserves failures, argument boundaries and summary output", t => {
@@ -97,7 +135,7 @@ test("timing wrapper preserves failures, argument boundaries and summary output"
 test("Rust filter guard rejects empty matches and preserves runner failures", t => {
   const directory = temporary(t);
   const summary = join(directory, "summary");
-  const run = body => spawnSync("bash", [join(root, "scripts/ci/require-tests.sh"), process.execPath, "-e", body], {
+  const run = (body, ...options) => spawnSync("bash", [join(root, "scripts/ci/require-tests.sh"), ...options, process.execPath, "-e", body], {
     encoding: "utf8", env: { ...process.env, GITHUB_STEP_SUMMARY: summary },
   });
   assert.equal(run('console.log("test result: ok. 0 passed; 0 failed; 1 ignored;")').status, 1);
@@ -107,6 +145,10 @@ test("Rust filter guard rejects empty matches and preserves runner failures", t 
   assert.equal(success.status, 0, success.stderr);
   assert.match(success.stdout, /executed 2 passing tests/);
   assert.match(readFileSync(summary, "utf8"), /2 passed/);
+  const two = 'console.log("test result: ok. 2 passed; 0 failed;")';
+  assert.equal(run(two, "--expect", "2").status, 0);
+  assert.equal(run(two, "--expect", "3").status, 1);
+  assert.equal(run(two, "--expect", "1").status, 1);
 });
 
 test("artifact verification rejects stale build identity and missing or stale embedded assets", t => {

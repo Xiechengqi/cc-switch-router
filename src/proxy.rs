@@ -9078,6 +9078,12 @@ mod tests {
     }
 
     fn proxy_test_state(config: &Config, proxy: Arc<ProxyRegistry>) -> ServerState {
+        if config.database.mode == crate::config::DatabaseMode::Local
+            && !config.database.path.try_exists().unwrap()
+        {
+            crate::test_support::database_at(&config.database.path)
+                .expect("seed proxy test database");
+        }
         let metrics = crate::metrics::MetricsRegistry::new(config.metrics.clone());
         let dynamic = Arc::new(RwLock::new(
             crate::dynamic_settings::DynamicSettings::from_config(config),

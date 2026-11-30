@@ -505,7 +505,7 @@ function buildShareDependencies(
 
 - 产品代码的本地验证限编译、格式和类型检查：`cargo check --locked --tests`、`cargo fmt --all -- --check`、`npm --prefix frontend run typecheck`。纯文档修订只做结构、链接、术语及范围一致性检查，无需运行产品测试。
 - 新增和修改的产品测试以文件形式提交，由 CI 执行。前端测试注册进 `test:model-routing`，包含 session、命令、diff/还原、依赖视图和静态 markup；不把测试注册遗漏误认为通过。
-- Rust 用例按归属落在 `src/proxy/tests/model_routing.rs`、`src/route_breaker.rs`、Store 路由测试、`src/metrics/mod.rs` 的 tests 及 `src/notification_kinds.rs` 的 tests。除现有 `model_rout`、`failover_candidates`、`route_breaker` 外，在 `.github/workflows/build-release.yml` 明确补充 `cargo test --locked metrics::tests` 和 `cargo test --locked notification_kinds::tests`。后续拆文件时同步调整过滤器，确认新增代表用例确实被选中，不能是 0 项命中。
+- Rust 用例按归属落在 `src/proxy/tests/model_routing.rs`、`src/route_breaker.rs`、Store 路由测试、`src/metrics/mod.rs` 的 tests 及 `src/notification_kinds.rs` 的 tests。`scripts/ci/rust-test-shards.json` 登记 `model_rout`、`failover_candidates`、`route_breaker`、`metrics::tests` 和 `notification_kinds::tests`。后续拆文件时同步调整过滤器，每项都必须命中可运行用例。
 - 补 CI 契约检查，核对前端测试注册和 Rust/metrics/通知分类的执行覆盖；窗口、TTL、并发顺序用注入时钟和可控 Promise/future，不依赖实时时长睡眠。
 - 不截图、不录屏、不做浏览器 UI 自动化；不运行任何 `test:*-browser`。布局通过结构、样式断点和静态 markup 审查，浏览器表现由用户人工确认。
 - 不请求线上模型，不修改线上配置。网络测试只用 loopback 上的 mock 上游和虚构的 Key。

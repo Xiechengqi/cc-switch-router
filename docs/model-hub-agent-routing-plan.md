@@ -640,7 +640,7 @@ Owner（`require_admin_session` 认可的管理员）可以在不发版的情况
 验证规则沿用原计划 D8：本机只跑 `cargo check`、`cargo fmt --check` 和 TypeScript 类型检查，补齐测试文件，不运行测试和服务，也不做 UI 自动化。测试全部由 CI 执行，所以新测试必须登记到 CI：
 
 - 前端新测试文件加进 `frontend/package.json` 的 `test:model-routing`，或新建同类脚本 `test:agent-detection` 并接入 CI；
-- 新的 Rust 测试模块（`agent_detect::tests`、`agent_audit::tests` 等）在 `.github/workflows/build-release.yml` 里各加一行，用 `scripts/ci/require-tests.sh` 包起来，保证过滤条件确实匹配到测试。
+- 新的 Rust 测试模块（`agent_detect::tests`、`agent_audit::tests` 等）在 `scripts/ci/rust-test-shards.json` 中登记。CI 检查每个筛选条件都命中可运行用例，并核对分组实际通过数。
 
 **识别（A0）**
 

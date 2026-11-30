@@ -104,14 +104,16 @@ jobs:
           compression-level: 0
           retention-days: 1
 
-  rust-tests:
+  rust-test-build:
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     concurrency:
-      group: router-tests-${{ github.ref }}
+      group: router-test-build-${{ github.ref }}
       cancel-in-progress: true
     env:
-      RUST_TEST_THREADS: 4
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
@@ -125,99 +127,49 @@ jobs:
           shared-key: router-tests
           cache-on-failure: false
 
-      - name: Compile test binary once
-        # build.rs watches this path even without embedded debug UI. A missing
-        # watched path makes Cargo rerun the build script on every test command.
+      - name: Compile Rust tests and select exact cases
         run: |
           mkdir -p frontend/out
-          bash scripts/ci/timed.sh 'Rust test compilation' cargo test --locked --no-run
+          bash scripts/ci/timed.sh 'Rust test compilation and discovery' node scripts/ci/rust-test-shards.mjs prepare "$RUNNER_TEMP/router-rust-tests"
 
-      - name: Test database adapter and isolated templates
-        run: |
-          bash scripts/ci/timed.sh 'Database adapter' cargo test --locked db::tests
-          bash scripts/ci/timed.sh 'Test database templates' cargo test --locked test_support::tests
+      - name: Upload test binaries and their coverage manifest
+        id: upload
+        uses: actions/upload-artifact@v6
+        with:
+          name: rust-tests-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/router-rust-tests/
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 3
 
-      - name: Test model price catalog and service tiers
-        run: |
-          bash scripts/ci/timed.sh 'Pricing kernel' bash scripts/ci/require-tests.sh cargo test --locked model_pricing::tests
-          bash scripts/ci/timed.sh 'Embedded price catalog database import' bash scripts/ci/require-tests.sh cargo test --locked model_price_catalog::tests
-          bash scripts/ci/timed.sh 'Listing usage service tiers' bash scripts/ci/require-tests.sh cargo test --locked share_listing_usage_rollup
+  rust-tests:
+    needs: [frontend, rust-test-build]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: true
+      matrix:
+        shard: [schema-pricing, routing-market, service-contracts]
+    concurrency:
+      group: router-tests-${{ github.ref }}-${{ matrix.shard }}
+      cancel-in-progress: true
+    env:
+      RUST_TEST_THREADS: 4
+    steps:
+      - name: Checkout code and fixtures
+        uses: actions/checkout@v6
 
-      - name: Test notification center and incident export
-        run: |
-          bash scripts/ci/timed.sh 'Notification center' cargo test --locked user_notifications::tests
-          bash scripts/ci/timed.sh 'Incident export' cargo test --locked alerting::store::tests
+      - name: Download the test binaries selected by this build
+        uses: actions/download-artifact@v7
+        with:
+          artifact-ids: ${{ needs.rust-test-build.outputs.artifact-id }}
+          path: ${{ runner.temp }}/router-rust-tests
+          merge-multiple: true
 
-      - name: Test Share model health evidence and display status
-        run: |
-          bash scripts/ci/timed.sh 'Share model health' cargo test --locked model_health
-          bash scripts/ci/timed.sh 'Connection test live health policy' cargo test --locked connection_live_health
-
-      - name: Test all market contracts
-        # market_ does not match modules named share_market / client_market.
-        # Keep full service-control coverage, not just wallet helper tests.
-        # market_ includes share_market_termination and its exact arithmetic.
-        run: |
-          bash scripts/ci/timed.sh 'Market contracts' cargo test --locked market_ -- --skip schema::tests
-          bash scripts/ci/timed.sh 'Share rental contracts' cargo test --locked share_market::
-          bash scripts/ci/timed.sh 'Fresh Client Market schema' bash scripts/ci/require-tests.sh cargo test --locked fresh_client_market_
-          bash scripts/ci/timed.sh 'Online Client leases' bash scripts/ci/require-tests.sh cargo test --locked online_client_market::
-          bash scripts/ci/timed.sh 'Share edit namespace' bash scripts/ci/require-tests.sh cargo test --locked direct_share_edit_
-          bash scripts/ci/timed.sh 'Termination chat contracts' cargo test --locked client_termination_chat_
-
-      - name: Test user routing and ordered failover
-        run: |
-          bash scripts/ci/timed.sh 'Model routing' bash scripts/ci/require-tests.sh cargo test --locked model_rout
-          bash scripts/ci/timed.sh 'Agent routing layers' bash scripts/ci/require-tests.sh cargo test --locked agent_layers
-          bash scripts/ci/timed.sh 'Agent layer precedence' bash scripts/ci/require-tests.sh cargo test --locked effective_layer_rules
-          bash scripts/ci/timed.sh 'Agent detection' bash scripts/ci/require-tests.sh cargo test --locked agent_detect::
-          bash scripts/ci/timed.sh 'Agent capture audit' bash scripts/ci/require-tests.sh cargo test --locked agent_audit::
-          bash scripts/ci/timed.sh 'Candidate access' bash scripts/ci/require-tests.sh cargo test --locked failover_candidates
-          bash scripts/ci/timed.sh 'Route breakers' bash scripts/ci/require-tests.sh cargo test --locked route_breaker
-          bash scripts/ci/timed.sh 'Routing metrics windows' bash scripts/ci/require-tests.sh cargo test --locked metrics::tests
-          bash scripts/ci/timed.sh 'Notification kinds' bash scripts/ci/require-tests.sh cargo test --locked notification_kinds::tests
-
-      - name: Test ingress upload and resource lifecycle
-        run: |
-          bash scripts/ci/timed.sh 'Ingress body collector' bash scripts/ci/require-tests.sh cargo test --locked proxy_request_body::tests
-          bash scripts/ci/timed.sh 'Ingress timeout configuration' bash scripts/ci/require-tests.sh cargo test --locked config::tests::request_body_
-          bash scripts/ci/timed.sh 'Ingress settings migration' bash scripts/ci/require-tests.sh cargo test --locked admin::settings::tests::request_body_settings_
-
-          bash scripts/ci/timed.sh 'Ingress proxy integration' bash scripts/ci/require-tests.sh cargo test --locked proxy::tests::model_routing::request_body
-
-      - name: Test password authentication and administrator CLI
-        run: |
-          bash scripts/ci/timed.sh 'Password credentials' cargo test --locked password_auth::tests
-          bash scripts/ci/timed.sh 'Password HTTP boundaries' cargo test --locked password_ -- --skip password_auth::tests
-          bash scripts/ci/timed.sh 'User administrator CLI' cargo test --locked user_cli::tests
-          bash scripts/ci/timed.sh 'Session authentication' cargo test --locked session_
-          bash scripts/ci/timed.sh 'Email authentication' cargo test --locked auth_code_verification_
-
-      - name: Test financial credential boundaries
-        run: |
-          bash scripts/ci/timed.sh 'Financial HTTP proofs' bash scripts/ci/require-tests.sh cargo test --locked financial_http_
-          bash scripts/ci/timed.sh 'Tunnel cookie isolation' bash scripts/ci/require-tests.sh cargo test --locked credential_boundary_tests
-          bash scripts/ci/timed.sh 'Share HTTP cookie isolation' bash scripts/ci/require-tests.sh cargo test --locked share_http_never_
-          bash scripts/ci/timed.sh 'Browser cookie isolation' bash scripts/ci/require-tests.sh cargo test --locked browser_cookie_
-          bash scripts/ci/timed.sh 'Browser credential lifecycle' bash scripts/ci/require-tests.sh cargo test --locked browser_credentials_
-
-      - name: Test durable Client identity and historical recovery
-        run: |
-          bash scripts/ci/timed.sh 'Durable Client identity' bash scripts/ci/require-tests.sh cargo test --locked same_key_restores_original_identity_domain_and_notification_epoch
-          bash scripts/ci/timed.sh 'Historical identity recovery' bash scripts/ci/require-tests.sh cargo test --locked historical_identity_repair_
-
-      - name: Test real migrations without template shortcuts
-        run: bash scripts/ci/timed.sh 'Real schema migrations' cargo test --locked schema::tests
-
-      - name: Test Share value quota contracts
-        run: |
-          bash scripts/ci/timed.sh 'Share value pricing and signed projections' cargo test --locked share_value
-          bash scripts/ci/timed.sh 'Share capability policy contract' bash scripts/ci/require-tests.sh cargo test --locked share_capabilities
-          bash scripts/ci/timed.sh 'Share reader compatibility' cargo test --locked share_contract_reader
-          bash scripts/ci/timed.sh 'Share authorization contracts' cargo test --locked share_user
-          bash scripts/ci/timed.sh 'Share account identity privacy' bash scripts/ci/require-tests.sh cargo test --locked share_account_identity
-          bash scripts/ci/timed.sh 'Share browser API CORS' cargo test --locked browser_share_cors
-          bash scripts/ci/timed.sh 'Share USD usage initialization' cargo test --locked value_usage_initialization_tests
+      - name: Run the selected Rust tests
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: bash scripts/ci/timed.sh "Rust tests ($SHARD)" node scripts/ci/rust-test-shards.mjs run "$RUNNER_TEMP/router-rust-tests" "$SHARD"
 
   build:
     needs: frontend
@@ -228,8 +180,6 @@ jobs:
       cancel-in-progress: true
     outputs:
       version: ${{ steps.version.outputs.version }}
-    env:
-      CC_SWITCH_ROUTER_BUILD_COMMIT: ${{ github.sha }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
@@ -257,6 +207,8 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Build release binary
+        env:
+          CC_SWITCH_ROUTER_BUILD_COMMIT: ${{ github.sha }}
         run: bash scripts/ci/timed.sh 'Rust release compilation' cargo build --locked --release --target x86_64-unknown-linux-gnu
 
       - name: Verify build identity and embedded frontend

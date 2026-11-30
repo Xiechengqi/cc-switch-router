@@ -28,9 +28,12 @@ test("CI registers routing regressions and Rust runtime, metrics and notificatio
   for (const file of ["model-routing-commands.test.ts", "model-routing-test-session.test.ts", "model-routing-session.test.ts"]) {
     assert.ok(packageFile.scripts["test:model-routing"].includes(file), file);
   }
-  const workflow = readFileSync(new URL("../../.github/workflows/build-release.yml", import.meta.url), "utf8");
+  const shards: Record<string, Record<string, string[]>> = JSON.parse(
+    readFileSync(new URL("../../scripts/ci/rust-test-shards.json", import.meta.url), "utf8"),
+  );
+  const filters = Object.assign({}, ...Object.values(shards));
   for (const filter of ["model_rout", "failover_candidates", "route_breaker", "metrics::tests", "notification_kinds::tests"]) {
-    assert.ok(workflow.includes(`cargo test --locked ${filter}`), filter);
+    assert.deepEqual(filters[filter], [], filter);
   }
 });
 

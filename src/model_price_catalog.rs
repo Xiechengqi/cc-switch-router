@@ -1364,10 +1364,9 @@ mod tests {
     use crate::model_pricing::{TokenSplit, price_usage};
 
     fn fixture_conn() -> Connection {
-        let conn = Connection::open_in_memory().expect("open in-memory database");
+        let conn = crate::test_support::database().expect("copy test database");
         conn.pragma_update(None, "foreign_keys", "ON")
             .expect("enable foreign keys");
-        crate::schema::apply(&conn).expect("apply schema");
         conn
     }
 

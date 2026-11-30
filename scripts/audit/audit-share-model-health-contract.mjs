@@ -233,8 +233,14 @@ requireMarkers(".github/workflows/build-release.yml", [
   "npm run test:share-model-probe",
   "npm run test:share-model-health-heatmap",
   "npm run audit:share-model-health-contract",
-  "cargo test --locked model_health",
+  "scripts/ci/rust-test-shards.mjs prepare",
+  "scripts/ci/rust-test-shards.mjs run",
 ]);
+const rustShards = JSON.parse(read("scripts/ci/rust-test-shards.json"));
+for (const filter of ["model_health", "connection_live_health"]) {
+  const covered = Object.values(rustShards).some(shard => Array.isArray(shard[filter]) && shard[filter].length === 0);
+  if (!covered) errors.push(`Rust CI must cover the full ${filter} filter`);
+}
 
 if (errors.length) {
   console.error(`Share model health contract audit failed:\n${errors.map((error) => `- ${error}`).join("\n")}`);

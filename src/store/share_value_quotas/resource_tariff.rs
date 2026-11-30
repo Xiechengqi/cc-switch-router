@@ -279,8 +279,7 @@ mod tests {
 
     #[test]
     fn signed_capability_selects_independent_tariffs_and_stale_fetch_cannot_downgrade() {
-        let conn = Connection::open_in_memory().unwrap();
-        crate::schema::apply(&conn).unwrap();
+        let conn = crate::test_support::database().unwrap();
         conn.pragma_update(None, "foreign_keys", "OFF").unwrap();
         let snapshot = text_fixture();
         let json = snapshot.canonical_json().unwrap();
