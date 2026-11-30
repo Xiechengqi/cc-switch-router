@@ -460,8 +460,18 @@ const MIGRATIONS: &[(i64, &str)] = &[
         132,
         include_str!("../schema/0132_client_identity_and_offline_unlisting.sql"),
     ),
-    (133, include_str!("../schema/0133_share_market_rental_audit.sql")),
-    (134, include_str!("../schema/0134_client_listing_trial_hours.sql")),
+    (
+        133,
+        include_str!("../schema/0133_share_market_rental_audit.sql"),
+    ),
+    (
+        134,
+        include_str!("../schema/0134_client_listing_trial_hours.sql"),
+    ),
+    (
+        135,
+        include_str!("../schema/0135_share_service_terminal.sql"),
+    ),
 ];
 
 pub fn apply(conn: &Connection) -> Result<(), AppError> {
