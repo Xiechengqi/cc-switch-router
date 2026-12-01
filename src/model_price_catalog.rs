@@ -8,11 +8,11 @@
 //! reviewed as a diff and committed as our own
 //! (`docs/design-share-user-model-usage-and-pricing.md` §5.3).
 //!
-//! The embedded document is compiled in with `include_str!`, matching the
-//! existing convention for `regions` (`src/api.rs:124`) and `schema/*.sql`
-//! (`src/schema.rs:12`).
+//! The build compresses the reviewed JSON verbatim. Loading verifies and
+//! decompresses the embedded gzip stream before opening the write transaction.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::io::Read;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -22,7 +22,8 @@ use crate::db::{Connection, OptionalExtension, TransactionBehavior, params};
 use crate::error::AppError;
 use crate::model_pricing::{ContextTier, MicrosPer1M, ModelPrice, RateSet, ServiceTier};
 
-const EMBEDDED_CATALOG: &str = include_str!("../pricing/model-prices.json");
+const EMBEDDED_CATALOG_GZIP: &[u8] =
+    include_bytes!(concat!(env!("OUT_DIR"), "/model-prices.json.gz"));
 
 /// The derived generation covers all of history: re-deriving replaces it in
 /// place so that correcting a price retroactively corrects every displayed
@@ -169,6 +170,16 @@ fn parse_micros(field: &str, raw: &str) -> Result<MicrosPer1M, AppError> {
             "model price catalog: field `{field}` is not an integer micro-USD value ({raw}): {error}"
         ))
     })
+}
+
+fn embedded_document() -> Result<CatalogDocument, AppError> {
+    let mut json = String::new();
+    flate2::read::GzDecoder::new(EMBEDDED_CATALOG_GZIP)
+        .read_to_string(&mut json)
+        .map_err(|error| {
+            AppError::Internal(format!("read compressed model price catalog: {error}"))
+        })?;
+    parse_document(&json)
 }
 
 fn parse_document(raw: &str) -> Result<CatalogDocument, AppError> {
@@ -435,7 +446,7 @@ impl PricingCatalog {
 /// stance in `src/schema.rs`. A silently half-loaded price catalog would show
 /// plausible-looking numbers that are wrong.
 pub fn load(conn: &Connection, now_unix: i64) -> Result<Arc<PricingCatalog>, AppError> {
-    let document = parse_document(EMBEDDED_CATALOG)?;
+    let document = embedded_document()?;
     write_derived_rows(conn, &document, now_unix)?;
     let catalog = Arc::new(read_snapshot(conn)?);
     tracing::info!(
@@ -1411,7 +1422,7 @@ mod tests {
 
     #[test]
     fn embedded_document_parses() {
-        let document = parse_document(EMBEDDED_CATALOG).expect("parse embedded catalog");
+        let document = embedded_document().expect("parse embedded catalog");
         assert_eq!(document.schema_version, SUPPORTED_SCHEMA_VERSION);
         assert!(document.models.len() > 100, "{}", document.models.len());
         assert_eq!(document.source.license, "MIT");
@@ -1435,7 +1446,7 @@ mod tests {
     #[test]
     fn load_is_idempotent_and_matches_the_document() {
         let conn = fixture_conn();
-        let document = parse_document(EMBEDDED_CATALOG).expect("parse");
+        let document = embedded_document().expect("parse");
         let first = load(&conn, 1_757_462_400).expect("first load");
         let second = load(&conn, 1_757_462_500).expect("second load");
         assert_eq!(first.revision(), second.revision());

@@ -153,7 +153,7 @@ Server README 明确：「**只统计 Token / 状态 / 延迟，不计算成本�
                   │ scripts/pricing/derive-model-prices.mjs（人工执行 + 审阅 diff）
                   ▼
                        ┌───────────────────────────────────────────┐
-                       │  pricing/model-prices.json (include_str!)  │
+                       │  pricing/model-prices.json (gzip)          │
                        │  仓库自有派生产物，随二进制编译，只读       │
                        └───────────────┬───────────────────────────┘
                                        │ 启动时 upsert source='derived'
@@ -356,8 +356,7 @@ scripts/pricing/derive-model-prices.mjs
   输出：pricing/model-prices.json  ← 仓库自有产物，人工 review diff 后提交
 ```
 
-产物经 `include_str!("../pricing/model-prices.json")` 编译进二进制
-（同 `regions`（`src/api.rs:124`）、`schema/*.sql`（`src/schema.rs:12`）的既有约定）。
+构建脚本将已审阅的 JSON 原样压缩，以 `include_bytes!` 嵌入 gzip 数据。加载时先完整解压，解析 JSON 并检查目录版本和模型列表，再在数据库事务中逐项校验并写入价格。
 `SOURCE_PROVENANCE.json` 增加一条 historical attribution 条目记录出处与上游 commit，
 但产物本身是仓库自有代码，不计为 vendored technical input。
 

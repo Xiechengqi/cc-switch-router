@@ -163,9 +163,7 @@ where
     ))
 }
 
-mod ui_assets {
-    include!(concat!(env!("OUT_DIR"), "/ui_assets.rs"));
-}
+mod ui_assets;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -4181,10 +4179,10 @@ async fn root_handler(
             && matches!(*req.method(), Method::GET | Method::HEAD)
             && is_router_share_ui_path(req.uri().path())
         {
-            if let Some(response) = ui_response_for_request_path(req.uri().path(), req.headers()) {
+            if let Some(response) = ui_response_for_request_path(&req) {
                 return response;
             }
-            if let Some(response) = ui_response("index.html", req.headers()) {
+            if let Some(response) = ui_response("index.html", &req) {
                 return response;
             }
         }
@@ -4192,7 +4190,7 @@ async fn root_handler(
     }
 
     if matches!(*req.method(), Method::GET | Method::HEAD) {
-        if let Some(response) = ui_response("index.html", req.headers()) {
+        if let Some(response) = ui_response("index.html", &req) {
             return response;
         }
         return (
@@ -4219,10 +4217,10 @@ async fn ui_or_proxy_handler(
         if matches!(*req.method(), Method::GET | Method::HEAD)
             && is_router_share_ui_path(req.uri().path())
         {
-            if let Some(response) = ui_response_for_request_path(req.uri().path(), req.headers()) {
+            if let Some(response) = ui_response_for_request_path(&req) {
                 return response;
             }
-            if let Some(response) = ui_response("index.html", req.headers()) {
+            if let Some(response) = ui_response("index.html", &req) {
                 return response;
             }
         }
@@ -4232,7 +4230,7 @@ async fn ui_or_proxy_handler(
         if let Some(destination) = legacy_clients_destination(req.uri()) {
             return axum::response::Redirect::permanent(&destination).into_response();
         }
-        if let Some(response) = ui_response_for_request_path(req.uri().path(), req.headers()) {
+        if let Some(response) = ui_response_for_request_path(&req) {
             return response;
         }
         // A document that is not in this binary still belongs to the SPA.
@@ -4240,7 +4238,7 @@ async fn ui_or_proxy_handler(
         // `not-found` body, which the browser shows as its own error page.
         // Hashed chunks stay missing: serving HTML for a script URL loads
         // the wrong build into the running page.
-        return router_ui_miss_response(req.uri().path(), req.headers());
+        return router_ui_miss_response(&req);
     }
     proxy_handler(State(state), ConnectInfo(peer), req).await
 }
@@ -4248,9 +4246,9 @@ async fn ui_or_proxy_handler(
 /// Page documents and their static-export flight files (`index.txt`) share
 /// one HTML shell. Anything else that is absent from the asset table is a
 /// real 404 and never a tunnel request.
-fn router_ui_miss_response(path: &str, request_headers: &HeaderMap) -> Response {
-    if ui_document_fallback_path(path) {
-        if let Some(response) = ui_response("index.html", request_headers) {
+fn router_ui_miss_response(req: &Request) -> Response {
+    if ui_document_fallback_path(req.uri().path()) {
+        if let Some(response) = ui_response("index.html", req) {
             return response;
         }
     }
@@ -4308,8 +4306,8 @@ async fn should_proxy_host(state: &ServerState, host: String) -> bool {
         .is_some()
 }
 
-fn ui_response_for_request_path(path: &str, request_headers: &HeaderMap) -> Option<Response> {
-    let trimmed = path.trim_start_matches('/');
+fn ui_response_for_request_path(req: &Request) -> Option<Response> {
+    let trimmed = req.uri().path().trim_start_matches('/');
     let candidates = [
         trimmed.to_string(),
         format!("{}/index.html", trimmed.trim_end_matches('/')),
@@ -4319,7 +4317,7 @@ fn ui_response_for_request_path(path: &str, request_headers: &HeaderMap) -> Opti
         if candidate.is_empty() {
             continue;
         }
-        if let Some(response) = ui_response(&candidate, request_headers) {
+        if let Some(response) = ui_response(&candidate, req) {
             return Some(response);
         }
     }
@@ -4343,23 +4341,33 @@ fn ui_cache_control(asset: &ui_assets::UiAsset) -> &'static str {
 }
 
 fn accepts_gzip(request_headers: &HeaderMap) -> bool {
-    request_headers
+    let mut gzip = None;
+    let mut wildcard = false;
+    for coding in request_headers
         .get_all(header::ACCEPT_ENCODING)
         .iter()
         .filter_map(|value| value.to_str().ok())
         .flat_map(|value| value.split(','))
-        .any(|coding| {
-            let mut parts = coding.split(';');
-            let name = parts.next().unwrap_or_default().trim();
-            let refused = parts.any(|param| {
-                param
+    {
+        let mut parts = coding.split(';');
+        let name = parts.next().unwrap_or_default().trim();
+        let allowed = parts.all(|param| {
+            let Some((key, value)) = param.split_once('=') else {
+                return true;
+            };
+            !key.trim().eq_ignore_ascii_case("q")
+                || value
                     .trim()
-                    .strip_prefix("q=")
-                    .and_then(|q| q.trim().parse::<f32>().ok())
-                    .is_some_and(|q| q <= 0.0)
-            });
-            !refused && (name.eq_ignore_ascii_case("gzip") || name == "*")
-        })
+                    .parse::<f32>()
+                    .is_ok_and(|q| q > 0.0 && q <= 1.0)
+        });
+        if name.eq_ignore_ascii_case("gzip") {
+            *gzip.get_or_insert(false) |= allowed;
+        } else if name == "*" {
+            wildcard |= allowed;
+        }
+    }
+    gzip.unwrap_or(wildcard)
 }
 
 fn etag_matches(request_headers: &HeaderMap, etag: &str) -> bool {
@@ -4398,16 +4406,20 @@ fn ui_cache_epoch_current(request_headers: &HeaderMap) -> bool {
         .any(|(name, value)| name == UI_CACHE_EPOCH_COOKIE && value.trim() == UI_CACHE_EPOCH)
 }
 
-fn ui_response(path: &str, request_headers: &HeaderMap) -> Option<Response> {
-    let asset = ui_assets::ui_asset(path)?;
-    let gzip = asset.gzip.filter(|_| accepts_gzip(request_headers));
-    let etag = if gzip.is_some() {
+fn ui_response(path: &str, req: &Request) -> Option<Response> {
+    ui_asset_response(ui_assets::ui_asset(path)?, req)
+}
+
+fn ui_asset_response(asset: &'static ui_assets::UiAsset, req: &Request) -> Option<Response> {
+    let request_headers = req.headers();
+    let send_gzip = asset.gzip.is_some() && accepts_gzip(request_headers);
+    let etag = if send_gzip {
         format!("\"{}-gzip\"", asset.etag.trim_matches('"'))
     } else {
         asset.etag.to_string()
     };
     let mut builder = Response::builder()
-        .header(header::CACHE_CONTROL, ui_cache_control(&asset))
+        .header(header::CACHE_CONTROL, ui_cache_control(asset))
         .header(header::ETAG, &etag)
         .header("X-UI-Asset", asset.path);
     if asset.gzip.is_some() {
@@ -4430,14 +4442,29 @@ fn ui_response(path: &str, request_headers: &HeaderMap) -> Option<Response> {
                 ),
             );
     }
-    let body = match gzip {
-        Some(bytes) => {
-            builder = builder.header(header::CONTENT_ENCODING, "gzip");
-            bytes
+    let mut length = asset.stored.len();
+    if send_gzip {
+        builder = builder.header(header::CONTENT_ENCODING, "gzip");
+    } else if let Some(gzip) = &asset.gzip {
+        length = gzip.identity_len;
+    }
+    let body = if req.method() == Method::HEAD {
+        Body::empty()
+    } else if let Some(gzip) = asset.gzip.as_ref().filter(|_| !send_gzip) {
+        match gzip.identity_bytes(asset.stored) {
+            Ok(bytes) => Body::from(bytes),
+            Err(error) => {
+                tracing::error!(path = asset.path, %error, "cannot decode embedded UI asset");
+                return Some(StatusCode::INTERNAL_SERVER_ERROR.into_response());
+            }
         }
-        None => asset.bytes,
+    } else {
+        Body::from(asset.stored)
     };
-    builder.body(Body::from(body)).ok()
+    builder
+        .header(header::CONTENT_LENGTH, length)
+        .body(body)
+        .ok()
 }
 
 #[cfg(test)]
@@ -4619,7 +4646,7 @@ mod tests {
     fn ui_test_asset(path: &'static str, content_type: &'static str) -> ui_assets::UiAsset {
         ui_assets::UiAsset {
             path,
-            bytes: b"",
+            stored: b"",
             gzip: None,
             etag: "\"abc123\"",
             content_type,
@@ -4685,9 +4712,68 @@ mod tests {
         assert!(accepts_gzip(&headers("gzip, deflate, br")));
         assert!(accepts_gzip(&headers("br;q=1.0, GZIP;q=0.5")));
         assert!(accepts_gzip(&headers("*")));
+        assert!(!accepts_gzip(&headers("gzip;q=0, *;q=1")));
+        assert!(accepts_gzip(&headers("*;q=0, gzip;q=1")));
         assert!(!accepts_gzip(&headers("gzip;q=0, br")));
         assert!(!accepts_gzip(&headers("br")));
         assert!(!accepts_gzip(&HeaderMap::new()));
+    }
+
+    #[tokio::test]
+    async fn ui_compressed_asset_serves_identity_gzip_head_and_revalidation() {
+        use std::sync::LazyLock;
+        const SOURCE: &[u8] = b"embedded page content";
+        static STORED: LazyLock<Vec<u8>> = LazyLock::new(|| {
+            let mut bytes = Vec::new();
+            flate2::read::GzEncoder::new(SOURCE, flate2::Compression::fast())
+                .read_to_end(&mut bytes)
+                .unwrap();
+            bytes
+        });
+        static ASSET: LazyLock<ui_assets::UiAsset> = LazyLock::new(|| ui_assets::UiAsset {
+            stored: &STORED,
+            gzip: Some(ui_assets::GzipAsset::new(SOURCE.len())),
+            ..ui_test_asset("index.html", "text/html")
+        });
+        let respond = |method, encoding, validator: Option<&str>| {
+            let mut request = Request::builder()
+                .method(method)
+                .header(header::ACCEPT_ENCODING, encoding);
+            if let Some(tag) = validator {
+                request = request.header(header::IF_NONE_MATCH, tag);
+            }
+            ui_asset_response(&ASSET, &request.body(Body::empty()).unwrap()).unwrap()
+        };
+        for (encoding, expected) in [("identity", SOURCE), ("gzip", STORED.as_slice())] {
+            let head = respond(Method::HEAD, encoding, None);
+            assert_eq!(
+                head.headers()[header::CONTENT_LENGTH],
+                expected.len().to_string()
+            );
+            assert!(
+                axum::body::to_bytes(head.into_body(), 0)
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+            let get = respond(Method::GET, encoding, None);
+            assert_eq!(get.headers()[header::VARY], "Accept-Encoding");
+            assert_eq!(
+                get.headers().contains_key(header::CONTENT_ENCODING),
+                encoding == "gzip"
+            );
+            let tag = get.headers()[header::ETAG].to_str().unwrap().to_owned();
+            assert_eq!(
+                axum::body::to_bytes(get.into_body(), expected.len())
+                    .await
+                    .unwrap()
+                    .as_ref(),
+                expected
+            );
+            let cached = respond(Method::GET, encoding, Some(&tag));
+            assert_eq!(cached.status(), StatusCode::NOT_MODIFIED);
+            assert_eq!(cached.headers()[header::ETAG], tag);
+        }
     }
 
     #[test]
@@ -4963,9 +5049,9 @@ mod tests {
         assert!(!ui_document_fallback_path("/flags/missing.svg"));
         assert!(!ui_document_fallback_path("/share-market/../secret"));
 
-        let headers = HeaderMap::new();
+        let request = |path: &str| Request::builder().uri(path).body(Body::empty()).unwrap();
         for path in ["/share-market/", "/share-market/index.txt"] {
-            let response = router_ui_miss_response(path, &headers);
+            let response = router_ui_miss_response(&request(path));
             assert_eq!(response.status(), StatusCode::OK, "{path}");
             assert_eq!(
                 response
@@ -4984,7 +5070,7 @@ mod tests {
                 "{path}"
             );
         }
-        let missing = router_ui_miss_response("/_next/static/chunks/missing.js", &headers);
+        let missing = router_ui_miss_response(&request("/_next/static/chunks/missing.js"));
         assert_eq!(missing.status(), StatusCode::NOT_FOUND);
         assert!(missing.headers().get("X-UI-Asset").is_none());
     }

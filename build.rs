@@ -12,6 +12,7 @@ fn main() {
     println!("cargo:rerun-if-changed=.git/HEAD");
     println!("cargo:rerun-if-changed=.git/index");
     println!("cargo:rerun-if-changed=frontend/out");
+    println!("cargo:rerun-if-changed=pricing/model-prices.json");
     println!("cargo:rerun-if-changed=install-client.sh");
     println!("cargo:rerun-if-env-changed=CC_SWITCH_ROUTER_BUILD_COMMIT");
 
@@ -40,7 +41,11 @@ fn main() {
 
     println!("cargo:rustc-env=GIT_COMMIT={commit}");
     println!("cargo:rustc-env=BUILD_TIME={build_time}");
-    generate_ui_assets();
+    let out_dir = PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR is set by cargo"));
+    let catalog = fs::read("pricing/model-prices.json").expect("read model price catalog");
+    fs::write(out_dir.join("model-prices.json.gz"), gzip_bytes(&catalog))
+        .expect("write compressed model price catalog");
+    generate_ui_assets(&out_dir);
 }
 
 /// Build id Next writes into every static-export flight payload (`"b":"..."`).
@@ -95,9 +100,8 @@ fn build_time_utc() -> String {
     }
 }
 
-fn generate_ui_assets() {
-    let out_dir = std::env::var("OUT_DIR").expect("OUT_DIR is set by cargo");
-    let dest = Path::new(&out_dir).join("ui_assets.rs");
+fn generate_ui_assets(out_dir: &Path) {
+    let dest = out_dir.join("ui_assets.rs");
     let ui_root = Path::new("frontend/out");
     let index_html = ui_root.join("index.html");
     if std::env::var("PROFILE").as_deref() == Ok("release") && !index_html.exists() {
@@ -111,45 +115,31 @@ fn generate_ui_assets() {
     }
     files.sort_by(|a, b| a.0.cmp(&b.0));
 
-    let gzip_dir = Path::new(&out_dir).join("ui_gzip");
+    let gzip_dir = out_dir.join("ui_gzip");
     fs::create_dir_all(&gzip_dir).expect("create gzip asset dir");
     let mut gzip_files = std::collections::HashSet::new();
 
-    let mut body = String::new();
     let ui_build_id = read_ui_build_id(ui_root);
-    body.push_str(&format!(
-        "pub const UI_BUILD_ID: &str = {ui_build_id:?};\n\n\
-         pub struct UiAsset {{\n\
-         \tpub path: &'static str,\n\
-         \tpub bytes: &'static [u8],\n\
-         \tpub gzip: Option<&'static [u8]>,\n\
-         \tpub etag: &'static str,\n\
-         \tpub content_type: &'static str,\n\
-         \tpub immutable: bool,\n\
-         }}\n\n\
-         pub fn ui_asset(path: &str) -> Option<UiAsset> {{\n\
-         \tmatch path {{\n",
-    ));
+    let mut body = format!(
+        "pub const UI_BUILD_ID: &str = {ui_build_id:?};\nstatic UI_ASSETS: [UiAsset; {}] = [\n",
+        files.len()
+    );
     for (rel, abs) in files {
         let content_type = content_type_for(&rel);
         let immutable = rel.starts_with("_next/static/");
         let bytes = fs::read(&abs).expect("read frontend asset");
         let digest = asset_digest(&bytes);
         let etag = format!("\"{digest}\"");
-        let gzip = gzip_asset(&gzip_dir, &digest, content_type, &bytes, &mut gzip_files)
-            .map(|path| format!("Some(include_bytes!({:?}))", path.display().to_string()))
-            .unwrap_or_else(|| "None".to_string());
+        let (stored, gzip) =
+            match gzip_asset(&gzip_dir, &digest, content_type, &bytes, &mut gzip_files) {
+                Some(path) => (path, format!("Some(GzipAsset::new({}))", bytes.len())),
+                None => (abs, "None".to_string()),
+            };
         body.push_str(&format!(
-            "\t\t{rel:?} => Some(UiAsset {{ path: {rel:?}, bytes: include_bytes!({abs:?}), gzip: {gzip}, etag: {etag:?}, content_type: {content_type:?}, immutable: {immutable} }}),\n",
-            rel = rel,
-            abs = abs.display().to_string(),
-            gzip = gzip,
-            etag = etag,
-            content_type = content_type,
-            immutable = immutable,
+            "    UiAsset {{ path: {rel:?}, stored: include_bytes!({stored:?}), gzip: {gzip}, etag: {etag:?}, content_type: {content_type:?}, immutable: {immutable} }},\n",
         ));
     }
-    body.push_str("\t\t_ => None,\n\t}\n}\n");
+    body.push_str("];\n");
     fs::write(dest, body).expect("write generated ui asset table");
     prune_gzip_dir(&gzip_dir, &gzip_files);
 }
@@ -165,10 +155,9 @@ fn asset_digest(bytes: &[u8]) -> String {
         .collect()
 }
 
-/// Precompress text assets once so serving them costs no CPU. Results are
-/// content-addressed, so a rerun of this script (any git index change) only
-/// compresses files that changed. Small files and files that barely shrink
-/// are served as-is; a `.skip` marker remembers that verdict.
+/// Gzip clients receive the precompressed bytes directly. The content hash
+/// lets later builds reuse them. Small files and files that barely shrink
+/// keep their original bytes. A `.skip` marker records a poor compression ratio.
 fn gzip_asset(
     gzip_dir: &Path,
     digest: &str,
@@ -193,17 +182,24 @@ fn gzip_asset(
         used.insert(format!("{digest}.skip"));
         return None;
     }
-    let mut encoder = GzEncoder::new(Vec::new(), Compression::new(9));
-    encoder.write_all(bytes).expect("gzip frontend asset");
-    let compressed = encoder.finish().expect("finish gzip frontend asset");
+    let compressed = gzip_bytes(bytes);
     if compressed.len() * 10 > bytes.len() * 9 {
         fs::write(&skip, b"").expect("write gzip skip marker");
         used.insert(format!("{digest}.skip"));
         return None;
     }
-    fs::write(&path, compressed).expect("write gzip frontend asset");
+    // A later build may reuse this digest after an interrupted write.
+    let pending = path.with_extension("tmp");
+    fs::write(&pending, compressed).expect("write gzip frontend asset");
+    fs::rename(pending, &path).expect("publish complete gzip frontend asset");
     used.insert(format!("{digest}.gz"));
     Some(path)
+}
+
+fn gzip_bytes(bytes: &[u8]) -> Vec<u8> {
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::best());
+    encoder.write_all(bytes).expect("compress embedded data");
+    encoder.finish().expect("finish embedded gzip stream")
 }
 
 fn prune_gzip_dir(gzip_dir: &Path, used: &std::collections::HashSet<String>) {

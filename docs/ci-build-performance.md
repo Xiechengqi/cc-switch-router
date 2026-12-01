@@ -59,7 +59,9 @@
 
 release 构建通过 `CC_SWITCH_ROUTER_BUILD_COMMIT` 显式传入完整 workflow SHA，构建脚本检查格式并将短 SHA 写入版本信息。缺省时本地构建仍从 Git 读取版本。
 
-`scripts/ci/verify-release.mjs` 不启动服务，直接读取 `build-info`，校验 commit、版本和时间，再检查 ELF 二进制确实包含当前 export 的关键 HTML、logo 以及全部 JS/CSS 的精确字节。身份不符、漏嵌入或缓存残留都会阻止发布。
+发布文件是剥离普通符号的 Linux AMD64 ELF。CI 将匹配的函数符号单独保存到 `router-symbols-<commit>-<attempt>` Actions artifact，保留 14 天。排障时将其中的 `cc-switch-router.debug` 放在对应二进制旁，GDB 可通过 GNU debug link 加载。
+
+`scripts/ci/verify-release.mjs` 读取最终文件的 `build-info`，校验 commit、版本和时间，再逐项核对本次前端导出和模型价格目录。对压缩资源，校验器从本次 Cargo 编译报告定位构建目录，确认压缩字节存在于 ELF，并将解压结果与源文件逐字节比较。普通资源直接校验原始字节。
 
 发布脚本在串行发布槽内检查 `master`，已被更新提交取代的运行直接跳过，无法查询远端则失败。更新 `latest` 使用 GitHub API，不删除已有 release/tag。新建 release 先作为 draft；只有文件上传成功后才移动 tag、更新说明并正式发布。上传错误向上传递，不能显示为成功。
 

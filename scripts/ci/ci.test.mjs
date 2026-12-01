@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { verifyBuildInfo, verifyEmbeddedAssets } from "./verify-release.mjs";
+import { gzipSync } from "node:zlib";
+import { verifyBuildInfo, verifyEmbeddedAssets, verifyEmbeddedCatalog } from "./verify-release.mjs";
 import { partitionTests } from "./rust-test-shards.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -52,7 +54,9 @@ test("parallel CI retains every existing financial gate and separates profile ca
   assert.match(job("build"), /shared-key: router-release-x86_64-unknown-linux-gnu/);
   const [beforeBuild, buildStep] = job("build").split("      - name: Build release binary\n");
   assert.doesNotMatch(beforeBuild, /CC_SWITCH_ROUTER_BUILD_COMMIT/);
-  assert.match(buildStep, /^        env:\n          CC_SWITCH_ROUTER_BUILD_COMMIT: \$\{\{ github.sha \}\}\n        run: [^\n]*cargo build --locked --release/);
+  assert.match(buildStep, /^        env:\n          CC_SWITCH_ROUTER_BUILD_COMMIT: \$\{\{ github.sha \}\}/);
+  assert.match(buildStep, /run: [^\n]*cargo build --locked --release/);
+  assert.match(buildStep, /verify-release\.mjs release-files\/cc-switch-router-linux-amd64/);
   assert.match(job("frontend"), /path: frontend\/\.next\/cache/);
   assert.match(job("frontend"), /node --test [^\n]*scripts\/audit\/share-contract-versions\.test\.mjs/);
   assert.doesNotMatch(source, /path: frontend\/\.next\s*$/m);
@@ -153,21 +157,42 @@ test("Rust filter guard rejects empty matches and preserves runner failures", t 
 
 test("artifact verification rejects stale build identity and missing or stale embedded assets", t => {
   const directory = temporary(t);
+  const exportRoot = join(directory, "export");
+  const outDir = join(directory, "out");
+  mkdirSync(join(outDir, "ui_gzip"), { recursive: true });
   const files = ["index.html", "account/wallet/index.html", "settings/index.html", "providers/index.html", "router-logo.svg", "_next/static/chunks/a.js", "_next/static/chunks/a.css"];
+  const chunks = [Buffer.from("7f454c46", "hex")];
   for (const [index, name] of files.entries()) {
-    const path = join(directory, name);
+    const path = join(exportRoot, name);
+    const bytes = Buffer.from(`unique export asset ${index}`);
     mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, `unique export asset ${index}`);
+    writeFileSync(path, bytes);
+    if (name.endsWith(".js")) {
+      const stored = gzipSync(bytes);
+      const digest = createHash("sha256").update(bytes).digest("hex").slice(0, 24);
+      writeFileSync(join(outDir, "ui_gzip", `${digest}.gz`), stored);
+      chunks.push(stored);
+    } else {
+      chunks.push(bytes);
+    }
   }
-  const binary = Buffer.concat([Buffer.from("7f454c46", "hex"), ...files.map(name => readFileSync(join(directory, name)))]);
+  const catalog = join(directory, "model-prices.json");
+  writeFileSync(catalog, '{"revision":"a"}');
+  const compressedCatalog = gzipSync(readFileSync(catalog));
+  writeFileSync(join(outDir, "model-prices.json.gz"), compressedCatalog);
+  const binary = Buffer.concat([...chunks, compressedCatalog]);
   const info = { commit: sha.slice(0, 7), version: "0.1.0", buildTime: "2026-10-24T00:00:00Z" };
   assert.doesNotThrow(() => verifyBuildInfo(info, sha));
   assert.throws(() => verifyBuildInfo({ ...info, commit: "old-sha" }, sha), /commit/);
   assert.throws(() => verifyBuildInfo({ ...info, buildTime: "unknown" }, sha), /timestamp/);
-  assert.equal(verifyEmbeddedAssets(binary, directory), files.length);
-  assert.throws(() => verifyEmbeddedAssets(Buffer.from("old"), directory), /ELF/);
-  writeFileSync(join(directory, "_next/static/chunks/a.js"), "a new chunk not in the old binary");
-  assert.throws(() => verifyEmbeddedAssets(binary, directory), /does not embed/);
+  assert.equal(verifyEmbeddedAssets(binary, exportRoot, outDir), files.length);
+  assert.throws(() => verifyEmbeddedAssets(Buffer.from("old"), exportRoot, outDir), /ELF/);
+  verifyEmbeddedCatalog(binary, catalog, outDir);
+  assert.throws(() => verifyEmbeddedCatalog(Buffer.concat([binary, readFileSync(catalog)]), catalog, outDir), /extra uncompressed/);
+  writeFileSync(catalog, '{"revision":"b"}');
+  assert.throws(() => verifyEmbeddedCatalog(binary, catalog, outDir), /differs from source/);
+  writeFileSync(join(exportRoot, "_next/static/chunks/a.js"), "a new chunk not in the old binary");
+  assert.throws(() => verifyEmbeddedAssets(binary, exportRoot, outDir), /does not embed/);
 });
 
 function publication(t, options = {}) {

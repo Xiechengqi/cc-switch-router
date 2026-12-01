@@ -27,6 +27,7 @@
     "proxy::tests::model_routing::request_body": []
   },
   "service-contracts": {
+    "api::tests::ui_": [],
     "db::tests": [],
     "test_support::tests": [],
     "user_notifications::tests": [],
