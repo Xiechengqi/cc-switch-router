@@ -1166,7 +1166,10 @@ mod tests {
     // Migrations 137–139 add the Agent detection policy, three capture audit
     // tables and the per-Agent routing layer settings.
     // Migration 140 adds voucher inventory, orders, configuration and evidence (ten tables).
-    const CURRENT_SCHEMA_TABLE_COUNT: i64 = 318;
+    // Migration 144 adds the Client restart/shutdown operation table.
+    // Migration 145 rebuilds the subdomain takeover table and adds the
+    // public host label history table.
+    const CURRENT_SCHEMA_TABLE_COUNT: i64 = 320;
     /// Voucher-owned trust tables migration 142 creates when it retires C2C.
     const C2C_RETIREMENT_TABLES: i64 = 3;
 
