@@ -13,13 +13,13 @@ Router 在统一 API（`api.<domain>/v1/responses` 等）、直连 Share、Gatew
 建议部署配置：
 
 ```dotenv
-CC_SWITCH_ROUTER_PROXY_REQUEST_BODY_MAX_DURATION_SECS=300
-CC_SWITCH_ROUTER_PROXY_REQUEST_BODY_FIRST_BYTE_TIMEOUT_SECS=30
-CC_SWITCH_ROUTER_PROXY_REQUEST_BODY_IDLE_TIMEOUT_SECS=30
-CC_SWITCH_ROUTER_PROXY_REQUEST_MEMORY_BUDGET_MB=256
+TOKENSWITCH_ROUTER_PROXY_REQUEST_BODY_MAX_DURATION_SECS=300
+TOKENSWITCH_ROUTER_PROXY_REQUEST_BODY_FIRST_BYTE_TIMEOUT_SECS=30
+TOKENSWITCH_ROUTER_PROXY_REQUEST_BODY_IDLE_TIMEOUT_SECS=30
+TOKENSWITCH_ROUTER_PROXY_REQUEST_MEMORY_BUDGET_MB=256
 ```
 
-`MAX_DURATION` 优先于旧 `CC_SWITCH_ROUTER_PROXY_REQUEST_BODY_TIMEOUT_SECS`。旧变量仍保留原本的**绝对总时限**语义，不会悄悄改为空闲超时：如果生产配置显式旧值为 `30`，单独升级二进制仍会在总上传 30 秒时失败。必须显式设置新 `MAX_DURATION=300`，或删除旧值并采用新默认值。新配置生效后可清理旧变量；启动日志会提示仍在使用旧总时限的实例。
+`MAX_DURATION` 优先于旧 `TOKENSWITCH_ROUTER_PROXY_REQUEST_BODY_TIMEOUT_SECS`。旧变量仍保留原本的**绝对总时限**语义，不会悄悄改为空闲超时：如果生产配置显式旧值为 `30`，单独升级二进制仍会在总上传 30 秒时失败。必须显式设置新 `MAX_DURATION=300`，或删除旧值并采用新默认值。新配置生效后可清理旧变量；启动日志会提示仍在使用旧总时限的实例。
 
 首字节/空闲范围 5–300 秒，总时限范围 5–3600 秒，内存预算范围 16–65536 MiB。Share `MAX_REQUEST_LIFETIME` 必须大于各阶段时限；上传和 Share 调度/响应是不同阶段。所有这些配置需要重启才生效。不要单纯把空闲超时调成数分钟来掩盖真正停止上传的连接。
 
@@ -46,7 +46,7 @@ CC_SWITCH_ROUTER_PROXY_REQUEST_MEMORY_BUDGET_MB=256
 | 415 | unsupported_content_encoding | 客户端使用受支持的单层编码 |
 | 503 | memory_budget_exhausted / decode_capacity_exhausted / decode_timeout | 降低入口并发、评估预算；按 Retry-After 重试，不给 Share 熔断/健康记失败 |
 
-响应的 `x-cc-switch-ingress-request-id` 由 Router 生成，不采信客户端自报的 ID。结构化 warning 记录 request ID、入口类别、阶段、声明/收到字节数、elapsed、last-progress-age、`upstream_sent=false`；只有对端属于可信 Cloudflare 网段才记录经过格式限制的 cf-ray，session header 只记录 SHA-256 截断摘要。不记录正文、提示词、凭据或任意底层错误文本。
+响应的 `x-tokenswitch-ingress-request-id` 由 Router 生成，不采信客户端自报的 ID。结构化 warning 记录 request ID、入口类别、阶段、声明/收到字节数、elapsed、last-progress-age、`upstream_sent=false`；只有对端属于可信 Cloudflare 网段才记录经过格式限制的 cf-ray，session header 只记录 SHA-256 截断摘要。不记录正文、提示词、凭据或任意底层错误文本。
 
 统一 API 在 Share 选择之前失败，不会产生正常 Share 请求日志；应查 Router warning 和 live metrics，不能从 Share 日志缺少 408 推断“请求没有到 Router”。`router.proxyRequestBody` 提供各阶段计数、取消/容量/解压拒绝，以及当前/峰值/预算字节；监控页面显示这些 live 数据，历史 rows 无此新字段。
 

@@ -75,7 +75,7 @@ TTFT 与 TPS 来自最近 30 天成功、非健康检查且完整结束的流式
 
 ## 推荐发布开关
 
-`CC_SWITCH_ROUTER_MARKET_PROVIDER_RECOMMENDATION_MODE` 支持：
+`TOKENSWITCH_ROUTER_MARKET_PROVIDER_RECOMMENDATION_MODE` 支持：
 
 - `off`：保留旧顺序；
 - `shadow`（默认）：计算并记录将发生的位移，但响应保持旧顺序；

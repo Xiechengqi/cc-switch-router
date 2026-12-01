@@ -713,14 +713,14 @@ export function searchForClientListTab(
 }
 
 function hrefWithSearch(href: string, nextSearch: string): string {
-  const url = new URL(href, "https://cc-switch.local");
+  const url = new URL(href, "https://tokenswitch.local");
   url.search = nextSearch;
   return `${url.pathname}${url.search}${url.hash}`;
 }
 
 /** Same-path query update for static export: do not wait on `useSearchParams`. */
 export function hrefWithClientListTab(href: string, tab: ClientListTab): string {
-  const url = new URL(href, "https://cc-switch.local");
+  const url = new URL(href, "https://tokenswitch.local");
   return hrefWithSearch(href, searchForClientListTab(url.searchParams.toString(), tab));
 }
 
@@ -761,7 +761,7 @@ export function consumeModelRouteDeepLink(currentSearch: string): string {
 }
 
 export function hrefWithConsumedModelRouteDeepLink(href: string): string {
-  const url = new URL(href, "https://cc-switch.local");
+  const url = new URL(href, "https://tokenswitch.local");
   return hrefWithSearch(href, consumeModelRouteDeepLink(url.searchParams.toString()));
 }
 

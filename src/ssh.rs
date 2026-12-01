@@ -1249,7 +1249,7 @@ mod tests {
     #[test]
     fn host_key_round_trips_in_openssh_format_with_stable_fingerprint() {
         let root = std::env::temp_dir().join(format!(
-            "cc-switch-router-host-key-test-{}",
+            "tokenswitch-router-host-key-test-{}",
             uuid::Uuid::new_v4()
         ));
         let path = root.join("ssh_host_ed25519_key");
@@ -1287,7 +1287,7 @@ mod tests {
     #[test]
     fn non_ed25519_host_key_is_rejected_without_replacement() {
         let root = std::env::temp_dir().join(format!(
-            "cc-switch-router-wrong-host-key-test-{}",
+            "tokenswitch-router-wrong-host-key-test-{}",
             uuid::Uuid::new_v4()
         ));
         std::fs::create_dir_all(&root).unwrap();
@@ -1313,7 +1313,7 @@ mod tests {
     #[test]
     fn concurrent_first_start_converges_on_one_host_key() {
         let root = std::env::temp_dir().join(format!(
-            "cc-switch-router-concurrent-host-key-test-{}",
+            "tokenswitch-router-concurrent-host-key-test-{}",
             uuid::Uuid::new_v4()
         ));
         let path = std::sync::Arc::new(root.join("ssh_host_ed25519_key"));
@@ -1345,7 +1345,7 @@ mod tests {
     #[test]
     fn corrupt_existing_host_key_is_not_silently_replaced() {
         let root = std::env::temp_dir().join(format!(
-            "cc-switch-router-invalid-host-key-test-{}",
+            "tokenswitch-router-invalid-host-key-test-{}",
             uuid::Uuid::new_v4()
         ));
         std::fs::create_dir_all(&root).unwrap();

@@ -17,7 +17,7 @@ impl ProcessLock {
                 data_dir.display()
             )
         })?;
-        let path = data_dir.join("cc-switch-router.lock");
+        let path = data_dir.join("tokenswitch-router.lock");
         let mut file = OpenOptions::new()
             .create(true)
             .read(true)
@@ -55,7 +55,7 @@ mod tests {
     #[test]
     fn rejects_a_second_process_lock() {
         let root = std::env::temp_dir().join(format!(
-            "cc-switch-router-process-lock-{}",
+            "tokenswitch-router-process-lock-{}",
             uuid::Uuid::new_v4()
         ));
         let first = ProcessLock::acquire(&root).expect("acquire first lock");

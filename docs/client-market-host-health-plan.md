@@ -2,7 +2,7 @@
 
 > 历史设计。独立 standby 与签名小时上报已退役。新环境的健康信息来自 Router 对在线 Client 的主动探测。现行设计见[在线 Client 能力租用规划](client-market-online-client-leasing-plan.md)。
 
-**代码实施及本地整体 review 已完成，真实部署联合验收仍待执行。** 交付环境为新部署、使用同一健康协议 v1 的 Router 与 `cc-switch-server`。每台托管 Host 运行独立的 `cc-switch-server standby`，租期内与租户的 `serve` 并行。待机服务每个 UTC 自然小时随机择时，最多发起一次携带完整硬件快照的健康上报。买家在市场主行就能看到上报状态、时间和规格，并在报价中看到所选 Host 的快照。§8 保留实施顺序与验收门槛，§9 记录实施、验证和剩余环境验收；本地通过不等于 CI 或真实发布验收通过。
+**代码实施及本地整体 review 已完成，真实部署联合验收仍待执行。** 交付环境为新部署、使用同一健康协议 v1 的 Router 与 `tokenswitch-client`。每台托管 Host 运行独立的 `tokenswitch-client standby`，租期内与租户的 `serve` 并行。待机服务每个 UTC 自然小时随机择时，最多发起一次携带完整硬件快照的健康上报。买家在市场主行就能看到上报状态、时间和规格，并在报价中看到所选 Host 的快照。§8 保留实施顺序与验收门槛，§9 记录实施、验证和剩余环境验收；本地通过不等于 CI 或真实发布验收通过。
 
 ## 1. 背景与成本
 
@@ -10,7 +10,7 @@
 
 市场现有的 `clientConnection` 来自已绑定 Client 的隧道和 installation 心跳，只对有相应权限的用户展示。供应商的 30 天在线率汇总其已出租 Client 的样本。这两种数据分别回答“租户服务是否可连接”和“供应商整体表现如何”。买家选择具体 Host 时，还需要知道它最后一次何时上报、最近多少个小时按时上报，以及机器能提供多少资源。[市场连接状态](../src/client_market.rs)（`list_hosts`）· [供应商在线统计](../src/client_market_trade.rs)（`client_market_record_provider_daily_stats`）
 
-采用同一发行物的独立待机服务，有两个直接收益。空闲 Host 无需创建租户、领取子域名或启动代理即可上报。出租后，即使租客停止或升级自己的 Client，市场仍能收到 Host 报告。代价是租期内多驻留一个轻量进程，其内存占用列入验收。正式 Client 已有的 installation 心跳默认约每 60 秒一次，承担 Client 在线判断和能力同步，继续走原协议。[Server 启动入口](https://github.com/Xiechengqi/cc-switch-server/blob/d8f813105f54efd540e76119350d004d2f1e4ef9/src/main.rs#L28) · [installation 心跳](https://github.com/Xiechengqi/cc-switch-server/blob/d8f813105f54efd540e76119350d004d2f1e4ef9/src/state/background.rs#L666)
+采用同一发行物的独立待机服务，有两个直接收益。空闲 Host 无需创建租户、领取子域名或启动代理即可上报。出租后，即使租客停止或升级自己的 Client，市场仍能收到 Host 报告。代价是租期内多驻留一个轻量进程，其内存占用列入验收。正式 Client 已有的 installation 心跳默认约每 60 秒一次，承担 Client 在线判断和能力同步，继续走原协议。[Server 启动入口](https://github.com/Xiechengqi/tokenswitch-client/blob/d8f813105f54efd540e76119350d004d2f1e4ef9/src/main.rs#L28) · [installation 心跳](https://github.com/Xiechengqi/tokenswitch-client/blob/d8f813105f54efd540e76119350d004d2f1e4ef9/src/state/background.rs#L666)
 
 10,000 台持续托管的 Host 每天最多主动发送 24 万份市场报告，平均约 2.78 请求/秒。保留 7 天明细对应最多 168 万条有效小时样本。现有 Client 控制面心跳另计。单个导入任务最多 100 台、5 个并发 SSH 操作，多个任务可以重叠。整点前集中就绪会压缩首报的分散时间，需要用多个导入任务实测秒级峰值。[批量导入](../src/client_market.rs)
 
@@ -33,7 +33,7 @@
 
 | 场景 | 实施规则 |
 |---|---|
-| 常规时段 | `H = floor(unixSeconds / 3600)`，在 UTC 左闭右开区间内排程。取 `SHA-256("cc-switch-host-health/schedule/v1\n" + hostId + "\n" + decimal(H))` 的前八字节作无符号大端整数，对 3600 取模，得到秒偏移。使用 UTF-8 与 LF，`dueAt` 为该小时起点加偏移。`host-fixture` 在 H=4 的偏移为 3592 秒，即第 59 分 52 秒。 |
+| 常规时段 | `H = floor(unixSeconds / 3600)`，在 UTC 左闭右开区间内排程。取 `SHA-256("tokenswitch-host-health/schedule/v1\n" + hostId + "\n" + decimal(H))` 的前八字节作无符号大端整数，对 3600 取模，得到秒偏移。使用 UTF-8 与 LF，`dueAt` 为该小时起点加偏移。`host-fixture` 在 H=4 的偏移为 3592 秒，即第 59 分 52 秒。 |
 | 新 Host 首报 | Router 在交付排程时取 `firstDueAt = 当前时刻 + 随机 60–300 秒`，可以跨整点，首报归入 `firstDueAt` 所在的小时。两端持久保存同一排程，重复领取不能重抽。首报之前不按常规排程发送，首报取代该小时的常规报告，下一小时起使用散列时刻。任务交付排程即释放 SSH 和并发名额。待机服务对首个时段接受最多 4 分钟的晚启动（常规时段为 30 秒），留在 Router 5 分钟宽限之内，因此安装和启动的耗时不会让首报落空。 |
 | 首报逾期 | 等到 `firstDueAt + 5 分钟` 仍未收到有效报告才显示逾期。若排程交付或进程恢复时已错过首个时段，跳过该次发送，之后第一个有效常规报告即可入市。例如，10:59:55 交付排程，首报落在 11:00:55–11:04:55 之间，归入 11 点时段。 |
 | 最多一次 | 本机单实例。应用层发包前，在持久状态中原子记下稳定 `hostId` 已尝试 H，写入失败则跳过，写入后崩溃也算已尝试。HTTP 客户端禁用自动重试和重定向重发，恢复、租用、升级和凭据切换都不补包。在计划时刻前准备当次快照。短时 CPU 采样来不及时填未知。仅在所属小时发起发送，Router 的接收宽限不延长发送期。 |
@@ -43,7 +43,7 @@
 
 ## 4. 托管生命周期与进程归属
 
-`standby` 只读取托管配置、采集指标，并向 Router 建立出站 HTTPS 连接。它与租户 `serve` 使用不同的身份、服务名、配置目录和可执行路径。已验证的 Release 复制到稳定的托管路径，改名为 `cc-switch-host-standby`。`/proc/*/comm` 截断后为 `cc-switch-host-`，与租户 Client 不同，现有的进程名匹配不会命中它。服务命令必须显式带上 `standby` 子命令，因为 Server 无子命令时默认启动 `serve`。托管副本独立于会轮换的下载缓存和租户自更新路径。[Server CLI](https://github.com/Xiechengqi/cc-switch-server/blob/d8f813105f54efd540e76119350d004d2f1e4ef9/src/cli.rs#L171) · [二进制缓存](../src/client_market_binary.rs)（`prepare_command`）
+`standby` 只读取托管配置、采集指标，并向 Router 建立出站 HTTPS 连接。它与租户 `serve` 使用不同的身份、服务名、配置目录和可执行路径。已验证的 Release 复制到稳定的托管路径，改名为 `tokenswitch-host-standby`。`/proc/*/comm` 截断后为 `tokenswitch-host-`，与租户 Client 不同，现有的进程名匹配不会命中它。服务命令必须显式带上 `standby` 子命令，因为 Server 无子命令时默认启动 `serve`。托管副本独立于会轮换的下载缓存和租户自更新路径。[Server CLI](https://github.com/Xiechengqi/tokenswitch-client/blob/d8f813105f54efd540e76119350d004d2f1e4ef9/src/cli.rs#L171) · [二进制缓存](../src/client_market_binary.rs)（`prepare_command`）
 
 | 阶段 | 行为与完成条件 |
 |---|---|
@@ -59,15 +59,15 @@
 
 维护领取与预留共用 Host 行的条件更新。维护必须满足本代、当前空闲、无绑定安装，原子取得 `idle → maintaining` 和持久任务号／递增操作序号。指定或随机报价竞争 `idle → reserved`。预留先赢则维护推迟，维护先赢则 Host 显示短时维护中。远端维护与开通在同一排他锁内核对机器、预期凭据代和操作序号，拒绝旧任务。在执行 SSH 前提交领取事务并释放数据库锁，完成时按领取的序号结案。Router 重启、任务超时或 SSH 中断后先确认远端动作结束或已被新序号隔离，再交回库存，不能只凭计时器释放。维护故障独立于上一笔退租和结算。现有 `binary:{hostId}` 只在进程内串行，报价直接条件更新数据库。[操作锁](../src/client_market_coordination.rs) · [二进制任务](../src/client_market_binary.rs) · [报价预留](../src/client_market_trade.rs)
 
-**进程与恢复。** `cc-switch-server standby` 默认运行上报器，托管副本的服务命令显式使用 `cc-switch-host-standby standby run`。先解析 CLI，再为待机命令建单线程 runtime。配置、只供待机用户读取的私钥和可持久写入的状态分开，副本及服务定义由系统管理员持有。安装、停止、回滚、租户自更新及“远端已清理”的判断同时核对服务、路径、参数和归属，混合或未知进程保留现场。[现有 Server 启动入口](https://github.com/Xiechengqi/cc-switch-server/blob/d8f813105f54efd540e76119350d004d2f1e4ef9/src/main.rs#L8) · [现有进程清理](../src/client_market.rs) · [租户安装器](../install-client.sh)
+**进程与恢复。** `tokenswitch-client standby` 默认运行上报器，托管副本的服务命令显式使用 `tokenswitch-host-standby standby run`。先解析 CLI，再为待机命令建单线程 runtime。配置、只供待机用户读取的私钥和可持久写入的状态分开，副本及服务定义由系统管理员持有。安装、停止、回滚、租户自更新及“远端已清理”的判断同时核对服务、路径、参数和归属，混合或未知进程保留现场。[现有 Server 启动入口](https://github.com/Xiechengqi/tokenswitch-client/blob/d8f813105f54efd540e76119350d004d2f1e4ef9/src/main.rs#L8) · [现有进程清理](../src/client_market.rs) · [租户安装器](../install-client.sh)
 
 systemd、OpenRC 以及有持久 PID 1 supervisor 或供应商启动入口的容器，要实测宿主重启后恢复待机。保留仅能 `nohup` 启动的 Host 的首报准入，标记为“未配置开机自启”，同时在供应商页、市场行和报价显示。对这类 Host 验收跨租用和跨租户 Client 启停持续上报，宿主重启后按实际缺报展示。所有守护方式均须遵守本代撤销标记。安装探测同时报告内核时间是否同步。未同步的 Host 首次上报靠安装时的 Router 时间基准，重启后要等时间同步确认才恢复发送，因此在供应商页、市场行和报价显示“未启用时间同步”。
 
 ## 5. 上报协议、采集与存储
 
-**身份和验签。** 新增 `POST /v1/client-market/host-heartbeats`，登记为 `dashboard_machine_write_path`。HTTPS 请求体为 UTF-8 JSON，原始字节上限 8 KiB。v1 的五个头使用 `X-CC-Report-Version`、`X-CC-Host-Id`、`X-CC-Machine-Epoch`、`X-CC-Key-Generation`、`X-CC-Report-Signature`。前四项用于定位并与正文核对。签名输入为 UTF-8 域前缀 `cc-switch-host-health/report/v1\n` 加原始请求体的 32 字节 SHA-256 摘要，Ed25519 签名用无填充 base64url 编码。校验报文大小、已知协议、签名、身份和字段结构。验签及解析在业务数据库锁外，短写事务内重验当前绑定、撤销、时段和准入条件。主机 root 能控制自报值，SSH 执行同一采集程序的结果也标明来源。[机器写入分类](../src/api.rs) · [市场 SSH 授权](../src/client_market_terminal.rs)
+**身份和验签。** 新增 `POST /v1/client-market/host-heartbeats`，登记为 `dashboard_machine_write_path`。HTTPS 请求体为 UTF-8 JSON，原始字节上限 8 KiB。v1 的五个头使用 `X-CC-Report-Version`、`X-CC-Host-Id`、`X-CC-Machine-Epoch`、`X-CC-Key-Generation`、`X-CC-Report-Signature`。前四项用于定位并与正文核对。签名输入为 UTF-8 域前缀 `tokenswitch-host-health/report/v1\n` 加原始请求体的 32 字节 SHA-256 摘要，Ed25519 签名用无填充 base64url 编码。校验报文大小、已知协议、签名、身份和字段结构。验签及解析在业务数据库锁外，短写事务内重验当前绑定、撤销、时段和准入条件。主机 root 能控制自报值，SSH 执行同一采集程序的结果也标明来源。[机器写入分类](../src/api.rs) · [市场 SSH 授权](../src/client_market_terminal.rs)
 
-**协议发布。** 首发两端只实现 v1，字段集固定。Server 的 `version --json` 增加 `hostHealthProtocolVersion`，Router 先发布接收能力，再选用声明支持该协议的 Server Release。安装和维护都校验该值。未知版本返回非终态诊断。新协议上线时另行安排仍在出租的版本和退场窗口。待机副本由 Router 在空闲维护窗口升级，租户自更新只作用于租户安装。[现有 BuildInfo](https://github.com/Xiechengqi/cc-switch-server/blob/d8f813105f54efd540e76119350d004d2f1e4ef9/src/build_info.rs#L37)
+**协议发布。** 首发两端只实现 v1，字段集固定。Server 的 `version --json` 增加 `hostHealthProtocolVersion`，Router 先发布接收能力，再选用声明支持该协议的 Server Release。安装和维护都校验该值。未知版本返回非终态诊断。新协议上线时另行安排仍在出租的版本和退场窗口。待机副本由 Router 在空闲维护窗口升级，租户自更新只作用于租户安装。[现有 BuildInfo](https://github.com/Xiechengqi/tokenswitch-client/blob/d8f813105f54efd540e76119350d004d2f1e4ef9/src/build_info.rs#L37)
 
 | 结果 | 服务与 Router 的约定 |
 |---|---|
@@ -81,8 +81,8 @@ systemd、OpenRC 以及有持久 PID 1 supervisor 或供应商启动入口的容
 | 内容 | 采集口径 |
 |---|---|
 | `os`、`arch`、`effectiveVcpu` | 部署时记录实际环境和租户预期资源边界。对可确认的租户 cgroup、可见祖先、cpuset 和 CPU quota 取共同约束，保留小数 vCPU。支持 cgroup v1/v2，容器有 lxcfs 时核对其 `/proc` 视图。租户单元尚不存在时，需从可信部署配置确认将继承的限制。仅知道 `system.slice` 或待机服务自身的限额，不能推断租户的有效容量，无法证实时该项用 `null`。 |
-| `memoryTotalBytes`、`memoryAvailableBytes` | 总量取已证实边界的有效限制与其可见内存的较小值，可用量同时考虑各级边界的用量和可见余量。字节用非负整数。用“宿主 64 核、租户限 0.5 核／512 MiB、待机另有限额”的夹具验证。[Server 已有 cgroup 处理](https://github.com/Xiechengqi/cc-switch-server/blob/d8f813105f54efd540e76119350d004d2f1e4ef9/src/self_update/upgrade.rs#L850) |
-| `dataVolumeTotalBytes`、`dataVolumeAvailableBytes` | 在租户实际数据卷上取 `statvfs`，可用量使用非特权用户可用块数。部署时确认租户目标路径、挂载及可供非 root 读取的同卷测点，每次采集核对仍为同一挂载。即便能读取 `/root` 的容量，也需要证据确认 `/root/.cc-switch-server` 与之同卷。目标不可达、独立挂载无法验证、重挂载后身份变化时返回未知，无需放宽租户目录权限。 |
+| `memoryTotalBytes`、`memoryAvailableBytes` | 总量取已证实边界的有效限制与其可见内存的较小值，可用量同时考虑各级边界的用量和可见余量。字节用非负整数。用“宿主 64 核、租户限 0.5 核／512 MiB、待机另有限额”的夹具验证。[Server 已有 cgroup 处理](https://github.com/Xiechengqi/tokenswitch-client/blob/d8f813105f54efd540e76119350d004d2f1e4ef9/src/self_update/upgrade.rs#L850) |
+| `dataVolumeTotalBytes`、`dataVolumeAvailableBytes` | 在租户实际数据卷上取 `statvfs`，可用量使用非特权用户可用块数。部署时确认租户目标路径、挂载及可供非 root 读取的同卷测点，每次采集核对仍为同一挂载。即便能读取 `/root` 的容量，也需要证据确认 `/root/.tokenswitch-client` 与之同卷。目标不可达、独立挂载无法验证、重挂载后身份变化时返回未知，无需放宽租户目录权限。 |
 | `cpuUsagePct` | 对已确认边界的 CPU 计数做短时差分，按采样时长和有效 vCPU 归一化，按 0–100% 报送，短时突发达到或超过容量时记 100%。计数重置、边界或分母未知时按字段说明原因。若采样窗口跨越租约边界，动态指标按 §6 隐藏。 |
 
 ### 持久化与事务
@@ -170,7 +170,7 @@ Router 和 Server 配套部署。先发布带待机能力（`version --json` 声
 
 ## 9. 实施、验证与整体 review 记录
 
-记录日期：2026-11-23。实现分布于 Router 与 `/data/projects/cc-switch-server` 两仓；本次未执行 commit、push 或真实部署。
+记录日期：2026-11-23。实现分布于 Router 与 `/data/projects/tokenswitch-client` 两仓；本次未执行 commit、push 或真实部署。
 
 | 范围 | 已实现内容 |
 |---|---|
@@ -238,7 +238,7 @@ Router 和 Server 配套部署。先发布带待机能力（`version --json` 声
 | 入口／状态 | 行为 |
 |---|---|
 | Host owner 的健康抽屉、选中主机批量接入 | 调用严格的 `/health/bootstrap` 请求，固定 `expectedInstallationId` 和 `expectedMachineEpoch`；浏览器批量请求并发最多 3。 |
-| 部署运维 | `cc-switch-router host-health bootstrap --host-id ID --expected-installation-id ID --expected-machine-epoch N [--env-file PATH]` 经现有 UID 认证的本机 socket 入队，不离线写库。 |
+| 部署运维 | `tokenswitch-router host-health bootstrap --host-id ID --expected-installation-id ID --expected-machine-epoch N [--env-file PATH]` 经现有 UID 认证的本机 socket 入队，不离线写库。 |
 | 领取与执行 | 仅处理已出租、有效租约、尚未首报的存量主机；没有撤销、换机、重新准入、轮换或开通任务。已有公钥只允许原上下文恢复。同一 Host 单任务，共享现有 SSH 并发限制和远端锁。 |
 | 上下文变化 | 固定租约、机器代次、密钥代次及动作序号；每个阶段复核。退租、换绑和身份变化取消旧任务；owner 发起的任务还受 owner 变更约束，运维发起的任务仍受租约和机器约束。 |
 | 失败恢复 | 自动重试间隔 15 分钟、最多 3 次；最后一次尝试中断超时后转为失败，可显式重试。过期上下文任务移出队列，避免占住后续领取名额。 |
@@ -275,14 +275,14 @@ Router 和 Server 配套部署。先发布带待机能力（`version --json` 声
 **构建与回退原则。** 现场构建时尚未创建 Git commit，因此该构建信息中的 `7fabcd6` 仅是基线，不代表此次修复已包含于该提交。部署候选需同时留存二进制 SHA-256、UI build ID 及包含新增文件的源码补丁。迁移 125 生效后，原二进制会拒绝新版 schema；回退包采用基线业务逻辑加同一迁移及本轮前端导出，先核对迁移兼容性，回退保留当前数据库，不用旧数据库备份覆盖后续交易。线上原二进制、环境和 SQLite 在线一致备份仅作为受限运维备份保留。
 
 
-**现场发布（2026-11-23，UTC）。** Router 候选已于约 17:06 启动，PID `936289`，UI build ID `pAvcs-cEGVRlp1islzWi5`，迁移 125 已确认。候选二进制 SHA-256 为 `5b2e392f3a8dc88b7610f119f6048d8f31e61996bfdbf80a61790530625f6475`；受限备份与回退包保存在远端 `/root/.cc-switch-router/deployments/host-health-20261123-pAvcs/`。SQLite 在线备份通过 `quick_check`，升级后回退包的 `check-db` 通过，数据库未回滚或覆盖。
+**现场发布（2026-11-23，UTC）。** Router 候选已于约 17:06 启动，PID `936289`，UI build ID `pAvcs-cEGVRlp1islzWi5`，迁移 125 已确认。候选二进制 SHA-256 为 `5b2e392f3a8dc88b7610f119f6048d8f31e61996bfdbf80a61790530625f6475`；受限备份与回退包保存在远端 `/root/.tokenswitch-router/deployments/host-health-20261123-pAvcs/`。SQLite 在线备份通过 `quick_check`，升级后回退包的 `check-db` 通过，数据库未回滚或覆盖。
 
 17:10 复查确认 3 台租户 Server 的 PID／启动时刻均与接入前相同；绑定安装及有效租约保持不变，价格版本分别为 1、1、5。首台 `faa68ba2` 的独立 systemd 待机服务、公钥及排程已安装完成，使用 Server Release `95b733c92dd2ec01a737c0945896790e2cf2124b`，首次尝试即成功，首报排程为 17:13:53。尚未收到首报时未伪造硬件或上报比例；后续首报与其余两台验收结果追加在下文。
 
 
 **三台真实首报验收。** 17:26 对在线 API 和远端进程复查，3 台均已收到有效签名首报、处于 `healthy`，安装均为首次尝试成功、启动方式均为 systemd。`faa68ba2`、`16203e4f`、`e266b24c` 的首次接收时间依次为 17:13:53、17:22:35、17:23:53；公开 CPU／内存分别约为 2 vCPU／1.9 GiB、2 vCPU／1.9 GiB、4 vCPU／3.8 GiB。磁盘归属无法核验时保留 `scope_unverified`，没有用宿主盘容量填补未知。公开接口三项动态使用量均为 private，三台租户的 PID／启动时刻、安装绑定、有效租约和价格版本均未变化。
 
-实际数据复核还发现摘要重构漏掉旧有时间同步限制提示，并会略去部分未知规格；已补回主行／报价共用的时钟警告及逐项未知容量标签，新增回归后前端为 62 项通过。浏览器夹具同时启用“无自启＋未同步时间”，验证警告没有撑大桌面行高，并保留窄屏抽屉、批量勾选和原租用流程回归。本轮最终界面构建 ID 为 `4WymG2p0BCezruUmM8HuE`，二进制 SHA-256 为 `1d5f5c88bc56cb3bd777c45079e31e09b64e685296a1b77676ce7dbd93fc29e9`；仅在三台首报验收后切换该构建，使用上一已验证候选作回退，保留当前数据库与全部报告。最终发布目录为远端 `/root/.cc-switch-router/deployments/host-health-20261123-final/`。
+实际数据复核还发现摘要重构漏掉旧有时间同步限制提示，并会略去部分未知规格；已补回主行／报价共用的时钟警告及逐项未知容量标签，新增回归后前端为 62 项通过。浏览器夹具同时启用“无自启＋未同步时间”，验证警告没有撑大桌面行高，并保留窄屏抽屉、批量勾选和原租用流程回归。本轮最终界面构建 ID 为 `4WymG2p0BCezruUmM8HuE`，二进制 SHA-256 为 `1d5f5c88bc56cb3bd777c45079e31e09b64e685296a1b77676ce7dbd93fc29e9`；仅在三台首报验收后切换该构建，使用上一已验证候选作回退，保留当前数据库与全部报告。最终发布目录为远端 `/root/.tokenswitch-router/deployments/host-health-20261123-final/`。
 
 
 **最终发布后复查。** 最终 Router PID 为 `939598`，UI build ID 与上述最终构建一致，schema 仍为 125。上线后再次经实际匿名 API 及远端进程检查，三台保持 `healthy`，各有一个已完成可观测时段并如实显示 `1/1`；首次接收时间、报告、密钥和租约均保留，三台租户 Server 的 PID／启动时刻仍未变化。公开 API 对实时内存余量、磁盘余量和 CPU 使用量均返回 private。实际桌面 1440 px、手机 375 px 页面及健康抽屉通过浏览器检查，确认三台绿色状态、正确 CPU／内存、磁盘未知提示、小时记录和匿名用户无管理入口，未出现浏览器异常。

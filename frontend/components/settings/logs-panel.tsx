@@ -57,7 +57,7 @@ export function LogsPanel() {
     source.addEventListener("ready", (event) => {
       const data = parsePayload(event);
       setStatus(pausedRef.current ? "paused" : "live");
-      appendLine(`[${t("logs.ready")}] ${data.path || "/var/log/cc-switch-router.log"} (${data.tailLines ?? 0})`);
+      appendLine(`[${t("logs.ready")}] ${data.path || "/var/log/tokenswitch-router.log"} (${data.tailLines ?? 0})`);
     });
     source.addEventListener("line", (event) => {
       if (pausedRef.current) return;

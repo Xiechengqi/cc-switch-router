@@ -2,7 +2,7 @@
 
 #
 # 2026/07/13
-# install cc-switch-server
+# install tokenswitch-client
 #
 
 [ -r /etc/profile ] && . /etc/profile || true
@@ -64,10 +64,10 @@ YELLOW "       Client_Subdomain and disableWebTerminal are optional; disableWebT
 }
 
 export GITHUB_PROXY="https://gh-proxy.org"
-SERVER_RELEASE="latest" # __CC_SWITCH_SERVER_RELEASE__
+SERVER_RELEASE="latest" # __TOKENSWITCH_CLIENT_RELEASE__
 
 disable_web_terminal() {
-  local conf="${HOME}/.cc-switch-server/server.json"
+  local conf="${HOME}/.tokenswitch-client/server.json"
   [ -f "${conf}" ] || ERROR "server.json was not created"
   if grep -q 'enableWebTerminal' "${conf}"; then
     EXEC "sed -i 's/\"enableWebTerminal\"[[:space:]]*:[[:space:]]*true/\"enableWebTerminal\": false/g' ${conf}"
@@ -79,13 +79,13 @@ disable_web_terminal() {
 install_systemd_service() {
   command -v systemctl >/dev/null 2>&1 || return 1
   [ -d /run/systemd/system ] || return 1
-  INFO "Installing systemd service for cc-switch-server"
-  local service_file="/etc/systemd/system/cc-switch-server.service"
+  INFO "Installing systemd service for tokenswitch-client"
+  local service_file="/etc/systemd/system/tokenswitch-client.service"
   local service_tmp
   service_tmp=$(mktemp) || ERROR "Unable to create systemd service temporary file"
   cat > "${service_tmp}" <<'EOF'
 [Unit]
-Description=cc-switch-server
+Description=tokenswitch-client
 Wants=network-online.target
 After=network-online.target
 
@@ -94,16 +94,16 @@ Type=simple
 User=root
 Environment=HOME=/root
 WorkingDirectory=/root
-ExecStart=/usr/local/bin/cc-switch-server
+ExecStart=/usr/local/bin/tokenswitch-client
 Restart=no
 EOF
   install -m 0644 "${service_tmp}" "${service_file}" \
     || { rm -f "${service_tmp}"; ERROR "Unable to install systemd service"; }
   rm -f "${service_tmp}"
   systemctl daemon-reload || ERROR "Unable to reload systemd"
-  systemctl disable cc-switch-server.service >/dev/null 2>&1 || true
-  systemctl reset-failed cc-switch-server.service >/dev/null 2>&1 || true
-  systemctl start cc-switch-server.service || ERROR "Unable to start cc-switch-server"
+  systemctl disable tokenswitch-client.service >/dev/null 2>&1 || true
+  systemctl reset-failed tokenswitch-client.service >/dev/null 2>&1 || true
+  systemctl start tokenswitch-client.service || ERROR "Unable to start tokenswitch-client"
   SERVICE_MANAGER="systemd"
   return 0
 }
@@ -112,20 +112,20 @@ install_openrc_service() {
   command -v rc-service >/dev/null 2>&1 || return 1
   command -v rc-update >/dev/null 2>&1 || return 1
   [ -d /etc/init.d ] || return 1
-  INFO "Installing OpenRC service for cc-switch-server"
-  local service_file="/etc/init.d/cc-switch-server"
+  INFO "Installing OpenRC service for tokenswitch-client"
+  local service_file="/etc/init.d/tokenswitch-client"
   local service_tmp
   service_tmp=$(mktemp) || ERROR "Unable to create OpenRC service temporary file"
   cat > "${service_tmp}" <<'EOF'
 #!/sbin/openrc-run
 
-name="cc-switch-server"
-description="cc-switch-server"
-command="/usr/local/bin/cc-switch-server"
+name="tokenswitch-client"
+description="tokenswitch-client"
+command="/usr/local/bin/tokenswitch-client"
 command_user="root:root"
 directory="/root"
 command_background=true
-pidfile="/run/cc-switch-server.pid"
+pidfile="/run/tokenswitch-client.pid"
 
 depend() {
   need net
@@ -135,13 +135,13 @@ EOF
   install -m 0755 "${service_tmp}" "${service_file}" \
     || { rm -f "${service_tmp}"; ERROR "Unable to install OpenRC service"; }
   rm -f "${service_tmp}"
-  rc-update del cc-switch-server default >/dev/null 2>&1 || true
-  rc-service cc-switch-server start || ERROR "Unable to start cc-switch-server OpenRC service"
+  rc-update del tokenswitch-client default >/dev/null 2>&1 || true
+  rc-service tokenswitch-client start || ERROR "Unable to start tokenswitch-client OpenRC service"
   SERVICE_MANAGER="openrc"
   return 0
 }
 
-start_cc_switch_server() {
+start_tokenswitch_client() {
   SERVICE_MANAGER="nohup"
   if install_systemd_service; then
     return 0
@@ -156,7 +156,7 @@ start_cc_switch_server() {
 main() {
 
 # check location
-if [ -n "${CC_SWITCH_SERVER_PREPARED_BINARY:-}" ]; then
+if [ -n "${TOKENSWITCH_CLIENT_PREPARED_BINARY:-}" ]; then
   countryCode="Prepared"
 else
   countryCode=$(check_if_in_china)
@@ -167,29 +167,29 @@ INFO "Location: ${countryCode}"
 # environment
 case "$(uname -m)" in
   x86_64|amd64)
-    asset="cc-switch-server-linux-amd64"
+    asset="tokenswitch-client-linux-amd64"
     ;;
   aarch64|arm64)
-    asset="cc-switch-server-linux-arm64"
+    asset="tokenswitch-client-linux-arm64"
     ;;
   *)
     ERROR "Unsupported CPU architecture: $(uname -m). Supported: x86_64/amd64 and aarch64/arm64."
     ;;
 esac
-releaseBase="https://github.com/Xiechengqi/cc-switch-server/releases/download/${SERVER_RELEASE}"
+releaseBase="https://github.com/Xiechengqi/tokenswitch-client/releases/download/${SERVER_RELEASE}"
 downloadUrl="${releaseBase}/${asset}"
 checksumUrl="${releaseBase}/${asset}.sha256"
 if [ "${countryCode}" = "China" ]; then
   downloadUrl="${GITHUB_PROXY}/${downloadUrl}"
   checksumUrl="${GITHUB_PROXY}/${checksumUrl}"
 fi
-binary="cc-switch-server"
+binary="tokenswitch-client"
 
 # check process (exact name; avoid matching this script's own argv/cmdline)
 if { command -v pgrep >/dev/null 2>&1 && pgrep -x "${binary}" >/dev/null 2>&1; } \
   || { command -v pidof >/dev/null 2>&1 && pidof "${binary}" >/dev/null 2>&1; }
 then
-[ -z "${CC_SWITCH_SERVER_PREPARED_BINARY:-}" ] || ERROR "cc-switch-server is already running; allocation must be rechecked"
+[ -z "${TOKENSWITCH_CLIENT_PREPARED_BINARY:-}" ] || ERROR "tokenswitch-client is already running; allocation must be rechecked"
 YELLOW "${binary} is running, exit installing ..."
 command -v pgrep >/dev/null 2>&1 && pgrep -ax "${binary}" 2>/dev/null || ps -ef | grep "[c]c-switch-server" || true
 exit 0
@@ -229,28 +229,28 @@ fi
 mkdir -p /usr/local/bin
 
 # Download and verify a staged binary before replacing the installed file.
-command -v sha256sum >/dev/null 2>&1 || ERROR "sha256sum is required to verify cc-switch-server"
+command -v sha256sum >/dev/null 2>&1 || ERROR "sha256sum is required to verify tokenswitch-client"
 download_dir=$(mktemp -d) || ERROR "Unable to create download temporary directory"
 cleanup_download() {
   rm -rf "${download_dir}"
 }
 trap cleanup_download EXIT
-if [ -n "${CC_SWITCH_SERVER_PREPARED_BINARY:-}" ]; then
-  [ -f "${CC_SWITCH_SERVER_PREPARED_BINARY}" ] && [ ! -L "${CC_SWITCH_SERVER_PREPARED_BINARY}" ] \
-    || ERROR "Prepared cc-switch-server binary is missing"
-  expected_checksum="${CC_SWITCH_SERVER_EXPECTED_SHA256:-}"
+if [ -n "${TOKENSWITCH_CLIENT_PREPARED_BINARY:-}" ]; then
+  [ -f "${TOKENSWITCH_CLIENT_PREPARED_BINARY}" ] && [ ! -L "${TOKENSWITCH_CLIENT_PREPARED_BINARY}" ] \
+    || ERROR "Prepared tokenswitch-client binary is missing"
+  expected_checksum="${TOKENSWITCH_CLIENT_EXPECTED_SHA256:-}"
   printf '%s\n' "${expected_checksum}" | grep -E '^[0-9a-f]{64}$' >/dev/null \
     || ERROR "Prepared binary requires an expected checksum"
-  printf '%s\n' "${CC_SWITCH_SERVER_EXPECTED_COMMIT:-}" | grep -E '^[0-9a-f]{40}$' >/dev/null \
+  printf '%s\n' "${TOKENSWITCH_CLIENT_EXPECTED_COMMIT:-}" | grep -E '^[0-9a-f]{40}$' >/dev/null \
     || ERROR "Prepared binary requires a complete expected commit"
-  cp "${CC_SWITCH_SERVER_PREPARED_BINARY}" "${download_dir}/${asset}" \
+  cp "${TOKENSWITCH_CLIENT_PREPARED_BINARY}" "${download_dir}/${asset}" \
     || ERROR "Unable to stage prepared binary"
 else
-INFO "Downloading cc-switch-server release ${SERVER_RELEASE} (${asset})"
+INFO "Downloading tokenswitch-client release ${SERVER_RELEASE} (${asset})"
 curl --fail --show-error --silent --location "${downloadUrl}" -o "${download_dir}/${asset}" \
-  || ERROR "Unable to download cc-switch-server release ${SERVER_RELEASE}"
+  || ERROR "Unable to download tokenswitch-client release ${SERVER_RELEASE}"
 curl --fail --show-error --silent --location "${checksumUrl}" -o "${download_dir}/${asset}.sha256" \
-  || ERROR "Unable to download checksum for cc-switch-server release ${SERVER_RELEASE}"
+  || ERROR "Unable to download checksum for tokenswitch-client release ${SERVER_RELEASE}"
 expected_checksum=$(awk '
   NF { checksum=tolower($1); lines++ }
   END {
@@ -258,29 +258,29 @@ expected_checksum=$(awk '
     print checksum
   }
 ' "${download_dir}/${asset}.sha256") \
-  || ERROR "cc-switch-server checksum file must contain exactly one digest"
+  || ERROR "tokenswitch-client checksum file must contain exactly one digest"
 printf '%s\n' "${expected_checksum}" | grep -E '^[0-9a-f]{64}$' >/dev/null \
-  || ERROR "cc-switch-server checksum file contains an invalid digest"
+  || ERROR "tokenswitch-client checksum file contains an invalid digest"
 fi
 actual_checksum_output=$(sha256sum "${download_dir}/${asset}") \
-  || ERROR "Unable to calculate cc-switch-server checksum"
+  || ERROR "Unable to calculate tokenswitch-client checksum"
 actual_checksum=$(printf '%s\n' "${actual_checksum_output}" | awk '{print tolower($1)}')
 [ "${actual_checksum}" = "${expected_checksum}" ] \
-  || ERROR "cc-switch-server checksum verification failed"
-chmod +x "${download_dir}/${asset}" || ERROR "Unable to mark staged cc-switch-server executable"
+  || ERROR "tokenswitch-client checksum verification failed"
+chmod +x "${download_dir}/${asset}" || ERROR "Unable to mark staged tokenswitch-client executable"
 "${download_dir}/${asset}" -V >/dev/null \
-  || ERROR "Staged cc-switch-server binary failed its version sanity check"
+  || ERROR "Staged tokenswitch-client binary failed its version sanity check"
 
-if [ "${SERVER_RELEASE}" != "latest" ] || [ -n "${CC_SWITCH_SERVER_EXPECTED_COMMIT:-}" ]; then
+if [ "${SERVER_RELEASE}" != "latest" ] || [ -n "${TOKENSWITCH_CLIENT_EXPECTED_COMMIT:-}" ]; then
   version_json=$("${download_dir}/${asset}" version --json 2>/dev/null) \
-    || ERROR "Unable to read staged cc-switch-server build metadata"
+    || ERROR "Unable to read staged tokenswitch-client build metadata"
   actual_name=$(printf '%s\n' "${version_json}" | awk -F '"' '/^[[:space:]]*"name"[[:space:]]*:/ { value=$4; count++ } END { if(count!=1) exit 1; print value }') \
     || ERROR "Staged binary has no unique product name"
-  [ "${actual_name}" = "cc-switch-server" ] || ERROR "Staged binary is not cc-switch-server"
+  [ "${actual_name}" = "tokenswitch-client" ] || ERROR "Staged binary is not tokenswitch-client"
   actual_target=$(printf '%s\n' "${version_json}" | awk -F '"' '/^[[:space:]]*"target"[[:space:]]*:/ { value=$4; count++ } END { if(count!=1) exit 1; print value }') \
     || ERROR "Staged binary has no unique build target"
   case "${asset}:${actual_target}" in
-    cc-switch-server-linux-amd64:x86_64-*linux*|cc-switch-server-linux-arm64:aarch64-*linux*) ;;
+    tokenswitch-client-linux-amd64:x86_64-*linux*|tokenswitch-client-linux-arm64:aarch64-*linux*) ;;
     *) ERROR "Staged binary target does not match the Host architecture" ;;
   esac
   actual_commit=$(printf '%s\n' "${version_json}" | awk -F '"' '
@@ -292,20 +292,20 @@ if [ "${SERVER_RELEASE}" != "latest" ] || [ -n "${CC_SWITCH_SERVER_EXPECTED_COMM
       if (matches != 1) exit 1
       print commit
     }
-  ') || ERROR "Staged cc-switch-server build metadata has no unique commitId"
+  ') || ERROR "Staged tokenswitch-client build metadata has no unique commitId"
   printf '%s\n' "${actual_commit}" | grep -E '^[0-9a-f]{7,40}$' >/dev/null \
-    || ERROR "Staged cc-switch-server build metadata contains an invalid commitId"
-  expected_commit="${CC_SWITCH_SERVER_EXPECTED_COMMIT:-${SERVER_RELEASE}}"
+    || ERROR "Staged tokenswitch-client build metadata contains an invalid commitId"
+  expected_commit="${TOKENSWITCH_CLIENT_EXPECTED_COMMIT:-${SERVER_RELEASE}}"
   case "${actual_commit}" in
     "${expected_commit}"*) ;;
-    *) ERROR "Staged cc-switch-server commit (${actual_commit:-unknown}) does not match release ${SERVER_RELEASE}" ;;
+    *) ERROR "Staged tokenswitch-client commit (${actual_commit:-unknown}) does not match release ${SERVER_RELEASE}" ;;
   esac
 fi
 
-installed_stage=$(mktemp "/usr/local/bin/.cc-switch-server.XXXXXX") || ERROR "Unable to stage installed binary"
+installed_stage=$(mktemp "/usr/local/bin/.tokenswitch-client.XXXXXX") || ERROR "Unable to stage installed binary"
 install -m 0755 "${download_dir}/${asset}" "${installed_stage}" \
   && mv -f "${installed_stage}" "/usr/local/bin/${binary}" \
-  || { rm -f "${installed_stage}"; ERROR "Unable to install cc-switch-server"; }
+  || { rm -f "${installed_stage}"; ERROR "Unable to install tokenswitch-client"; }
 cleanup_download
 trap - EXIT
 EXEC "${binary} -V" && ${binary} -V
@@ -316,25 +316,25 @@ INFO "Client Web Password: configured"
 INFO "Client Register To Router: ${ROUTER}"
 [ ".${CLIENT_SUBDOMAIN}" != "." ] && INFO "Client Subdomain: ${CLIENT_SUBDOMAIN}"
 [ "${DISABLE_WEB_TERMINAL}" -eq 1 ] && INFO "Web Terminal: disabled"
-if [ -z "${CC_SWITCH_SERVER_PREPARED_BINARY:-}" ]; then
+if [ -z "${TOKENSWITCH_CLIENT_PREPARED_BINARY:-}" ]; then
   YELLOW "Starting the installation in 3 seconds ..." && EXEC "sleep 3"
 fi
 
-cd $HOME &> /dev/null && ls .cc-switch-server &> /dev/null && INFO "Backup old local data ..." && EXEC "mv -v .cc-switch-server .cc-switch-server.bak.$(date +%s)"
+cd $HOME &> /dev/null && ls .tokenswitch-client &> /dev/null && INFO "Backup old local data ..." && EXEC "mv -v .tokenswitch-client .tokenswitch-client.bak.$(date +%s)"
 INIT_ARGS=(init --router-url "${ROUTER}" --owner-email "${OWNER}")
 [ ".${CLIENT_SUBDOMAIN}" != "." ] && INIT_ARGS+=(--client-subdomain "${CLIENT_SUBDOMAIN}")
 if [ "${PASSWORD_STDIN}" -eq 1 ]; then
   printf '%s\n' "${PASSWORD}" | /usr/local/bin/${binary} "${INIT_ARGS[@]}" --password-stdin \
-    || ERROR "cc-switch-server init failed"
+    || ERROR "tokenswitch-client init failed"
 else
   /usr/local/bin/${binary} "${INIT_ARGS[@]}" --password "${PASSWORD}" \
-    || ERROR "cc-switch-server init failed"
+    || ERROR "tokenswitch-client init failed"
 fi
 unset PASSWORD PASSWORD_ARG
 [ "${DISABLE_WEB_TERMINAL}" -eq 1 ] && disable_web_terminal
-start_cc_switch_server
+start_tokenswitch_client
 INFO "Client process manager: ${SERVICE_MANAGER} (manual restart policy)"
-SUBDOMAIN=$(grep tunnelSubdomain $HOME/.cc-switch-server/server.json  | awk -F '"' '{print $(NF-1)}')
+SUBDOMAIN=$(grep tunnelSubdomain $HOME/.tokenswitch-client/server.json  | awk -F '"' '{print $(NF-1)}')
 SUBDOMAIN_URL=$(echo ${ROUTER} | sed "s/:\/\//:\/\/${SUBDOMAIN}\./")
 
 # info

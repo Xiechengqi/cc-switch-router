@@ -1,7 +1,7 @@
 export const MARKET_CURRENCY = "USD" as const;
 export const USD_CNY_RATE_SCALE = 1_000_000;
 export const DEFAULT_USD_CNY_RATE_MICROS = 7 * USD_CNY_RATE_SCALE;
-export const DISPLAY_CURRENCY_STORAGE_KEY = "cc_switch_router_display_currency_v1";
+export const DISPLAY_CURRENCY_STORAGE_KEY = "tokenswitch_router_display_currency_v1";
 export type DisplayCurrency = "USD" | "CNY";
 
 // Set only by the client LocaleProvider after hydration. Server rendering always

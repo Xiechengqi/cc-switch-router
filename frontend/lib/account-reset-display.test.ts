@@ -35,7 +35,7 @@ test("an account cycle error reads as copy whatever shape carries its code", () 
   assert.equal(accountResetErrorText(new Error("ACCOUNT_RESET_NOT_READY"), t), "copy:dashboard.userLimit.accountReset.reason.ACCOUNT_RESET_NOT_READY");
   assert.equal(accountResetErrorText(new Error("history_incomplete"), t), "copy:dashboard.userLimit.accountReset.reason.history_incomplete");
   // "CODE: detail" from the preview endpoint.
-  assert.equal(accountResetErrorText(new Error("ACCOUNT_RESET_UNSUPPORTED: upgrade cc-switch-server"), t),
+  assert.equal(accountResetErrorText(new Error("ACCOUNT_RESET_UNSUPPORTED: upgrade tokenswitch-client"), t),
     "copy:dashboard.userLimit.accountReset.reason.ACCOUNT_RESET_UNSUPPORTED");
   // An ApiError keeps the code apart from an English sentence.
   const apiError = Object.assign(new Error("Share changed; reload and preview again"), { code: "QUOTA_CYCLE_CONFLICT" });

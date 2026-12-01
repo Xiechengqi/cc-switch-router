@@ -16,8 +16,10 @@ pub(crate) struct TestDirectory(PathBuf);
 
 impl TestDirectory {
     fn new() -> Result<Self, AppError> {
-        let path =
-            std::env::temp_dir().join(format!("cc-switch-router-test-db-{}", uuid::Uuid::new_v4()));
+        let path = std::env::temp_dir().join(format!(
+            "tokenswitch-router-test-db-{}",
+            uuid::Uuid::new_v4()
+        ));
         fs::create_dir(&path).map_err(io_error)?;
         Ok(Self(path))
     }

@@ -31,7 +31,7 @@
 cargo run
 
 # 要测试匿名/权限行为,必须显式关闭
-CC_SWITCH_ROUTER_DEV_AUTH_BYPASS=0 cargo run
+TOKENSWITCH_ROUTER_DEV_AUTH_BYPASS=0 cargo run
 ```
 
 > **务必注意**:`dev_auth_bypass_enabled()` 在 `#[cfg(debug_assertions)]` 下**未设置即为 true**(`src/api.rs:4514`)。也就是说 debug 构建默认是登录态。所有"未登录应该看到什么"的用例,不关掉旁路就是无效测试。
@@ -39,7 +39,7 @@ CC_SWITCH_ROUTER_DEV_AUTH_BYPASS=0 cargo run
 ### 1.2 前端
 
 ```bash
-cd frontend && npm run dev     # /v1/* 代理到 CC_SWITCH_ROUTER_DEV_API_TARGET(默认 127.0.0.1:8787)
+cd frontend && npm run dev     # /v1/* 代理到 TOKENSWITCH_ROUTER_DEV_API_TARGET(默认 127.0.0.1:8787)
 ```
 
 ### 1.3 角色切换
@@ -47,11 +47,11 @@ cd frontend && npm run dev     # /v1/* 代理到 CC_SWITCH_ROUTER_DEV_API_TARGET
 | 角色 | 怎么获得 |
 |---|---|
 | 匿名访客 | `DEV_AUTH_BYPASS=0` 且不登录 |
-| 普通登录用户 | 邮箱验证码登录,或 `CC_SWITCH_ROUTER_DEV_AUTH_EMAIL=user@test` |
+| 普通登录用户 | 邮箱验证码登录,或 `TOKENSWITCH_ROUTER_DEV_AUTH_EMAIL=user@test` |
 | 供给方 Provider | 该账号已验证，已从「我的挂售」或 Clients 卡片上架自己的 Client |
 | 租客 Renter | 该邮箱租用中有 Client |
-| 管理员 Admin | 邮箱在 `CC_SWITCH_ROUTER_ADMIN_EMAILS` 中 |
-| 官方供给方 | 邮箱 = `CC_SWITCH_ROUTER_OWNER_EMAIL` |
+| 管理员 Admin | 邮箱在 `TOKENSWITCH_ROUTER_ADMIN_EMAILS` 中 |
+| 官方供给方 | 邮箱 = `TOKENSWITCH_ROUTER_OWNER_EMAIL` |
 
 同一账号可以上架自己的 Client、租用他人的 Client，也可免费自租支持自租的设备。账户页按买家和卖家分别查询租约（Q-02、H-40、R-12）。
 
@@ -87,9 +87,9 @@ cd frontend && npm run dev     # /v1/* 代理到 CC_SWITCH_ROUTER_DEV_API_TARGET
 
 ```js
 // DevTools Console
-Object.keys(localStorage).filter(k => k.startsWith('cc-switch') || k.startsWith('cc_switch')).forEach(k => localStorage.removeItem(k));
-sessionStorage.removeItem('cc_switch_router_web_terminal_windows_v1');
-Object.keys(sessionStorage).filter(k => k.startsWith('cc_switch_router_client_upgrade_')).forEach(k => sessionStorage.removeItem(k));
+Object.keys(localStorage).filter(k => k.startsWith('tokenswitch') || k.startsWith('tokenswitch')).forEach(k => localStorage.removeItem(k));
+sessionStorage.removeItem('tokenswitch_router_web_terminal_windows_v1');
+Object.keys(sessionStorage).filter(k => k.startsWith('tokenswitch_router_client_upgrade_')).forEach(k => sessionStorage.removeItem(k));
 location.reload();
 ```
 
@@ -97,15 +97,15 @@ location.reload();
 
 | 域 | 键 |
 |---|---|
-| 认证 | `cc_switch_router_auth_v2` |
-| 语言 | `cc_switch_router_locale_v1` |
+| 认证 | `tokenswitch_router_auth_v2` |
+| 语言 | `tokenswitch_router_locale_v1` |
 | 公告 | `..._announcement_dismiss_today_v1`, `..._dismiss_permanent_v1` |
 | Clients 页 | `..._client_status_v1`, `..._client_sort_v1`, `..._client_expanded_v2`, `..._client_regions_v2`, `..._client_region_v1` |
 | 旧 `/markets` 兼容路径 | 无 active localStorage；只验证跳转不残留旧筛选状态 |
 | 窗口 | `..._console_windows_v1/v2`（sessionStorage） |
-| Share 页 | `cc_switch_share_api_email_v1`, `cc_switch_share_api_token_v1` |
-| Client 升级 | `cc_switch_router_client_upgrade_v3:<installationId>`（sessionStorage；只存 starting/recovering/running。旧 `v2` 失败闩读取后丢弃） |
-| 其他 | `..._chat_anon_visits_v1`, `..._map_request_ticker_expanded_v1`, `cc-switch-router-client-upgrade-state` |
+| Share 页 | `tokenswitch_share_api_email_v1`, `tokenswitch_share_api_token_v1` |
+| Client 升级 | `tokenswitch_router_client_upgrade_v3:<installationId>`（sessionStorage；只存 starting/recovering/running。旧 `v2` 失败闩读取后丢弃） |
+| 其他 | `..._chat_anon_visits_v1`, `..._map_request_ticker_expanded_v1`, `tokenswitch-router-client-upgrade-state` |
 
 
 ---
@@ -136,7 +136,7 @@ location.reload();
 | A-18 | 承 A-16 | 点「不再提示」 | 关闭;刷新不再弹 |
 | A-19 | 承 A-16 | 点弹窗 X | 关闭但**不写忽略状态**,刷新后仍弹 |
 | A-20 | 任意 | 逐个点导航 tab，并访问旧书签 `/markets` | 导航只出现 Clients / Share Market / Client Market / Account；旧 `/markets` 安全跳转到 `/share-market`，不出现旧 registry 控件 |
-| A-21 | 清空 `cc_switch_router_auth_v2`;拦截 Network | 同一标签页同时触发 AuthProvider 初始化和发送验证码 | `/v1/auth/devices/register` 只发送 1 次;后续 request-code 与 localStorage 使用同一 `authDeviceId` |
+| A-21 | 清空 `tokenswitch_router_auth_v2`;拦截 Network | 同一标签页同时触发 AuthProvider 初始化和发送验证码 | `/v1/auth/devices/register` 只发送 1 次;后续 request-code 与 localStorage 使用同一 `authDeviceId` |
 | A-22 | 清空认证 localStorage;浏览器支持 Web Locks | 同时打开两个 Dashboard 标签页 | 两页最终持有相同完整 auth device 身份;总计只注册 1 个 auth device;任一页发码后均不覆盖身份 |
 | A-23 | 承 A-02;拦截 verify-code | 快速输入或粘贴完整 6 位验证码 | 只发送 1 次 verify-code;body 使用最新 6 位值和 request-code 时的 `authDeviceId` |
 | A-24 | 两个独立浏览器 profile/设备,同一邮箱 | 设备 A 请求验证码;设备 B 随后请求验证码;分别输入各自邮件中的验证码 | 两个 challenge 均有效;设备 B 的请求不使设备 A 报 `expired or not found` |
@@ -663,7 +663,7 @@ Clients 页的控制台和 Web Terminal 使用同一个窗口管理器和停靠�
 | D-08b | 承 D-08a，Client 仍报同一 commit | 不刷新，观察按钮 | 保持「重试升级」；`updateAvailable=false` 且隧道在线也不得自行消失 |
 | D-08c | 承 D-08a | 刷新同一标签 | 无 running task 时回到普通「升级」，不得从 sessionStorage 恢复「重试升级」 |
 | D-08d | 承 D-08a 后，机器已换成不同 commit 且隧道在线 | 等 Dashboard 刷新 | 同 tab 静默回到普通「升级」，不再 toast 成功 |
-| D-09 | 承 D-08 | 升级中刷新页面 | 进行中状态从 `cc_switch_router_client_upgrade_v3:` 恢复 |
+| D-09 | 承 D-08 | 升级中刷新页面 | 进行中状态从 `tokenswitch_router_client_upgrade_v3:` 恢复 |
 | D-09a | Client 在线，升级状态查询超时或失败 | 观察按钮并点「重试升级」 | 自动查询继续；按钮可操作，确认后重发请求；Client 原任务仍运行时继续跟踪同一 taskId，不重复启动 |
 | D-09b | 承 D-09a | 确认重试时让旧查询返回 | 旧查询结果不覆盖新请求；请求发送期间按钮及确认项锁定，连续确认只发送一次请求 |
 | D-09c | 状态不可达，Client 已切到不同有效 commit 且隧道在线 | 等 Dashboard 刷新 | 静默清除旧状态并恢复普通「升级」；相同 commit、无效 commit、离线、已确认进行中或熔断状态不据此解除 |

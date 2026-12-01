@@ -2303,7 +2303,7 @@ mod tests {
     fn test_store(label: &str) -> AlertStore {
         crate::db::initialize_sqlite_runtime().expect("initialize SQLite test runtime");
         AlertStore::new(std::env::temp_dir().join(format!(
-            "cc-switch-router-alert-{label}-{}.db",
+            "tokenswitch-router-alert-{label}-{}.db",
             Uuid::new_v4()
         )))
     }

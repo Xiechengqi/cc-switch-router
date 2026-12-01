@@ -6,17 +6,17 @@ Router 原生调用 Bark Server 的 `POST /push` JSON 协议，不依赖 `/data/
 
 在“管理员 → Settings → 通知 → Bark”的用户通知分组中设置：
 
-- `CC_SWITCH_ROUTER_BARK_SERVER_URL`：允许用户绑定的唯一 Bark Server。远端必须为 HTTPS；只有 `localhost` 或 loopback IP 可使用 HTTP。
-- `CC_SWITCH_ROUTER_BARK_CREDENTIAL_MASTER_KEY`：独立的 32 字节随机密钥，以 64 位十六进制或标准 base64 表示。不要复用数据库、Binance 或其他业务密钥。
-- `CC_SWITCH_ROUTER_BARK_CREDENTIAL_KEY_VERSION`：从 1 开始的版本号。
+- `TOKENSWITCH_ROUTER_BARK_SERVER_URL`：允许用户绑定的唯一 Bark Server。远端必须为 HTTPS；只有 `localhost` 或 loopback IP 可使用 HTTP。
+- `TOKENSWITCH_ROUTER_BARK_CREDENTIAL_MASTER_KEY`：独立的 32 字节随机密钥，以 64 位十六进制或标准 base64 表示。不要复用数据库、Binance 或其他业务密钥。
+- `TOKENSWITCH_ROUTER_BARK_CREDENTIAL_KEY_VERSION`：从 1 开始的版本号。
 - 两个 hourly limit：分别限制单用户和全局 Bark 投递，单用户值不得超过全局值。
-- 最后启用 `CC_SWITCH_ROUTER_BARK_ENABLED`。
+- 最后启用 `TOKENSWITCH_ROUTER_BARK_ENABLED`。
 
 主密钥和版本是启动期安全边界。保存后 Settings 会显示待重启；完成受控重启之前，账户页不会允许绑定。密钥或版本轮换后现有密文无法使用，用户必须重新绑定。应先保留旧数据库备份，再通知用户重绑；不要在日志或工单中粘贴主密钥、完整 Push URL 或 Device Key。
 
 ### 待重启期间的行为
 
-只要 Settings 中保存的主密钥或版本与当前进程启动时加载的值不同，Router 就会把用户 Bark 标记为“配置待重启”，即使 `CC_SWITCH_ROUTER_BARK_ENABLED=true` 也不会混用新旧配置：
+只要 Settings 中保存的主密钥或版本与当前进程启动时加载的值不同，Router 就会把用户 Bark 标记为“配置待重启”，即使 `TOKENSWITCH_ROUTER_BARK_ENABLED=true` 也不会混用新旧配置：
 
 - 账户 API 返回 Bark `available=false`；新绑定、重新绑定、选中 Bark 和管理员用户渠道测试都会被拒绝。
 - 尚未真正开始 HTTP 请求的 Bark `pending`、`retry`、`blocked_config` 和已保留投递会被取消，关联事件释放后按当前可用渠道重新聚合，通常回退到 Email。已经记录为 `started` 的请求允许完成，避免重复投递。

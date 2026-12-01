@@ -7,7 +7,7 @@ import {
   type AuthState,
 } from "./auth";
 
-const key = "cc_switch_router_auth_v2";
+const key = "tokenswitch_router_auth_v2";
 const initial: AuthState = {
   loginEpoch: "original-login",
   email: "original@example.test",

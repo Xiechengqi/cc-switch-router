@@ -14,14 +14,14 @@ fn main() {
     println!("cargo:rerun-if-changed=frontend/out");
     println!("cargo:rerun-if-changed=pricing/model-prices.json");
     println!("cargo:rerun-if-changed=install-client.sh");
-    println!("cargo:rerun-if-env-changed=CC_SWITCH_ROUTER_BUILD_COMMIT");
+    println!("cargo:rerun-if-env-changed=TOKENSWITCH_ROUTER_BUILD_COMMIT");
 
-    let commit = std::env::var("CC_SWITCH_ROUTER_BUILD_COMMIT")
+    let commit = std::env::var("TOKENSWITCH_ROUTER_BUILD_COMMIT")
         .ok()
         .map(|value| {
             assert!(
                 value.len() == 40 && value.bytes().all(|byte| byte.is_ascii_hexdigit()),
-                "CC_SWITCH_ROUTER_BUILD_COMMIT must be a full Git commit SHA"
+                "TOKENSWITCH_ROUTER_BUILD_COMMIT must be a full Git commit SHA"
             );
             value[..7].to_ascii_lowercase()
         })

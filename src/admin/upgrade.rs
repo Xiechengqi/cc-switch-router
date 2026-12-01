@@ -483,11 +483,11 @@ fn journal_unavailable_error() -> AppError {
 }
 
 fn staging_path(task_id: &str) -> PathBuf {
-    Path::new(BINARY_INSTALL_PATH).with_file_name(format!("cc-switch-router.upgrade-{task_id}"))
+    Path::new(BINARY_INSTALL_PATH).with_file_name(format!("tokenswitch-router.upgrade-{task_id}"))
 }
 
 fn backup_staging_path(task_id: &str) -> PathBuf {
-    Path::new(BINARY_INSTALL_PATH).with_file_name(format!("cc-switch-router.backup-{task_id}"))
+    Path::new(BINARY_INSTALL_PATH).with_file_name(format!("tokenswitch-router.backup-{task_id}"))
 }
 
 struct StagingFile(PathBuf);
@@ -1013,7 +1013,7 @@ pub async fn rollback_to_previous_binary() -> Result<RollbackResponse, AppError>
     sanity_exec(bak, false).await?;
 
     let rollback_tmp = target.with_file_name(format!(
-        "cc-switch-router.rollback-current-{}",
+        "tokenswitch-router.rollback-current-{}",
         Uuid::new_v4()
     ));
     if target.exists() {

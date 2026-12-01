@@ -49,7 +49,7 @@ export function useRouterUpgrade(enabled: boolean, accountId: string, accountEma
 
   React.useEffect(() => {
     const changed = () => updateAuthScope();
-    const stored = (event: StorageEvent) => { if (event.key === "cc_switch_router_auth_v2" || event.key === null) changed(); };
+    const stored = (event: StorageEvent) => { if (event.key === "tokenswitch_router_auth_v2" || event.key === null) changed(); };
     window.addEventListener("router-auth-changed", changed);
     window.addEventListener("storage", stored);
     return () => {

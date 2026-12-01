@@ -60,7 +60,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
     window.addEventListener("router-auth-changed", handler);
     const storageHandler = (event: StorageEvent) => {
-      if (event.key === "cc_switch_router_auth_v2") handler();
+      if (event.key === "tokenswitch_router_auth_v2") handler();
     };
     window.addEventListener("storage", storageHandler);
     return () => {

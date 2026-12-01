@@ -1,6 +1,6 @@
 export const walletPolicyMessagesEn = {
   "marketTrial.title": "Market trial rules",
-  "marketTrial.upgradeRequired": "This Share needs an updated cc-switch-server for one-time trials. Ask its owner to upgrade before renting.",
+  "marketTrial.upgradeRequired": "This Share needs an updated tokenswitch-client for one-time trials. Ask its owner to upgrade before renting.",
   "marketTrial.help": "Defaults for new offers and quotes. Listing owners can override either value; existing quotes and rentals keep their terms.",
   "marketTrial.shareHours": "Default Share trial (hours)",
   "marketTrial.shareTokens": "Default Share trial Tokens (M)",
@@ -112,7 +112,7 @@ export const walletPolicyMessagesZh: Record<
   string
 > = {
   "marketTrial.title": "市场试用规则",
-  "marketTrial.upgradeRequired": "此 Share 需要新版 cc-switch-server 才能安全提供一次性试用，请联系供应商升级后再租用。",
+  "marketTrial.upgradeRequired": "此 Share 需要新版 tokenswitch-client 才能安全提供一次性试用，请联系供应商升级后再租用。",
   "marketTrial.help": "仅用于新报价。车位或 Host 所有者可分别覆盖默认值，已有报价和租用保持原条款。",
   "marketTrial.shareHours": "Share 默认试用时长（小时）",
   "marketTrial.shareTokens": "Share 默认试用 Token（M）",

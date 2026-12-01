@@ -159,7 +159,7 @@ fn escape_html(value: &str) -> String {
 
 pub async fn run_client_chat_email_service(store: AppStore, config: Config) -> anyhow::Result<()> {
     let http = reqwest::Client::builder()
-        .user_agent("cc-switch-router/0.1 client-chat")
+        .user_agent("tokenswitch-router/0.1 client-chat")
         .connect_timeout(StdDuration::from_secs(10))
         .timeout(StdDuration::from_secs(20))
         .build()?;

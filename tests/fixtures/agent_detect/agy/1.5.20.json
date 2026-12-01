@@ -180,7 +180,7 @@
         "antigravity/cli/1.5.20 (aidev_client; os_type=linux; arch=amd64; auth_method=gateway)"
       ],
       [
-        "x-cc-switch-agent",
+        "x-tokenswitch-agent",
         "agy"
       ]
     ],

@@ -3415,7 +3415,7 @@ fn record_service_evidence_tx(
 const SUSPENSION_WARNING_DAYS: i64 = 5;
 
 fn suspension_terminate_days() -> i64 {
-    std::env::var("CC_SWITCH_ROUTER_MARKET_SUSPENDED_TERMINATE_DAYS")
+    std::env::var("TOKENSWITCH_ROUTER_MARKET_SUSPENDED_TERMINATE_DAYS")
         .ok()
         .and_then(|value| value.trim().parse::<i64>().ok())
         .filter(|days| (1..=90).contains(days))

@@ -37,7 +37,7 @@ const REQUEST_TICKER_MAX_HEIGHT_PX =
   REQUEST_TICKER_PANEL_PAD_PX
   + REQUEST_TICKER_VISIBLE_ROWS * REQUEST_TICKER_ROW_HEIGHT_PX
   + (REQUEST_TICKER_VISIBLE_ROWS - 1) * REQUEST_TICKER_ROW_GAP_PX;
-const MAP_REQUEST_TICKER_EXPANDED_KEY = "cc_switch_router_map_request_ticker_expanded_v1";
+const MAP_REQUEST_TICKER_EXPANDED_KEY = "tokenswitch_router_map_request_ticker_expanded_v1";
 
 function projectLatLon(lat: number, lon: number): PlacedPoint {
   const x = ((lon + 180) / 360) * 100;

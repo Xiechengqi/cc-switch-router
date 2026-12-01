@@ -3,8 +3,8 @@
 import * as React from "react";
 import { usePersistentState } from "@/lib/use-persistent-state";
 
-const REGION_FILTER_STORAGE_KEY = "cc_switch_router_client_regions_v2";
-const LEGACY_REGION_FILTER_STORAGE_KEY = "cc_switch_router_client_region_v1";
+const REGION_FILTER_STORAGE_KEY = "tokenswitch_router_client_regions_v2";
+const LEGACY_REGION_FILTER_STORAGE_KEY = "tokenswitch_router_client_region_v1";
 
 type DashboardViewStateValue = {
   issuesOnly: boolean;

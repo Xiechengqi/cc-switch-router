@@ -1054,7 +1054,7 @@ export async function downloadRouterLog() {
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
   anchor.href = url;
-  anchor.download = "cc-switch-router.log";
+  anchor.download = "tokenswitch-router.log";
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();

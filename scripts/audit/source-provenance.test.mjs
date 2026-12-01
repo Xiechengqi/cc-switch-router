@@ -19,7 +19,7 @@ test("historical CC Switch repository references are rejected", () => {
   assert.deepEqual(
     repositoryBoundaryViolations(
       "workflow.yml",
-      "repository: Xiechengqi/cc-switch-router",
+      "repository: Xiechengqi/tokenswitch-router",
     ),
     [],
   );

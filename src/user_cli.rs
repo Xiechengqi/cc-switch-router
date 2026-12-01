@@ -297,7 +297,7 @@ fn parse(args: Vec<String>) -> Result<Options> {
     let mut args = args.into_iter();
     anyhow::ensure!(
         args.next().as_deref() == Some("password"),
-        "usage: cc-switch-router user password <set|status|result> --email EMAIL"
+        "usage: tokenswitch-router user password <set|status|result> --email EMAIL"
     );
     let action = args
         .next()
@@ -445,7 +445,7 @@ fn check_offline_target(config: &Config) -> Result<()> {
         (uid() == 0 || uid() == directory.uid()) && directory.uid() == database.uid(),
         "only root or the Router service user may manage passwords offline"
     );
-    let lock = config.data_dir.join("cc-switch-router.lock");
+    let lock = config.data_dir.join("tokenswitch-router.lock");
     match std::fs::symlink_metadata(lock) {
         Ok(meta) => anyhow::ensure!(
             meta.is_file() && !meta.file_type().is_symlink() && meta.uid() == directory.uid(),

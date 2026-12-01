@@ -459,7 +459,7 @@ pub(crate) fn require_capability_tx(conn: &Connection, share: &str) -> Result<()
     if version < i64::from(crate::models::SHARE_TRIAL_CONTRACT_VERSION) {
         return Err(AppError::coded_conflict(
             "share_market_trial_upgrade_required",
-            "upgrade cc-switch-server to support one-time market trials",
+            "upgrade tokenswitch-client to support one-time market trials",
             serde_json::json!({"requiredVersion": crate::models::SHARE_TRIAL_CONTRACT_VERSION,"currentVersion":version}),
         ));
     }

@@ -162,7 +162,7 @@ mod tests {
     use super::*;
 
     fn test_root(label: &str) -> PathBuf {
-        std::env::temp_dir().join(format!("cc-switch-router-{label}-{}", Uuid::new_v4()))
+        std::env::temp_dir().join(format!("tokenswitch-router-{label}-{}", Uuid::new_v4()))
     }
 
     #[test]

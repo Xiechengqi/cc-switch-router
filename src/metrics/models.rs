@@ -374,30 +374,30 @@ impl ServiceEvidence {
     /// displace a specific cause observed by another reporter for this request.
     pub fn failure_reason(&self) -> Option<&'static str> {
         Some(match self.failure_kind.as_deref()? {
-            "cc_switch_user_concurrency_limit_exceeded"
-            | "cc_switch_share_concurrency_limit_exceeded"
-            | "cc_switch_provider_account_concurrency_limit_exceeded"
-            | "cc_switch_image_concurrency_limit_exceeded"
-            | "cc_switch_free_share_ip_concurrency_limit_exceeded"
+            "tokenswitch_user_concurrency_limit_exceeded"
+            | "tokenswitch_share_concurrency_limit_exceeded"
+            | "tokenswitch_provider_account_concurrency_limit_exceeded"
+            | "tokenswitch_image_concurrency_limit_exceeded"
+            | "tokenswitch_free_share_ip_concurrency_limit_exceeded"
             | "quota_exceeded"
             | "user_quota_exceeded"
-            | "cc_switch_user_quota_exceeded"
+            | "tokenswitch_user_quota_exceeded"
             | "value_quota_exhausted"
             | "value_quota_busy"
             | "resource_policy_required"
-            | "cc_switch_user_identity_required" => "policy_rejected",
+            | "tokenswitch_user_identity_required" => "policy_rejected",
             "upstream_auth_rejected" | "upstream_auth_failed" => "upstream_auth",
             "upstream_rate_limit"
             | "upstream_rate_limited"
-            | "cc_switch_upstream_rate_limited"
+            | "tokenswitch_upstream_rate_limited"
             | "usage_limit_reached"
             | "credit_balance_exhausted" => "upstream_limit",
             "memory_capacity"
-            | "cc_switch_upstream_capacity_shed"
-            | "cc_switch_request_memory_exhausted" => "capacity",
+            | "tokenswitch_upstream_capacity_shed"
+            | "tokenswitch_request_memory_exhausted" => "capacity",
             "downstream_cancelled" | "client_cancelled" | "request_cancelled" => "cancelled",
-            "cc_switch_invalid_request" | "cc_switch_user_auth_failed" => "client_error",
-            "timeout" | "cc_switch_timeout" => "timeout",
+            "tokenswitch_invalid_request" | "tokenswitch_user_auth_failed" => "client_error",
+            "timeout" | "tokenswitch_timeout" => "timeout",
             "transport_error" => "transport_error",
             "protocol_error" => "protocol_error",
             _ => return None,

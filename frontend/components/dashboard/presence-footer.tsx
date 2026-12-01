@@ -30,7 +30,7 @@ export function PresenceFooter() {
       <span className="opacity-50">|</span>
       <span>{t("dashboard.emailSent24h")} <strong className="ml-1 text-foreground">{presence?.emailSent24h ?? 0}</strong></span>
       <span className="opacity-50">|</span>
-      <a href="https://github.com/Xiechengqi/cc-switch-router" target="_blank" rel="noopener noreferrer" className="hover:text-primary">GitHub</a>
+      <a href="https://github.com/Xiechengqi/tokenswitch-router" target="_blank" rel="noopener noreferrer" className="hover:text-primary">GitHub</a>
       {presence?.telegramUrl ? (
         <>
           <span className="opacity-50">|</span>

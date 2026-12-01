@@ -178,7 +178,7 @@ impl Fixture {
                 "codex",
                 "openai",
                 "server-test-model@low",
-                &format!("cc-switch-router-cycle:utc-{slot}"),
+                &format!("tokenswitch-router-cycle:utc-{slot}"),
                 slot,
             )
             .await
@@ -190,7 +190,7 @@ impl Fixture {
         let slot = self.start + offset * 1800;
         let claim = self.claim(offset).await;
         let mut result = health_result(status, slot + 10);
-        result.source = format!("cc-switch-router-cycle:utc-{slot}");
+        result.source = format!("tokenswitch-router-cycle:utc-{slot}");
         if status == "failed" {
             result.status_code = Some(429);
             result.reason_code = Some("upstream_rate_limited".into());
@@ -499,7 +499,7 @@ async fn canonical_health_ignores_runtime_success_overwrite_and_repairs_historic
                 last_checked_at: Some(checked_at),
                 recent_results: vec!["success".into(); 3],
                 status_code: Some(429),
-                source: Some(format!("cc-switch-router-cycle:utc-{}", checked_at - 10)),
+                source: Some(format!("tokenswitch-router-cycle:utc-{}", checked_at - 10)),
                 last_success_at: None,
                 last_failed_at: None,
                 error_message: None,
@@ -524,7 +524,7 @@ async fn canonical_health_ignores_runtime_success_overwrite_and_repairs_historic
         // Simulate the already-deployed bug. The new read projection must use
         // the immutable observation without rewriting the historical evidence.
         conn.execute(
-            "UPDATE share_model_health_checks SET status='success', source='cc-switch-scheduled'
+            "UPDATE share_model_health_checks SET status='success', source='tokenswitch-scheduled'
              WHERE checked_at=?1",
             params![checked_at],
         )
@@ -534,7 +534,7 @@ async fn canonical_health_ignores_runtime_success_overwrite_and_repairs_historic
         assert_eq!(checks[0].status_code, Some(429));
         assert_eq!(
             checks[0].source,
-            format!("cc-switch-router-cycle:utc-{}", checked_at - 10)
+            format!("tokenswitch-router-cycle:utc-{}", checked_at - 10)
         );
         let mut empty = snapshot.clone();
         empty.model_health = ShareModelHealthSummary::default();
@@ -612,7 +612,7 @@ async fn canonical_health_does_not_count_monitoring_gaps_or_pending_claims() {
     assert_eq!(status.state, "degraded");
     assert_eq!(status.recent_results, ["failed", "failed"]);
     let mut failure = health_result("failed", f.start + 5410);
-    failure.source = format!("cc-switch-router-cycle:utc-{}", f.start + 5400);
+    failure.source = format!("tokenswitch-router-cycle:utc-{}", f.start + 5400);
     f.store
         .finish_share_model_health_slot("health-share", f.start + 5400, &pending, failure)
         .await
@@ -638,7 +638,7 @@ async fn canonical_health_does_not_inherit_late_results_from_a_closed_epoch() {
         .unwrap()
         .health_fingerprint = "new-profile".into();
     let mut late = health_result("failed", f.start + 1810);
-    late.source = format!("cc-switch-router-cycle:utc-{}", f.start);
+    late.source = format!("tokenswitch-router-cycle:utc-{}", f.start);
     f.store
         .finish_share_model_health_slot("health-share", f.start, &old_claim, late)
         .await
@@ -652,7 +652,7 @@ async fn canonical_history_and_snapshot_guard_respect_permitted_pre_slot_clock_s
     let f = Fixture::new().await;
     let claim = f.claim(0).await;
     let mut result = health_result("failed", f.start - 120);
-    result.source = format!("cc-switch-router-cycle:utc-{}", f.start);
+    result.source = format!("tokenswitch-router-cycle:utc-{}", f.start);
     f.store
         .finish_share_model_health_slot("health-share", f.start, &claim, result)
         .await

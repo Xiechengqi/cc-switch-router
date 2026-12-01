@@ -75,7 +75,7 @@ export const modelHubAgentMessagesEn = {
   "modelHub.agent.capture.notice": "A Router admin is capturing request header traits to improve Agent detection. Credentials and request content are not included. Ends {time}.",
 
   "modelHub.agent.error.agentUnknownPath": "Unknown Agent in the path prefix. Use one of claude-code, codex, grok, agy, opencode or pi.",
-  "modelHub.agent.error.agentUnknownHeader": "Unknown Agent in the x-cc-switch-agent header. Use one of claude-code, codex, grok, agy, opencode or pi.",
+  "modelHub.agent.error.agentUnknownHeader": "Unknown Agent in the x-tokenswitch-agent header. Use one of claude-code, codex, grok, agy, opencode or pi.",
   "modelHub.agent.error.layerNotConfigured": "This Agent has its own rules for this protocol, but none of them match. The default rules are not used.",
   "modelHub.agent.error.agentInvalid": "The Router does not recognize the Agent “{agent}”. Reload and try again.",
   "modelHub.agent.error.layerLimit": "The {agent} layer can hold at most {limit} rules.",
@@ -156,7 +156,7 @@ export const modelHubAgentMessagesZh = {
   "modelHub.agent.capture.notice": "Router 管理员正在采集请求头特征，用于改进 Agent 识别，不包含凭据和请求内容，{time} 结束",
 
   "modelHub.agent.error.agentUnknownPath": "路径前缀中的 Agent 无法识别，请使用 claude-code、codex、grok、agy、opencode 或 pi。",
-  "modelHub.agent.error.agentUnknownHeader": "x-cc-switch-agent 请求头中的 Agent 无法识别，请使用 claude-code、codex、grok、agy、opencode 或 pi。",
+  "modelHub.agent.error.agentUnknownHeader": "x-tokenswitch-agent 请求头中的 Agent 无法识别，请使用 claude-code、codex、grok、agy、opencode 或 pi。",
   "modelHub.agent.error.layerNotConfigured": "该 Agent 在本层为此协议配置了规则，但没有匹配的规则（不会回退到默认通用）",
   "modelHub.agent.error.agentInvalid": "Router 不认识 Agent“{agent}”，请重新加载后再试。",
   "modelHub.agent.error.layerLimit": "{agent} 层最多 {limit} 条规则。",

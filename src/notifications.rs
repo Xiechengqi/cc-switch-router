@@ -987,7 +987,7 @@ fn frozen_bark_payload(batch: &ClientNotificationBatch) -> Option<FrozenBarkPayl
         && payload.body == batch.text
         && !payload.body.trim().is_empty()
         && payload.body.len() <= BARK_MAX_BODY_BYTES
-        && payload.group == "cc-switch-router"
+        && payload.group == "tokenswitch-router"
         && link_is_safe
         && payload.id == batch.idempotency_key
         && (1..=256).contains(&payload.id.len())
@@ -1168,15 +1168,15 @@ pub async fn run_client_notification_service(
     // same local address on Resend would unnecessarily constrain future
     // notification providers.
     let email_http = reqwest::Client::builder()
-        .user_agent("cc-switch-router/0.1 client-notifications-email")
+        .user_agent("tokenswitch-router/0.1 client-notifications-email")
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(20))
         .build()?;
     let telegram_http = crate::telegram::build_send_http_client(
-        "cc-switch-router/0.1 client-notifications-telegram",
+        "tokenswitch-router/0.1 client-notifications-telegram",
     )?;
     let bark_http = match crate::bark::build_http_client(
-        "cc-switch-router/0.1 client-notifications-bark",
+        "tokenswitch-router/0.1 client-notifications-bark",
     ) {
         Ok(http) => Some(http),
         Err(error) => {
@@ -2541,7 +2541,7 @@ fn render_email_document(document: EmailDocument<'_>) -> (String, String, Telegr
         )
     });
     let html = format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{title}</title></head><body style=\"margin:0;padding:0;background:#f1f5f9;font-family:Arial,sans-serif;color:#172033\"><div style=\"display:none;max-height:0;overflow:hidden;opacity:0\">{preheader}</div><table role=\"presentation\" width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" style=\"background:#f1f5f9\"><tr><td align=\"center\" style=\"padding:24px 12px\"><table role=\"presentation\" width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" style=\"max-width:620px;background:#ffffff;border:1px solid #dbe3ee\"><tr><td style=\"padding:20px 28px;border-bottom:1px solid #e2e8f0;font-size:14px;font-weight:700;color:#0f766e\">CC-Switch Router</td></tr><tr><td style=\"padding:28px\"><h1 style=\"margin:0 0 12px;font-size:24px;line-height:32px;color:#172033\">{title}</h1><p style=\"margin:0 0 20px;font-size:15px;line-height:24px;color:#475569\">{introduction}</p><table role=\"presentation\" width=\"100%\" cellspacing=\"0\" cellpadding=\"0\">{rows_html}</table>{extra_html}{note_html}<p style=\"margin:24px 0 0\"><a href=\"{action_url}\" style=\"display:inline-block;padding:11px 18px;background:#0f766e;color:#ffffff;text-decoration:none;font-size:14px;font-weight:700\">{action_label}</a></p><p style=\"margin:16px 0 0;font-size:12px;line-height:18px;color:#64748b\">Router dashboard: <a href=\"{dashboard_url}\" style=\"color:#0f766e\">{dashboard_url}</a></p></td></tr><tr><td style=\"padding:16px 28px;background:#f8fafc;color:#64748b;font-size:11px;line-height:17px\">This transactional email was sent because this address is the currently verified Owner of the affected Client.</td></tr></table></td></tr></table></body></html>",
+        "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{title}</title></head><body style=\"margin:0;padding:0;background:#f1f5f9;font-family:Arial,sans-serif;color:#172033\"><div style=\"display:none;max-height:0;overflow:hidden;opacity:0\">{preheader}</div><table role=\"presentation\" width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" style=\"background:#f1f5f9\"><tr><td align=\"center\" style=\"padding:24px 12px\"><table role=\"presentation\" width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" style=\"max-width:620px;background:#ffffff;border:1px solid #dbe3ee\"><tr><td style=\"padding:20px 28px;border-bottom:1px solid #e2e8f0;font-size:14px;font-weight:700;color:#0f766e\">TokenSwitch Router</td></tr><tr><td style=\"padding:28px\"><h1 style=\"margin:0 0 12px;font-size:24px;line-height:32px;color:#172033\">{title}</h1><p style=\"margin:0 0 20px;font-size:15px;line-height:24px;color:#475569\">{introduction}</p><table role=\"presentation\" width=\"100%\" cellspacing=\"0\" cellpadding=\"0\">{rows_html}</table>{extra_html}{note_html}<p style=\"margin:24px 0 0\"><a href=\"{action_url}\" style=\"display:inline-block;padding:11px 18px;background:#0f766e;color:#ffffff;text-decoration:none;font-size:14px;font-weight:700\">{action_label}</a></p><p style=\"margin:16px 0 0;font-size:12px;line-height:18px;color:#64748b\">Router dashboard: <a href=\"{dashboard_url}\" style=\"color:#0f766e\">{dashboard_url}</a></p></td></tr><tr><td style=\"padding:16px 28px;background:#f8fafc;color:#64748b;font-size:11px;line-height:17px\">This transactional email was sent because this address is the currently verified Owner of the affected Client.</td></tr></table></td></tr></table></body></html>",
         title = html_escape(document.title),
         preheader = html_escape(document.preheader),
         introduction = html_escape(document.introduction),
@@ -2644,7 +2644,7 @@ fn render_telegram_value(value: &str) -> String {
 }
 
 /// First line of every plain-text email body.
-const EMAIL_TEXT_BRAND_LINE: &str = "CC-Switch Router";
+const EMAIL_TEXT_BRAND_LINE: &str = "TokenSwitch Router";
 /// Last line of every plain-text email body. It explains *email* addressing,
 /// which is why the Telegram rendering has its own footer instead.
 const EMAIL_TEXT_FOOTER: &str = "This transactional email was sent because this address is the currently verified Owner of the affected Client.";
@@ -3618,7 +3618,7 @@ mod tests {
         batch.payload_json = serde_json::json!({
             "title": &batch.subject,
             "body": &batch.text,
-            "group": "cc-switch-router",
+            "group": "tokenswitch-router",
             "url": "https://frozen-router.example.com/account/notifications",
             "id": &batch.idempotency_key,
             "level": "active",
@@ -3671,7 +3671,7 @@ mod tests {
         batch.payload_json = serde_json::json!({
             "title": &batch.subject,
             "body": &batch.text,
-            "group": "cc-switch-router",
+            "group": "tokenswitch-router",
             "url": frozen_url,
             "id": &batch.idempotency_key,
             "level": "active",
@@ -3730,7 +3730,7 @@ mod tests {
         batch.payload_json = serde_json::json!({
             "title": &batch.subject,
             "body": &batch.text,
-            "group": "cc-switch-router",
+            "group": "tokenswitch-router",
             "url": "https://frozen-router.example.com/account/notifications",
             "id": &batch.idempotency_key,
             "level": "active",

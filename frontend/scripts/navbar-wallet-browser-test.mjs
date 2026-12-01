@@ -39,8 +39,8 @@ try {
   });
   await page.clock.install();
   await page.addInitScript(() => {
-    localStorage.setItem("cc_switch_router_locale_v1", "en");
-    localStorage.setItem("cc_switch_router_auth_v2", JSON.stringify({
+    localStorage.setItem("tokenswitch_router_locale_v1", "en");
+    localStorage.setItem("tokenswitch_router_auth_v2", JSON.stringify({
       authDeviceId: "test", publicKey: "test", privateKey: "test",
       accessToken: "test-navbar-wallet", expiresAt: "2099-01-01T00:00:00Z",
     }));

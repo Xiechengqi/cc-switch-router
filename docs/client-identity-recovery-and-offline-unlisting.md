@@ -86,14 +86,14 @@ Owner 在租和历史详情通过卖家专属 GET listing 状态读取独立的�
 
 ```bash
 python3 scripts/ops/prepare-client-identity-recovery.py \
-  --router-db /root/.cc-switch-router/cc-switch-router.db \
-  --server-config /root/.cc-switch-server/server.json \
+  --router-db /root/.tokenswitch-router/tokenswitch-router.db \
+  --server-config /root/.tokenswitch-client/server.json \
   --original-id d5920f1b-c59f-4dc4-bc2c-f432037edc16 \
   --replacement-id f08cb9e8-b1e8-447c-9e0d-aff0f19da839 \
   --subdomain r0pu9iwq81 --expected-host-revision 1 \
-  --trusted-backup /root/.cc-switch-router/deployments/host-health-20261123-final/before.sqlite \
+  --trusted-backup /root/.tokenswitch-router/deployments/host-health-20261123-final/before.sqlite \
     990769b7149b497335d8b4579bf7ec7b44fb41c307aba789665a1a695b75bb7d \
-  --trusted-backup /root/.cc-switch-router/deployments/host-health-20261123-pAvcs/before.sqlite \
+  --trusted-backup /root/.tokenswitch-router/deployments/host-health-20261123-pAvcs/before.sqlite \
     0e6d5bd22bbec34ce8ca7d6a0dfc5ce7d730d31bdd67bb6654d9cf6396edffaf \
   --output recovery-request.json
 ```
@@ -117,7 +117,7 @@ Server 同步修复：本地初始化标记不随 Router claim 失败回退；�
 
 ## GitHub Actions 后续修复
 
-提交 `8dc9929` 的 [Actions 45972127168](https://github.com/Xiechengqi/cc-switch-router/actions/runs/45972127168) 中，前端、发布包编译和普通身份恢复用例通过，历史身份恢复用例在首次预检报 `no such table: provisioning_jobs`，发布因此被阻止。原因是本轮预检误加入了 `provisioning_jobs`、`subdomain_reservations` 两张已由迁移 127 物理删除的 SSH 供给旧表，前次静态 review 漏掉了此处迁移边界；这也会阻止真实恢复接口，不是 CI 环境缺表。
+提交 `8dc9929` 的 [Actions 45972127168](https://github.com/Xiechengqi/tokenswitch-router/actions/runs/45972127168) 中，前端、发布包编译和普通身份恢复用例通过，历史身份恢复用例在首次预检报 `no such table: provisioning_jobs`，发布因此被阻止。原因是本轮预检误加入了 `provisioning_jobs`、`subdomain_reservations` 两张已由迁移 127 物理删除的 SSH 供给旧表，前次静态 review 漏掉了此处迁移边界；这也会阻止真实恢复接口，不是 CI 环境缺表。
 
 删除这两项旧依赖，继续校验现行 `online_client_*`、租约、财务/清理、Share、命名空间、fencing 和外键义务。不能创建空旧表绕过、修改已发布迁移，或把数据库异常当作无业务义务。现有历史恢复用例明确断言旧表不存在，然后覆盖预检、应用、回滚和幂等全链路；本地仅编译与源码检查，执行结果以自动 CI 为准。
 

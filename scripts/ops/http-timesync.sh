@@ -2,11 +2,11 @@
 
 set -uo pipefail
 
-readonly LOCK_FILE="/run/cc-switch-http-timesync.lock"
+readonly LOCK_FILE="/run/tokenswitch-http-timesync.lock"
 readonly PROBE_TIMEOUT_SECS=4
 readonly SOURCE_AGREEMENT_MS=2500
 readonly CORRECTION_THRESHOLD_MS=2000
-readonly DRY_RUN="${CC_SWITCH_HTTP_TIMESYNC_DRY_RUN:-0}"
+readonly DRY_RUN="${TOKENSWITCH_HTTP_TIMESYNC_DRY_RUN:-0}"
 readonly SOURCES=(
   "https://www.cloudflare.com/cdn-cgi/trace"
   "https://www.apple.com/library/test/success.html"
@@ -14,13 +14,13 @@ readonly SOURCES=(
 )
 
 log() {
-  printf '%s cc-switch-http-timesync: %s\n' "$(date --utc '+%Y-%m-%dT%H:%M:%SZ')" "$*"
+  printf '%s tokenswitch-http-timesync: %s\n' "$(date --utc '+%Y-%m-%dT%H:%M:%SZ')" "$*"
 }
 
 alert() {
   log "$*"
   if command -v logger >/dev/null 2>&1; then
-    logger --priority daemon.err --tag cc-switch-http-timesync -- "$*"
+    logger --priority daemon.err --tag tokenswitch-http-timesync -- "$*"
   fi
 }
 
@@ -37,7 +37,7 @@ if ! flock --nonblock 9; then
   exit 0
 fi
 
-task_tmp_dir="$(mktemp -d /tmp/cc-switch-http-timesync.XXXXXX)" || exit 1
+task_tmp_dir="$(mktemp -d /tmp/tokenswitch-http-timesync.XXXXXX)" || exit 1
 trap 'rm -rf -- "$task_tmp_dir"' EXIT
 
 probe_source() {

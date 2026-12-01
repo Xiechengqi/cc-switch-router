@@ -23,7 +23,7 @@ export const DEFAULT_EMBED_OPTIONS: UsageEmbedOptions = {
   format: "compact",
 };
 
-const STORAGE_KEY_PREFIX = "cc_switch_router_usage_card_v1:";
+const STORAGE_KEY_PREFIX = "tokenswitch_router_usage_card_v1:";
 const PERIODS = new Set<AccountUsagePeriod>(["24h", "7d", "30d"]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {

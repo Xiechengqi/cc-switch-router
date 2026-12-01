@@ -41,8 +41,8 @@ try {
   const writes = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.addInitScript(() => {
-    localStorage.setItem("cc_switch_router_locale_v1", "en");
-    localStorage.setItem("cc_switch_router_auth_v2", JSON.stringify({ authDeviceId: "test", publicKey: "test", privateKey: "test",
+    localStorage.setItem("tokenswitch_router_locale_v1", "en");
+    localStorage.setItem("tokenswitch_router_auth_v2", JSON.stringify({ authDeviceId: "test", publicKey: "test", privateKey: "test",
       accessToken: "test-diagnostics", expiresAt: "2099-01-01T00:00:00Z" }));
   });
   let admin = true;
@@ -128,8 +128,8 @@ try {
   inbox.setDefaultTimeout(10_000);
   inbox.on("pageerror", error => errors.push(error.message));
   await inbox.addInitScript(() => {
-    localStorage.setItem("cc_switch_router_locale_v1", "en");
-    localStorage.setItem("cc_switch_router_auth_v2", JSON.stringify({ authDeviceId: "test", publicKey: "test", privateKey: "test",
+    localStorage.setItem("tokenswitch_router_locale_v1", "en");
+    localStorage.setItem("tokenswitch_router_auth_v2", JSON.stringify({ authDeviceId: "test", publicKey: "test", privateKey: "test",
       accessToken: "test-center", expiresAt: "2099-01-01T00:00:00Z" }));
   });
   const notice = (id, category, eventKind, payload = {}) => ({ id, category, eventKind, objectKind: "client",

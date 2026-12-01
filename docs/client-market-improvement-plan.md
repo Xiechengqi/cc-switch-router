@@ -291,7 +291,7 @@ Client 保留自己的规则：试用按小时计（1–720 小时，迁移 134 
 
 - 现状：出口只在上架和预检时检查（`probe_listing`，`src/online_client_market.rs:359-372`）。
 - 改动：`reconcile` 对挂售中和出租中的 Client 约每小时发一次 `/_ctl/market/check`，带新的 challenge，可与每小时的硬件刷新合并。
-  - Server 的 check 只做出站回调和读取硬件（`cc-switch-server/src/api/market_workspace.rs:199-232`）。实施时还要确认它在租期内可以调用。
+  - Server 的 check 只做出站回调和读取硬件（`tokenswitch-client/src/api/market_workspace.rs:199-232`）。实施时还要确认它在租期内可以调用。
 - 出口变化时：
   - 更新挂售记录的出口 IP 和国家；
   - 在租约事件中记录 `egress_changed`；

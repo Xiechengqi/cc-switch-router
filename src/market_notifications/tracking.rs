@@ -553,7 +553,7 @@ pub(super) async fn run_service(
     mut shutdown: watch::Receiver<bool>,
 ) -> anyhow::Result<()> {
     let http = reqwest::Client::builder()
-        .user_agent("cc-switch-router/0.1 delivery-tracking")
+        .user_agent("tokenswitch-router/0.1 delivery-tracking")
         .connect_timeout(Duration::from_secs(5))
         .timeout(Duration::from_secs(10))
         .build()?;

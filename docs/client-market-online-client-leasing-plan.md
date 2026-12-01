@@ -50,7 +50,7 @@
 
 Clients 卡片与抽屉显示完整 owner 邮箱。当前租户邮箱只对该租约的卖家、租户本人和 Router 管理员返回，其他查看者只看到「已租出」；租户 Share 的 owner 邮箱同样按此规则打码。释放后移除租户。[快照过滤](../src/store.rs)租户使用自己的 Router 登录，自租免付款并使用同一工作区规则。[代理鉴权](../src/proxy.rs) · [窗口票据](../src/store/client_web_sessions.rs)
 
-## 4. cc-switch-server 改造
+## 4. tokenswitch-client 改造
 
 ### 4.1 配置拆分为 installation 级和工作区级
 
@@ -64,10 +64,10 @@ Clients 卡片与抽屉显示完整 owner 邮箱。当前租户邮箱只对该�
 目录约定（示例）：
 
 ```
-~/.cc-switch-server/                 # installation 级：server.json 中的身份、owner 认证、主机设置
-~/.cc-switch-server/workspaces/owner/        # 卖家自己的工作区
-~/.cc-switch-server/workspaces/lease-<id>/   # 租户工作区，租约结束时删除
-~/.cc-switch-server/market-lease.json        # 上架状态、持久化指令序号和当前工作区授权
+~/.tokenswitch-client/                 # installation 级：server.json 中的身份、owner 认证、主机设置
+~/.tokenswitch-client/workspaces/owner/        # 卖家自己的工作区
+~/.tokenswitch-client/workspaces/lease-<id>/   # 租户工作区，租约结束时删除
+~/.tokenswitch-client/market-lease.json        # 上架状态、持久化指令序号和当前工作区授权
 ```
 
 - 首次上架时备份现有数据。首次开租时将卖家数据迁入 `workspaces/owner/`，清理租户工作区后恢复到原路径。迁移可重入。
@@ -294,13 +294,13 @@ Router 运营者与 release 发布者目前是同一方，因此本方案不防�
 
 | 主题 | 位置 |
 |---|---|
-| Router 签名身份与租户授权校验 | cc-switch-server `src/api/session.rs`（`resolve_web_admin_principal`） |
+| Router 签名身份与租户授权校验 | tokenswitch-client `src/api/session.rs`（`resolve_web_admin_principal`） |
 | HMAC 控制通道 | Router [ctl_client.rs](../src/ctl_client.rs)；Server `src/api/market_workspace.rs` |
 | Share 工作区绑定与收益归属 | [shares.rs](../src/online_client_market/shares.rs)（`bind_share`、`share_owner`） |
 | 市场 Client 的隔离与委托 | [proxy.rs](../src/proxy.rs)（`online_client_market::listed`）；[client_web_sessions.rs](../src/store/client_web_sessions.rs) |
 | 租约唯一索引 | [迁移 127](../schema/0127_online_client_leasing.sql)（`online_client_exclusive`） |
 | Share 托管授权（可参照） | [share_market.rs](../src/share_market.rs)（`managedGrant`、`try_apply_dispatched_edit_via_ctl`） |
-| 资源采集 | cc-switch-server `src/workspace_hardware.rs` |
+| 资源采集 | tokenswitch-client `src/workspace_hardware.rs` |
 
 
 ## 11. 历史实现与运维记录

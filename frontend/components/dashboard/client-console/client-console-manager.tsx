@@ -12,10 +12,10 @@ export const CONSOLE_DOCK_HEIGHT = 56;
 export const CONSOLE_DOCK_BOTTOM_INSET = 80;
 export const CONSOLE_DOCK_RESERVED_HEIGHT = CONSOLE_DOCK_BOTTOM_INSET + CONSOLE_DOCK_HEIGHT;
 export const CONSOLE_BASE_Z_INDEX = 45;
-const SESSION_STORAGE_KEY = "cc_switch_router_console_windows_v3";
+const SESSION_STORAGE_KEY = "tokenswitch_router_console_windows_v3";
 const LEGACY_SESSION_STORAGE_KEYS = [
-  "cc_switch_router_console_windows_v2",
-  "cc_switch_router_console_windows_v1",
+  "tokenswitch_router_console_windows_v2",
+  "tokenswitch_router_console_windows_v1",
 ] as const;
 
 export type ConsoleWindowKind = "console" | "terminal";
@@ -23,7 +23,7 @@ export type ConsoleWindowKind = "console" | "terminal";
 export function inferConsoleWindowKind(url: string | undefined): ConsoleWindowKind {
   if (!url) return "console";
   try {
-    const parsed = new URL(url, "https://cc-switch.invalid");
+    const parsed = new URL(url, "https://tokenswitch.invalid");
     return parsed.searchParams.get("view") === "terminal" ? "terminal" : "console";
   } catch {
     return /[?&]view=terminal(?:&|$)/.test(url) ? "terminal" : "console";

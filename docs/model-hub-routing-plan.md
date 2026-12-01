@@ -17,7 +17,7 @@
 3. **影响面看得见。** 某个 Share 出问题时，用户能直接看到哪些规则引用它、哪些规则没有已确认具备资格且在线的后续候选；不把配置分析当成真实切换结果。
 4. **测试结果讲实话。** 测试和诊断标明自己验证了什么、没验证什么。
 
-范围只限 Router，包括 `src/` 下的数据面与控制面，以及 `frontend/`。以下内容都不涉及：cc-switch-server、业务库及 metrics 库的 schema、Share Market、钱包、计费政策、跨 Router 调度。P4-4 仅为后续可选项，不授权本轮增加通知迁移。
+范围只限 Router，包括 `src/` 下的数据面与控制面，以及 `frontend/`。以下内容都不涉及：tokenswitch-client、业务库及 metrics 库的 schema、Share Market、钱包、计费政策、跨 Router 调度。P4-4 仅为后续可选项，不授权本轮增加通知迁移。
 
 ## 2. 现状基线
 

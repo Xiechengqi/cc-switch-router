@@ -1,10 +1,10 @@
-# cc-switch-router 架构
+# tokenswitch-router 架构
 
-本文档描述 `cc-switch-router` 的**当前实现现状**。协议层面的接口契约见 [PROTOCOL.md](PROTOCOL.md),部署与配置见 [README.md](README.md)。
+本文档描述 `tokenswitch-router` 的**当前实现现状**。协议层面的接口契约见 [PROTOCOL.md](PROTOCOL.md),部署与配置见 [README.md](README.md)。
 
 > 最后核对：2026-10-22，对应提交 `a40bc94`。代码引用使用符号名而非行号，以免随代码漂移。
 
-> 本文替换了 2026-04 的同名设计提案。那份文档写于项目立项期,描述的是「建议改成…」的目标形态,且以 `cc-switch` Tauri 桌面版为客户端。实现已大幅偏离该提案,客户端也已换为 `cc-switch-server`。
+> 本文替换了 2026-04 的同名设计提案。那份文档写于项目立项期,描述的是「建议改成…」的目标形态,且以 `tokenswitch` Tauri 桌面版为客户端。实现已大幅偏离该提案,客户端也已换为 `tokenswitch-client`。
 
 ---
 
@@ -34,7 +34,7 @@
 | `官方充值模式` | Router Owner 控制的 `market_finance_control.mode`（`disabled` / `shadow` / `enabled`），只决定网关充值是否关闭、仅 Owner 测试或正式开放，不控制已有余额流转 |
 | `平台钱包` | 每个 Router 用户一个、两个 Market 共用的 USD 余额，由 USD 整数复式 journal 记账；只存在于 Router，Server 不感知 |
 | `Share 美元等值额度` | 模型 API 标价换算的使用资格，不是资金；Router 发布冻结价目和私有投影，Server committed SQLite 独立计量和执行，不操作钱包 |
-| `Router Owner` | `CC_SWITCH_ROUTER_OWNER_EMAIL`（未配置时为隧道域名默认管理员）；财务模式、支付渠道、费率等资金操作只允许 Owner |
+| `Router Owner` | `TOKENSWITCH_ROUTER_OWNER_EMAIL`（未配置时为隧道域名默认管理员）；财务模式、支付渠道、费率等资金操作只允许 Owner |
 
 ---
 
@@ -42,13 +42,13 @@
 
 Share v10 为普通授权增加 Token／USD 等值二选一配额。`share_value_pricing` 负责严格快照与定点算法，`store/share_value_quotas` 保存不可变价目、installation ACK 和私有动态投影（每个 Share 用户仅保留当前窗口一行，删除 Share／清理 installation 时一并删除投影与 ACK）；Server 是准入、在途风险、历史用量和校准的权威。该子系统不读取支付渠道，也不写 `market_*` 资金表。默认无执行快照，须 Owner 明确发布并经 Server ACK；旧 v7／Token 行为和活跃市场车位合同保持。具体协议、恢复与 `live_pending` 验收边界见 [PROTOCOL §13](PROTOCOL.md#13-share-v10v14-额度与媒体工具权限)。
 
-cc-switch-router 是 TokenSwitch 的**公共汇聚层**。它为 `cc-switch-server` 实例提供公网可达性，并在 Client + Router 边界内承载 Router 自有的 Share Market、Client Market 与中性的 Gateway 容量适配。旧独立 Token Market 不再是 Router 的运行时角色。
+tokenswitch-router 是 TokenSwitch 的**公共汇聚层**。它为 `tokenswitch-client` 实例提供公网可达性，并在 Client + Router 边界内承载 Router 自有的 Share Market、Client Market 与中性的 Gateway 容量适配。旧独立 Token Market 不再是 Router 的运行时角色。
 
 单进程同时承载三个职责:
 
 ```
                   ┌────────────────────────────────────┐
-                  │          cc-switch-router          │
+                  │          tokenswitch-router          │
   HTTPS ────────► │  HTTP API + 子域名反代 + 内嵌前端 (:80) │
   (Cloudflare)    │                                    │
   SSH   ────────► │  SSH 反向隧道服务端 (:2222)           │
@@ -58,12 +58,12 @@ cc-switch-router 是 TokenSwitch 的**公共汇聚层**。它为 `cc-switch-serv
                                   ▲
                                   │ SSH reverse tunnel
                                   │
-                         cc-switch-server 实例
+                         tokenswitch-client 实例
 ```
 
 核心依赖:`axum`、`russh`、`libsql`、`tokio`、`reqwest`。
 
-**客户端**:`cc-switch-server` 是唯一客户端。`install-client.sh` 负责在远程主机上部署它；Router 按动态 Settings 把 `latest` 或已验证的 7 位 Commit Release 写入每次返回的脚本，脚本在安装前校验对应架构的 checksum，Commit 模式还核对 staged binary 的构建 Commit。
+**客户端**:`tokenswitch-client` 是唯一客户端。`install-client.sh` 负责在远程主机上部署它；Router 按动态 Settings 把 `latest` 或已验证的 7 位 Commit Release 写入每次返回的脚本，脚本在安装前校验对应架构的 checksum，Commit 模式还核对 staged binary 的构建 Commit。
 
 **多区域**:仓库根部 `regions` 文件声明区域到域名的映射,当前为 `free` / `japan` / `singapore` / `hongkong` / `usa` 五个区域,经 `GET /v1/regions` 按文件顺序暴露(`src/api.rs` 的 `REGIONS` 与 `regions()`)。
 
@@ -166,7 +166,7 @@ Share Market 与 Client Market 的价格、余额和账单由 Router 管理。Sh
 - **充值固定规则**：同一时间只保留一笔可支付订单（同金额同渠道复用，否则停止旧单，迟到付款照常入账）；买家只有“继续支付/不付了”（`POST /topups/:id/close`），核实由系统自动完成；到账金额全站固定 $5–$1,000；订单 DTO 附 `buyerView`（待支付/确认中/已到账/已关闭）。
 - **平台余额页结构**。余额 → 充值（默认选中 $20）→ 待处理 → 转账 / 卡密市场 → 账单。导航余额弹窗提供快捷充值和兑卡入口。
 - **余额卡密**（迁移 140，`market_vouchers`）：每张卡由发行人余额全额出资并单独记入未兑负债。站内成交转移卡的持有权，通用码只在启用后可兑换。兑卡将面额计入持有人钱包。见[卡密市场契约](docs/market-voucher-market.md)。
-- **购买与履约**：报价不冻结资金；非试用提交时冻结开通所需金额，Share 授权或 Host 开通成功后才捕获当期款，失败须确认清理完成才释放。试用不冻结，耗尽时若首次支付失败立即回收；Share 试用转换先预留、确认正式授权，再捕获。月租按半开服务区间的可用时间生成履约片段；按日计价的历史服务以约 24 小时滚动预算按健康秒数批量过账。已有付费周期的续费余额不足仍暂停服务，默认第 5 天提醒、第 7 天进入清理终止（`CC_SWITCH_ROUTER_MARKET_SUSPENDED_TERMINATE_DAYS`）。服务未履约款和争议补偿只回到钱包，不提供余额对外退款。
+- **购买与履约**：报价不冻结资金；非试用提交时冻结开通所需金额，Share 授权或 Host 开通成功后才捕获当期款，失败须确认清理完成才释放。试用不冻结，耗尽时若首次支付失败立即回收；Share 试用转换先预留、确认正式授权，再捕获。月租按半开服务区间的可用时间生成履约片段；按日计价的历史服务以约 24 小时滚动预算按健康秒数批量过账。已有付费周期的续费余额不足仍暂停服务，默认第 5 天提醒、第 7 天进入清理终止（`TOKENSWITCH_ROUTER_MARKET_SUSPENDED_TERMINATE_DAYS`）。服务未履约款和争议补偿只回到钱包，不提供余额对外退款。
 - **Provider 收入**：只由买家已扣款且已履约的服务生成，按冻结费率扣除平台服务费。净收益在 `max(buyer_debited_at, fulfilled_at) + 7 天` 后自动 1:1 计入本人平台余额，不需要手动确认，不再扣费。冻结或异常款项保持原有隔离，解除后自动重试；余额可用于服务消费、邮箱转账或发行卡密。外部提现、地址管理和手动收益转入已退役，历史账本证据只读保留。完整规则见 [收益自动到账契约](docs/market-earnings-automatic-credit.md)。
 - **权限与应急**：财务模式、暂停开关、渠道凭据、手动入账／外部退款冲正、严重 case 结案只允许 Router Owner，其他管理员只读或处理非严重事项。「暂停新钱包订单」与「暂停新充值」是独立开关，用于事故处置，不影响既有合同履行、回调与对账。
 - **页面**：平台余额 `/account/wallet/`、站内付款核对页 `/wallet-checkout/`、Provider 设置 `/account/provider-settings/`（供应商收入整合于 `#income`）；Owner 在「设置 → 钱包与支付」管理渠道、维护费、转出限额及卡密策略（含争议处理人授权），在「设置 → 市场与计费」管理租用规则和 Provider 平台服务费。「运维 → 财务处理」提供卡密订单与库存、卡密卖家（暂停／恢复出售）和 Client 退租工作列表。Owner 可授权其他现任管理员处理卡密订单争议，当事人永远不能自裁。买家额度、未付款冷却与虚假付款限制只看卡密历史。
@@ -203,7 +203,7 @@ USD 是唯一记账资产；人民币每 15 分钟按验证后的汇率近似展
   → ProxyRegistry.routes 查表
   → reqwest 请求 127.0.0.1:<临时端口>
   → 双向字节桥 ↔ SSH forwarded-tcpip               src/ssh/bridge.rs
-  → cc-switch-server → 真·上游供应商
+  → tokenswitch-client → 真·上游供应商
 ```
 
 **路由表**是子域名到逻辑路由的映射:
@@ -254,15 +254,15 @@ Router 默认邮箱验证码登录，可选密码登录。`store::password_auth`
 | Share 级滥用 | 同一 Share 10 分钟 10 次违规 → 封禁 1 小时 | 业务库 `share_client_bans`(`ShareAbuseTracker`) |
 | 请求体体积 | 三档上限:普通 10 MB / 视频 32 MB / 图片 48 MB(可配置) | 内存缓冲上限(`proxy.rs` `proxy_request_body_limit()`) |
 
-请求体体积不是速率限制。`proxy_request_body.rs` 为统一 API、Share、Gateway 和图片/模型封禁前置检查提供一次读取、共享缓存及全局内存准入。三档大小由 `CC_SWITCH_ROUTER_PROXY_{,MEDIA_,IMAGE_}REQUEST_BODY_LIMIT_MB` 配置；默认首字节/有效数据空闲/上传硬时限为 30/30/300 秒，有进度的长历史上传可以超过 30 秒。旧 `REQUEST_BODY_TIMEOUT_SECS` 保持总时限别名语义，新 `REQUEST_BODY_MAX_DURATION_SECS` 优先。
+请求体体积不是速率限制。`proxy_request_body.rs` 为统一 API、Share、Gateway 和图片/模型封禁前置检查提供一次读取、共享缓存及全局内存准入。三档大小由 `TOKENSWITCH_ROUTER_PROXY_{,MEDIA_,IMAGE_}REQUEST_BODY_LIMIT_MB` 配置；默认首字节/有效数据空闲/上传硬时限为 30/30/300 秒，有进度的长历史上传可以超过 30 秒。旧 `REQUEST_BODY_TIMEOUT_SECS` 保持总时限别名语义，新 `REQUEST_BODY_MAX_DURATION_SECS` 优先。
 
 请求体读取与有界 JSON 检查发生在 Share 并发准入之前，大小超限 413、读取/长度错误 400、超时 408、内存或解压容量不足 503，不能据此给账号记故障或换账号。缓冲容量、扩容复制、解压工作集、JSON scratch 和图片重写结果受共享预算约束；lease 跟随 `Bytes` 的最后一个副本及转发生命周期释放。JSON 路由仅检查有界解压视图，常规转发/签名仍使用原始 wire bytes，HTTP/1.x 未读完 body 时显式关闭连接，HTTP/2 仅隔离当前流。配置迁移与验收见 [运行手册](docs/runbook-ingress-body-timeouts.md)。
 
-Router 转发到 Client 时,会在签名头旁再写一个**不参与签名**的 `x-cc-switch-ingress-body-limit`(十进制字节,值 = 该请求命中的档位),Client 取 `min(本地上限, 声明值)` 作为本次 ingress 的生效上限。因此:
+Router 转发到 Client 时,会在签名头旁再写一个**不参与签名**的 `x-tokenswitch-ingress-body-limit`(十进制字节,值 = 该请求命中的档位),Client 取 `min(本地上限, 声明值)` 作为本次 ingress 的生效上限。因此:
 
 - 该头不必签名——伪造只能把上限压低(伪造者自伤),抬不高 Client 的本地配置;`is_internal_share_context_header()` 还会剥离来自公网的同名头。
 - 两端可独立升级:旧 Client 忽略该头、沿用自身硬编码值;旧 Router 不发该头,新 Client 回退到历史默认值(普通 2 MiB / 视频 32 MiB / 图片 48 MiB)。
-- 新版 Client 的本地上限默认取 Router 允许的最大档位(64/256/256 MB),所以默认由 Router settings 决定实际天花板;卖家可在 `server.json` 的 `requestBodyLimits` 或 `CC_SWITCH_{,MEDIA_,IMAGE_}REQUEST_BODY_LIMIT_MB` 中主动收紧。
+- 新版 Client 的本地上限默认取 Router 允许的最大档位(64/256/256 MB),所以默认由 Router settings 决定实际天花板;卖家可在 `server.json` 的 `requestBodyLimits` 或 `TOKENSWITCH_{,MEDIA_,IMAGE_}REQUEST_BODY_LIMIT_MB` 中主动收紧。
 
 Router 侧并发只按三类键限制:`share_id`(Share 并发池)、免费 Share 的真实用户 IP(默认 1)、每个 Share 的图片任务(同时最多 1 个)。按用户邮箱的并发由 Server 的 email grant 执行,Router 只识别并映射其稳定错误码。
 
@@ -363,7 +363,7 @@ Router 从不改写 Server 返回的 descriptor,只做校验;若客户端只部�
 
 | 任务 | 周期 | 职责 |
 |---|---|---|
-| `cleanup` | 300s（`CC_SWITCH_ROUTER_CLEANUP_INTERVAL_SECS`） | 过期数据清理 + 市场主机对账 |
+| `cleanup` | 300s（`TOKENSWITCH_ROUTER_CLEANUP_INTERVAL_SECS`） | 过期数据清理 + 市场主机对账 |
 | `database sync` | 按配置 | 仅 Turso 模式：周期拉取远端 frame |
 | `Share request watchdog` | 10s | 释放超时未结束的 Share 请求占用 |
 | `probe` | 30s | 隧道连通性探测（`/_share-router/health`） |
@@ -438,7 +438,7 @@ Next.js 静态导出(`output: "export"`),`build.rs` 遍历 `frontend/out/` 生�
 
 - 无外部状态库,纯 React Context
 - i18n 覆盖 `en` / `zh-CN`
-- **Settings 控制面**(`/settings/`):受管环境变量按 8 个分类组织，分类下的标签页、字段分组和非 `.env` 面板由后端 `SETTINGS_SECTIONS` 声明，每个字段分组恰好属于一个标签页，字段分类由此推导。后端 schema 是字段类型、约束、依赖、风险、重启边界和展示层级（essential/advanced/bootstrap/managed）的唯一来源，前端 i18n catalog 只覆盖文案。bootstrap 字段（监听地址、文件路径）只读，validate/PATCH 拒绝修改。快照附带 `unrecognizedKeys`：`.env` 中既非 Settings 字段、也不在 `UNLISTED_ENV_KEYS` 的 `CC_SWITCH_ROUTER_*` 键；`audit-settings-contract.mjs` 保证代码读取的每个键都已登记，避免清理误删仍在使用的配置。`GET /v1/admin/settings` 在一个快照中返回 schema、持久化值、进程有效值、来源和 SHA-256 revision；validate/PATCH 都要求 `expectedRevision`。进程启动前已有的环境变量被标记为只读 override，Secret 只暴露 `hasValue`。静态字段以启动快照计算 durable pending-restart，动态字段保存后直接更新 `DynamicSettings`；快照从当前 `DynamicSettings` 反向生成热更新字段的运行值，因此手工修改 `.env` 也不会被误报为已经生效。Client 分发设置额外通过 `POST /v1/admin/client-server-release/validate` 检查 GitHub Release 的 tag、目标 Commit 和 AMD64/ARM64 binary/checksum；相同 selector single-flight，并使用短期正/负缓存，404 与限流/超时不会混淆
+- **Settings 控制面**(`/settings/`):受管环境变量按 8 个分类组织，分类下的标签页、字段分组和非 `.env` 面板由后端 `SETTINGS_SECTIONS` 声明，每个字段分组恰好属于一个标签页，字段分类由此推导。后端 schema 是字段类型、约束、依赖、风险、重启边界和展示层级（essential/advanced/bootstrap/managed）的唯一来源，前端 i18n catalog 只覆盖文案。bootstrap 字段（监听地址、文件路径）只读，validate/PATCH 拒绝修改。快照附带 `unrecognizedKeys`：`.env` 中既非 Settings 字段、也不在 `UNLISTED_ENV_KEYS` 的 `TOKENSWITCH_ROUTER_*` 键；`audit-settings-contract.mjs` 保证代码读取的每个键都已登记，避免清理误删仍在使用的配置。`GET /v1/admin/settings` 在一个快照中返回 schema、持久化值、进程有效值、来源和 SHA-256 revision；validate/PATCH 都要求 `expectedRevision`。进程启动前已有的环境变量被标记为只读 override，Secret 只暴露 `hasValue`。静态字段以启动快照计算 durable pending-restart，动态字段保存后直接更新 `DynamicSettings`；快照从当前 `DynamicSettings` 反向生成热更新字段的运行值，因此手工修改 `.env` 也不会被误报为已经生效。Client 分发设置额外通过 `POST /v1/admin/client-server-release/validate` 检查 GitHub Release 的 tag、目标 Commit 和 AMD64/ARM64 binary/checksum；相同 selector single-flight，并使用短期正/负缓存，404 与限流/超时不会混淆
 - **持久化边界**:`PATCH /v1/admin/settings` 先在锁外完成 schema 与必要的外部 Release 验证，再获取 `DynamicSettings` 写锁并重新确认 revision，随后完成 `.env.new` 写入与 fsync、旧文件备份、原子 rename、目录 fsync，再发布动态快照。通知 lifecycle 同步失败会回写旧 `.env`。地图和公告使用独立 revision，前端在 409 时加载最新版本并保留用户草稿供复核
 - **Operations 控制面**(`/operations/`):版本/服务操作、Router 日志、统一通知中心和 admin audit 从 Settings 中独立出来。通知中心按时间合并 metrics SQLite 的运维告警投递与业务 SQLite 的用户通知投递，支持来源、渠道、状态和文本筛选，并保持目标脱敏
 - **模型中枢**(`/?tab=mine`，兼容 `/clients/?tab=mine`):作为 Clients「我的」分页内的可选能力展示区域统一入口、用户 API Key 和 revision 化模型映射。默认出口与指定模型都用「可选 Share／路由队列」双栏维护首选 + 最多 5 个备选：每行自带指向另一栏的箭头，单击即移动，队列内可拖拽或上下移排序；Share 行只显示名称、在线状态和“供应商 · 模型”，额度与账号明细在 tooltip 中，健康色只取当前协议和执行指纹匹配的共享健康证据。每个协议标签下有只读的「实时路径」，按真实执行记录列出本人最近 15 分钟经统一入口的请求：命中的规则、依次尝试的 Share 及各自结果、最终状态和是否仍在流式输出；路由队列的每行也显示该 Share 在这条规则下的转发次数、非 2xx 次数和前序失败后转入次数（数据来自进程内有界记录，见 `PROTOCOL.md` 9.5）。草稿显式保存，后台元数据刷新不覆盖草稿，版本冲突与账号切换独立隔离。失败切换最多 4 次实际转发，跳过离线/熔断目标不占次数；同页 Share 卡片展示首选及备选映射摘要。它不是独立一级导航，不改变首页地图或 Share 侧边栏的信息层级。
@@ -455,7 +455,7 @@ Next.js 静态导出(`output: "export"`),`build.rs` 遍历 `frontend/out/` 生�
 `src/admin/upgrade.rs` 实现进程自替换:
 
 1. 同目录暂存临时文件(避开跨文件系统 rename 的 EXDEV)
-2. 从 GitHub `latest` release 下载 `cc-switch-router-linux-amd64`(180s 超时,仅 amd64,不校验 checksum)
+2. 从 GitHub `latest` release 下载 `tokenswitch-router-linux-amd64`(180s 超时,仅 amd64,不校验 checksum)
 3. `chmod +x`，执行 `--help`（5s）、`build-info`（5s，要求 `upgradeProtocolVersion=1`）及只读 `check-db`（30s）
 4. 分块计算目标 SHA-256，保存目标构建和执行指纹
 5. 复制并 fsync 同目录备份，原子覆盖 `.bak` 后原子覆盖安装目标，保留安装路径连续存在

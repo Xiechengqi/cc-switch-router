@@ -14,7 +14,7 @@
 | 需要确认的操作 | 首次转给某人；单笔 ≥ 500 美元转账（任何收款人）；C2C 放行 ≥ 500 美元；Owner/管理端财务写入。充值和消费永不需要 |
 | 确认方式 | 登录密码（每次操作一次，绑定本次请求）。没有密码时引导设置 |
 | 新收款人 | 转出人此前没有向对方转过、且已到账的钱（只看转出方向：收到过对方的钱不算，防止他人先转一分钱“预热”受害账户）。首次转给某人需输入登录密码，确认后即时到账。报价时显示为首次转账的，确认时仍要求密码 |
-| 改密冷静期 | 通过网页设置或修改密码后 24 小时内，密码不能确认大额操作（≥ 500 美元转账、≥ 500 美元 C2C 放行、Owner 财务写入）；500 美元以下的首次转账不受影响，避免刚设密码的用户无法付款。部署管理员在 Router 主机上用 `cc-switch-router user password set` 设置的密码立即可用（主机 root/服务用户本就是最高信任），用于首次上线时 Owner 无需等待 |
+| 改密冷静期 | 通过网页设置或修改密码后 24 小时内，密码不能确认大额操作（≥ 500 美元转账、≥ 500 美元 C2C 放行、Owner 财务写入）；500 美元以下的首次转账不受影响，避免刚设密码的用户无法付款。部署管理员在 Router 主机上用 `tokenswitch-router user password set` 设置的密码立即可用（主机 root/服务用户本就是最高信任），用于首次上线时 Owner 无需等待 |
 | 到账 | 所有转账即时到账，不可撤回；收款人可在账单里“原路退回”，即一笔普通转账，同样遵守新收款人规则 |
 | 遗留待到账 | 旧版 24 小时待到账流程已退役；部署前遗留的待到账转账由后台任务在下一轮（5 秒内）忽略原到账时间直接到账；收款人或转出人不可用、或余额已不足时退回转出人并通知 |
 | 紧急暂停 | Owner 仅“暂停”新订单/新充值时只需密码、不受改密冷静期限制；任何可能解除暂停的请求仍属立即生效操作 |
@@ -24,7 +24,7 @@
 ## 身份边界
 
 - 所有 Share、Client Web 和 Gateway 隧道请求剥离 Cookie；Share/Gateway 同时剥离调用方 Authorization、API Key。上游 Set-Cookie 不回传浏览器。
-- HTTPS 浏览器凭据为 `__Host-cc_switch_router_session`，不带 Domain，具有 Secure、HttpOnly、Path=/、SameSite=Lax 属性。仅 localhost 开发环境使用不带 Secure 的 `cc_switch_router_session`。
+- HTTPS 浏览器凭据为 `__Host-tokenswitch_router_session`，不带 Domain，具有 Secure、HttpOnly、Path=/、SameSite=Lax 属性。仅 localhost 开发环境使用不带 Secure 的 `tokenswitch_router_session`。
 - Cookie 是独立随机 `browser_…` 凭据，数据库仅存其哈希，不能作为 Bearer。它随原登录会话撤销、轮换和过期失效。
 - `/v1/auth/*`、`/v1/admin/*`、`/v1/market-wallet[/…]`、`/v1/market-provider-finance/*` 只在 Router 主 Host 提供。Share Host 上返回 404。
 - 财务写入必须同时持有真实 Session Bearer 和本次登录设备的签名。Cookie、API Key、开发模式身份、单独新注册的设备不能代替。提供 Origin 时必须精确匹配部署配置；浏览器跨站请求被拒绝。

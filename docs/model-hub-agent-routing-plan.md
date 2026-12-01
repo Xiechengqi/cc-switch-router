@@ -39,7 +39,7 @@
 | 转发 | `forward_to_selected_share` 把 Host 改为 Share 子域名、删除 `Cookie`，再把同一个 `parts` 交给 `proxy_handler`，上游路径取自 `parts.uri` | `src/proxy.rs`（`forward_to_selected_share`） |
 | 管理端策略 | 运行时可改的策略用单行表（`id = 1` 加 `version`）存数据库，例如 `market_trial_policy`；管理操作用 `record_admin_audit` 记审计，`/v1/admin/audit` 查看。`DynamicSettings` 来自配置文件，不适合放界面开关 | `src/market_trial_policy.rs`、`src/store.rs`（`record_admin_audit`）、`src/dynamic_settings.rs` |
 | 运维页 | `operations-page.tsx` 的分区为 `service`、`finance`、`logs`、`deliveries`、`audit`，用 `?section=` 深链，只对管理员显示 | `frontend/components/settings/operations-page.tsx` |
-| 模型中枢前端 | 面板 `model-hub-panel.tsx`，协议切换用 `SegmentedControl`，当前协议记在 `cc_switch_router_model_hub_protocol_v1`；规则编辑、测试抽屉、路径视图、最近结果各一个组件；纯逻辑在 `frontend/lib/model-routing*.ts` | `frontend/components/dashboard/model-hub-*.tsx` |
+| 模型中枢前端 | 面板 `model-hub-panel.tsx`，协议切换用 `SegmentedControl`，当前协议记在 `tokenswitch_router_model_hub_protocol_v1`；规则编辑、测试抽屉、路径视图、最近结果各一个组件；纯逻辑在 `frontend/lib/model-routing*.ts` | `frontend/components/dashboard/model-hub-*.tsx` |
 | 迁移 | 最后一个迁移是 `0136_share_value_quota_breakdown.sql`。连接打开时就执行 `PRAGMA foreign_keys = ON`，每个迁移在 Immediate 事务中执行，事务内无法关闭外键 | `schema/`、`src/schema.rs`、`src/store.rs` |
 
 当前没有任何代码读取 agent 相关的请求头，所有请求都按协议和模型选路。
@@ -169,7 +169,7 @@ pi 的身份头集中在 `packages/ai/src/utils/identity.ts`，coding-agent 的�
 | 顺序 | 来源（`detectionSource`） | 规则 |
 |---|---|---|
 | 1 | `path` | 统一入口保留路径前缀 `/agent/<key>/`，例如 `https://api.<域名>/agent/agy/v1beta/models/...`。去掉前缀后再推断协议。`<key>` 不认识时返回 404 `user_model_route_agent_unknown`，不静默回退 |
-| 2 | `header` | `x-cc-switch-agent: <key>`。不认识的值返回 400 `user_model_route_agent_unknown`。转发到上游前删除这个头 |
+| 2 | `header` | `x-tokenswitch-agent: <key>`。不认识的值返回 400 `user_model_route_agent_unknown`。转发到上游前删除这个头 |
 | 3 | `fingerprint` | 4.3 节的规则 |
 | 4 | `none` | 识别不出，走默认通用层 |
 
@@ -216,8 +216,8 @@ pi 的身份头集中在 `packages/ai/src/utils/identity.ts`，coding-agent 的�
 
 1. **剥离前缀：** 在 `user_model_proxy_handler` 里、`BodyContext::attach` 之前解析前缀。识别到 `/agent/<key>/` 时，把请求的 URI 改写为去掉前缀的路径，查询串原样保留，原始 key 存进请求扩展（`AgentPathPrefix(String)`）。这样请求体日志的 endpoint、`user_model_proxy_handler_inner` 取的局部变量 `path`、模型列表、协议推断、请求体检查和转发都只看到改写后的路径。`OPTIONS` 和 `/v1/healthz` 照常按改写后的路径处理。
 2. **不认识的 key：** 前缀格式合法但 key 不认识时，同样剥离并存进扩展，在认证成功之后再返回 404 `user_model_route_agent_unknown`，详情为 `{agentKey, source:"path"}`。未认证的请求照常得到 401，不泄露前缀规则。
-3. **声明头：** 认证后读取 `x-cc-switch-agent`，不认识的值返回 400 `user_model_route_agent_unknown`，详情为 `{agentKey, source:"header"}`。
-4. **转发前删除：** `forward_to_selected_share` 在删除 `Cookie` 的同一处删除 `x-cc-switch-agent`。模型列表透传和推理转发都经过这里，不需要另外处理。
+3. **声明头：** 认证后读取 `x-tokenswitch-agent`，不认识的值返回 400 `user_model_route_agent_unknown`，详情为 `{agentKey, source:"header"}`。
+4. **转发前删除：** `forward_to_selected_share` 在删除 `Cookie` 的同一处删除 `x-tokenswitch-agent`。模型列表透传和推理转发都经过这里，不需要另外处理。
 5. **只有前缀没有路径**（例如 `/agent/codex`）按不支持的路径处理，返回 404 `user_model_route_path_unsupported`。
 6. **CORS 预检**不受前缀影响，沿用现在的统一处理。
 
@@ -396,13 +396,13 @@ Owner（`require_admin_session` 认可的管理员）可以在不发版的情况
   - 样式为 `h-9 rounded-lg`，未选中为 `slate-100`，选中为 `sky-100` / `sky-800`；
   - 每个标签显示该层的规则数，为 0 时不显示；
   - 窄屏下横向滚动，单独占一行；
-  - 当前层记在 `cc_switch_router_model_hub_layer_v1`，用法与现有的 `cc_switch_router_model_hub_protocol_v1` 相同。
+  - 当前层记在 `tokenswitch_router_model_hub_layer_v1`，用法与现有的 `tokenswitch_router_model_hub_protocol_v1` 相同。
 - **Agent 层工具栏：** 标题旁用一行 `text-xs text-slate-500` 说明这个 Agent 会用到的协议，例如“Grok 使用 OpenAI 兼容与 Claude 协议”；下面一行说明固定规则：某协议在本层有规则即只用本层，没有规则则继承默认通用。没有开关。
 - **自动识别状态：** Owner 模式不是 `route` 时，Agent 层顶部显示一行说明：“自动识别目前只观察、不参与选路；用显式声明的请求按本层路由”。
 - **规则编辑器：** 复用 `model-hub-rule-editor.tsx` 和候选穿梭框，按层过滤。草稿以“整个配置”为单位，切换层不丢草稿（原计划 D3）；待保存修改清单和单项还原（原计划 D4）也覆盖全部层。待保存清单每一项都标出所属层。
 - **继承说明：** 当前协议在 Agent 层没有规则时，规则列表下方放一块“继承自默认通用”的只读区，列出该协议下实际会被继承的默认规则。点击后跳转到默认层的对应规则。
 - **空状态：** 使用标准虚线框，文案为“未配置 Grok 规则，Grok 请求按默认通用路由”。
-- **接入方式：** 每个 Agent 层给出第 8 节表格中该 CLI 的配置写法，入口地址取响应里现有的 `apiBaseUrl`，并提供复制按钮。优先给带 `/agent/<key>` 前缀的 base URL；CLI 支持自定义请求头时，同时给出 `x-cc-switch-agent` 的写法。
+- **接入方式：** 每个 Agent 层给出第 8 节表格中该 CLI 的配置写法，入口地址取响应里现有的 `apiBaseUrl`，并提供复制按钮。优先给带 `/agent/<key>` 前缀的 base URL；CLI 支持自定义请求头时，同时给出 `x-tokenswitch-agent` 的写法。
 - **选路演练：** 测试抽屉（`model-hub-test-drawer.tsx`）增加 Agent 选择，默认是当前层，并增加“只演练不发送”。它调用 `resolve`，显示命中的层和规则、是否继承、候选顺序和每个候选被跳过的原因。原来的真实测试仍然调用 `/test`。
 
 ### 7.2 识别与路径视图
@@ -443,7 +443,7 @@ Owner（`require_admin_session` 认可的管理员）可以在不发版的情况
 | Claude Code | 环境变量 `ANTHROPIC_BASE_URL`（也可以写在 settings.json 的 `env` 里） | `<入口>/agent/claude-code`，**不带** `/v1`。SDK 自己拼 `/v1/messages?beta=true` | `ANTHROPIC_CUSTOM_HEADERS`，每行一个 `Name: value` | 只有设置了 `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY` 才会请求，地址为 `<base>/v1/models?limit=1000` | 本机 2.1.329 二进制字符串；`clients/claude-code/CHANGELOG.md:5963,8545` |
 | Codex CLI | `config.toml` 中 `[model_providers.<id>] base_url`；内置 openai provider 用 `openai_base_url` | `<入口>/agent/codex/v1`，**带** `/v1`。只支持 Responses 接口 | provider 的 `http_headers` 或 `env_http_headers` | 自定义 provider 会请求 `<base>/models?client_version=…`，期望的是 Codex 自己的目录格式 | `codex-rs/model-provider-info/src/lib.rs:157,206,211`、`codex-rs/codex-client/src/provider.rs:60-82`、`codex-rs/codex-api/src/endpoint/models.rs:33-45` |
 | Grok Build | `~/.grok/config.toml` 中 `[model_providers.<id>] base_url` 加 `api_backend` | `<入口>/agent/grok/v1`，**带** `/v1`，Messages 后端也一样（它拼的是 `messages`，不是 `v1/messages`） | provider 的 `extra_headers` 或 `env_http_headers` | 自定义 provider 不请求 | `crates/codegen/xai-grok-shell/src/agent/model_providers.rs:11-21`、`crates/codegen/xai-grok-sampler/src/client.rs:367-418,545-558` |
-| Antigravity CLI | Gemini API key 模式用 `GOOGLE_GEMINI_BASE_URL`；企业网关模式用 `AGY_LLM_GATEWAY_URL`，再加 `AGY_LLM_GATEWAY_WIRE_PROTOCOL` | `<入口>/agent/agy`，**不带**版本段。它自己拼 `/v1beta/...`，末尾多写的 `/v1beta` 也会被去掉。非 localhost 必须用 https | 只有网关模式支持（`AGY_LLM_GATEWAY_HEADERS`，例如 `x-cc-switch-agent: agy`）；Gemini API key 模式不支持 | 网关模式会请求 `/v1beta/models?pageSize=1000` 或 `/v1/models` | `clients/agy/CHANGELOG.md:298,331,1097,1108`；1.5.20 二进制 `buildGatewayHTTPRequest`、`admincontrols.init` |
+| Antigravity CLI | Gemini API key 模式用 `GOOGLE_GEMINI_BASE_URL`；企业网关模式用 `AGY_LLM_GATEWAY_URL`，再加 `AGY_LLM_GATEWAY_WIRE_PROTOCOL` | `<入口>/agent/agy`，**不带**版本段。它自己拼 `/v1beta/...`，末尾多写的 `/v1beta` 也会被去掉。非 localhost 必须用 https | 只有网关模式支持（`AGY_LLM_GATEWAY_HEADERS`，例如 `x-tokenswitch-agent: agy`）；Gemini API key 模式不支持 | 网关模式会请求 `/v1beta/models?pageSize=1000` 或 `/v1/models` | `clients/agy/CHANGELOG.md:298,331,1097,1108`；1.5.20 二进制 `buildGatewayHTTPRequest`、`admincontrols.init` |
 | OpenCode | `opencode.json` 中 `provider.<id>.options.baseURL`，由 `npm` 包决定接口 | `<入口>/agent/opencode/v1`，Anthropic 和 OpenAI 两类都**带** `/v1`；Gemini 类为 `<入口>/agent/opencode/v1beta` | provider 或 model 的 `headers` | 一般的自定义 provider 不请求 | `packages/core/src/v1/config/provider.ts:63,86-89`、`packages/ai/src/route/endpoint.ts:49-61`、`packages/core/src/aisdk-native.ts:114-139` |
 | pi | `~/.pi/agent/models.json` 中 `providers.<id>.baseUrl` 加 `api` | `openai-completions`、`openai-responses` 用 `<入口>/agent/pi/v1`；`anthropic-messages` 用 `<入口>/agent/pi`，**不带** `/v1`；`google-generative-ai` 用 `<入口>/agent/pi/v1beta` | provider、model 或 `modelOverrides` 的 `headers`，值可以是字面量、`$ENV` 或 `!command` | 自定义 provider 不请求 | `packages/coding-agent/src/core/model-config.ts:37-39,52-53,91-107`、`packages/ai/src/api/anthropic-messages.ts:771`、`packages/ai/src/providers/anthropic.ts:78` |
 
@@ -451,7 +451,7 @@ Owner（`require_admin_session` 认可的管理员）可以在不发版的情况
 
 - **版本段最容易写错。** pi 官方文档里的 Anthropic 示例 `"baseUrl": "https://proxy.example.com/v1"`（`packages/coding-agent/docs/models.md:74`）会拼出 `/v1/v1/messages`。`agent-access.ts` 生成配置片段时按上表处理版本段，界面上也注明哪些不带 `/v1`。
 - **自定义头的限制：**
-  - `agy` 只有网关模式能加头。保留头名单（3.2 节）不含 `x-cc-switch-agent`，所以网关模式可以用声明头。配置片段仍然只给路径前缀的写法，因为 Gemini API key 模式加不了头，而前缀两种模式都能用。
+  - `agy` 只有网关模式能加头。保留头名单（3.2 节）不含 `x-tokenswitch-agent`，所以网关模式可以用声明头。配置片段仍然只给路径前缀的写法，因为 Gemini API key 模式加不了头，而前缀两种模式都能用。
   - Claude Code 的 `ANTHROPIC_CUSTOM_HEADERS` 如果来自项目或托管 settings，设置路由类请求头时要用户确认，所以配置片段写成 shell 环境变量。
 - **模型列表：** 模型列表请求也带前缀，所以和推理请求按同一层选路（5.4 节）。Codex 期望 Codex 自己的目录格式，这是现在就存在的情况，本轮不改。
 - **本轮不改变的部分：** Codex 的 WebSocket 传输和推理请求用同一个 URL，统一入口对它的支持沿用现状。
@@ -517,7 +517,7 @@ Owner（`require_admin_session` 认可的管理员）可以在不发版的情况
 |---|---|---|
 | 凭据 | 只保留头名，值一律丢弃 | `authorization`、`proxy-authorization`、`x-api-key`、`x-goog-api-key`、`cookie`，以及名称含 `token`、`secret`、`auth`、`key`、`signature`、`password` 的头 |
 | 网络信息 | 整个丢弃 | `x-forwarded-*`、`forwarded`、`x-real-ip`、`cf-connecting-ip`、`true-client-ip`、`via` |
-| 白名单 | 保留原值，最长 512 字节 | `user-agent`、`x-app`、`originator`、`anthropic-version`、`anthropic-beta`、`openai-beta`、`x-stainless-lang`、`x-stainless-runtime`、`x-stainless-runtime-version`、`x-stainless-os`、`x-stainless-arch`、`x-stainless-package-version`、`x-grok-client-identifier`、`x-grok-client-version`、`x-openai-subagent`、`x-goog-api-client`、`x-cc-switch-agent`、`x-opencode-client`、`accept`、`content-type` |
+| 白名单 | 保留原值，最长 512 字节 | `user-agent`、`x-app`、`originator`、`anthropic-version`、`anthropic-beta`、`openai-beta`、`x-stainless-lang`、`x-stainless-runtime`、`x-stainless-runtime-version`、`x-stainless-os`、`x-stainless-arch`、`x-stainless-package-version`、`x-grok-client-identifier`、`x-grok-client-version`、`x-openai-subagent`、`x-goog-api-client`、`x-tokenswitch-agent`、`x-opencode-client`、`accept`、`content-type` |
 | 其他 | 只保留头名和值的形态 | 例如 `<uuid>`、`<hex:32>`、`<int>`、`<json>`、`<len:57>`，用于会话 ID、`x-codex-turn-*`、`x-grok-conv-id` 等 |
 
 - **请求行：** 方法、去掉前缀后的路径（路径中的模型名替换为 `<model>`）、查询参数名、协议推断结果，以及路径前缀中的 Agent key（没有时为空）。采集发生在读取请求体之前，所以不记录请求体中的模型名。

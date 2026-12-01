@@ -240,7 +240,7 @@ pub(crate) fn wake_recovered_revocations_tx(
                AND operation.action = 'revoke' AND operation.status = 'pending'
                AND subscription.status IN ('revoke_pending', 'billing_suspend_pending')
                AND operation.dead_lettered_at IS NULL AND operation.attempts < ?3
-               AND operation.last_error_code IN ('control_ack_timeout', 'cc_switch_share_revision_conflict')
+               AND operation.last_error_code IN ('control_ack_timeout', 'tokenswitch_share_revision_conflict')
                AND operation.last_attempt_config_revision < ?4
                AND COALESCE(operation.last_recovery_revision, -1) < ?4
                AND operation.next_attempt_at > ?5",

@@ -34,6 +34,7 @@ jobs:
         run: |
           bash scripts/ci/timed.sh 'Provenance audit' node scripts/audit/audit-source-provenance.mjs
           node scripts/audit/audit-provider-icon-provenance.mjs
+          node scripts/audit/audit-brand-name.mjs
           node --test scripts/audit/source-provenance.test.mjs scripts/audit/provider-icon-provenance.test.mjs scripts/audit/provider-presentation.test.mjs scripts/audit/share-contract-versions.test.mjs scripts/ci/ci.test.mjs
 
       - name: Cache Twemoji flag sources
@@ -208,16 +209,16 @@ jobs:
 
       - name: Build release binary
         env:
-          CC_SWITCH_ROUTER_BUILD_COMMIT: ${{ github.sha }}
+          TOKENSWITCH_ROUTER_BUILD_COMMIT: ${{ github.sha }}
           # Keep function names for the separate diagnostic artifact.
           CARGO_PROFILE_RELEASE_STRIP: debuginfo
         run: bash scripts/ci/timed.sh 'Rust release compilation' cargo build --locked --release --target x86_64-unknown-linux-gnu --message-format=json-render-diagnostics > "$RUNNER_TEMP/router-build.log"
 
       - name: Prepare release assets
         run: |
-          binary=target/x86_64-unknown-linux-gnu/release/cc-switch-router
-          asset=release-files/cc-switch-router-linux-amd64
-          symbols="$RUNNER_TEMP/cc-switch-router.debug"
+          binary=target/x86_64-unknown-linux-gnu/release/tokenswitch-router
+          asset=release-files/tokenswitch-router-linux-amd64
+          symbols="$RUNNER_TEMP/tokenswitch-router.debug"
           mkdir -p release-files
           objcopy --only-keep-debug "$binary" "$symbols"
           strip --strip-all -o "$asset" "$binary"
@@ -228,21 +229,21 @@ jobs:
         run: |
           out_dir=$(jq -Rr --arg pkg "$(cargo pkgid --locked)" 'fromjson? | select(.reason == "build-script-executed" and .package_id == $pkg) | .out_dir' "$RUNNER_TEMP/router-build.log")
           test -d "$out_dir"
-          bash scripts/ci/timed.sh 'Release artifact verification' node scripts/ci/verify-release.mjs release-files/cc-switch-router-linux-amd64 frontend/out "$GITHUB_SHA" "$out_dir"
+          bash scripts/ci/timed.sh 'Release artifact verification' node scripts/ci/verify-release.mjs release-files/tokenswitch-router-linux-amd64 frontend/out "$GITHUB_SHA" "$out_dir"
 
       - name: Upload matching diagnostic symbols
         uses: actions/upload-artifact@v6
         with:
           name: router-symbols-${{ github.sha }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/cc-switch-router.debug
+          path: ${{ runner.temp }}/tokenswitch-router.debug
           if-no-files-found: error
           retention-days: 14
 
       - name: Upload artifact
         uses: actions/upload-artifact@v6
         with:
-          name: cc-switch-router-linux-amd64
-          path: release-files/cc-switch-router-linux-amd64
+          name: tokenswitch-router-linux-amd64
+          path: release-files/tokenswitch-router-linux-amd64
           if-no-files-found: error
           compression-level: 1
           retention-days: 3
@@ -266,7 +267,7 @@ jobs:
       - name: Download verified artifact from this run
         uses: actions/download-artifact@v7
         with:
-          name: cc-switch-router-linux-amd64
+          name: tokenswitch-router-linux-amd64
           path: release-files
 
       - name: Publish only the current master without deleting latest

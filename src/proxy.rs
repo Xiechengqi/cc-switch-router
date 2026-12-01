@@ -39,13 +39,13 @@ use crate::store::{
 };
 
 const HEALTH_PROBE_FAILURE_CACHE_TTL: Duration = Duration::from_secs(2);
-const CLIENT_WEB_USER_EMAIL_HEADER: &str = "x-cc-switch-web-user-email";
-const CLIENT_WEB_ROLE_HEADER: &str = "x-cc-switch-web-role";
-const CLIENT_WEB_INSTALLATION_ID_HEADER: &str = "x-cc-switch-installation-id";
-const CLIENT_WEB_SUBDOMAIN_HEADER: &str = "x-cc-switch-client-tunnel-subdomain";
-const SHARE_USER_COUNTRY_HEADER: &str = "X-CC-Switch-User-Country";
-const SHARE_USER_COUNTRY_ISO3_HEADER: &str = "X-CC-Switch-User-Country-Iso3";
-const SHARE_DATA_SOURCE_HEADER: &str = "X-CC-Switch-Data-Source";
+const CLIENT_WEB_USER_EMAIL_HEADER: &str = "x-tokenswitch-web-user-email";
+const CLIENT_WEB_ROLE_HEADER: &str = "x-tokenswitch-web-role";
+const CLIENT_WEB_INSTALLATION_ID_HEADER: &str = "x-tokenswitch-installation-id";
+const CLIENT_WEB_SUBDOMAIN_HEADER: &str = "x-tokenswitch-client-tunnel-subdomain";
+const SHARE_USER_COUNTRY_HEADER: &str = "X-TokenSwitch-User-Country";
+const SHARE_USER_COUNTRY_ISO3_HEADER: &str = "X-TokenSwitch-User-Country-Iso3";
+const SHARE_DATA_SOURCE_HEADER: &str = "X-TokenSwitch-Data-Source";
 const IMAGE_JOB_MAX_RUNNING_PER_SHARE: usize = 1;
 const MAX_PROXY_ERROR_RESPONSE_BODY_BYTES: usize = 1024 * 1024;
 const SHARE_REQUEST_ERROR_SNAPSHOT_BODY_LIMIT_BYTES: usize =
@@ -1140,7 +1140,7 @@ impl ShareLlmProxyMetricsGuard {
 
 fn share_error_code(headers: &HeaderMap) -> Option<String> {
     headers
-        .get("x-cc-switch-error-code")?
+        .get("x-tokenswitch-error-code")?
         .to_str()
         .ok()
         .filter(|s| s.len() <= 96 && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_'))
@@ -1149,17 +1149,17 @@ fn share_error_code(headers: &HeaderMap) -> Option<String> {
 
 fn llm_error_kind(status: StatusCode, headers: &HeaderMap) -> Option<String> {
     let error_code = headers
-        .get("x-cc-switch-error-code")
+        .get("x-tokenswitch-error-code")
         .and_then(|value| value.to_str().ok())
         .map(str::trim);
     if error_code.is_some_and(|code| {
         matches!(
             code,
-            "cc_switch_user_concurrency_limit_exceeded"
-                | "cc_switch_share_concurrency_limit_exceeded"
-                | "cc_switch_provider_account_concurrency_limit_exceeded"
-                | "cc_switch_free_share_ip_concurrency_limit_exceeded"
-                | "cc_switch_image_concurrency_limit_exceeded"
+            "tokenswitch_user_concurrency_limit_exceeded"
+                | "tokenswitch_share_concurrency_limit_exceeded"
+                | "tokenswitch_provider_account_concurrency_limit_exceeded"
+                | "tokenswitch_free_share_ip_concurrency_limit_exceeded"
+                | "tokenswitch_image_concurrency_limit_exceeded"
         )
     }) {
         return Some("concurrency_limited".into());
@@ -2292,7 +2292,7 @@ async fn gateway_proxy_handler_inner(
             );
             return llm_concurrency_response(
                 &request_app,
-                "cc_switch_share_concurrency_limit_exceeded",
+                "tokenswitch_share_concurrency_limit_exceeded",
                 "share",
                 exceeded.current,
                 exceeded.limit,
@@ -2324,7 +2324,7 @@ async fn gateway_proxy_handler_inner(
                 );
                 return llm_concurrency_response(
                     &request_app,
-                    "cc_switch_free_share_ip_concurrency_limit_exceeded",
+                    "tokenswitch_free_share_ip_concurrency_limit_exceeded",
                     "free_share_ip",
                     exceeded.current,
                     exceeded.limit,
@@ -2358,13 +2358,13 @@ async fn gateway_proxy_handler_inner(
         }
         builder = builder.header(name, value);
     }
-    builder = builder.header("X-CC-Switch-Share-Id", share_id.as_str());
-    builder = builder.header("X-CC-Switch-Share-Subdomain", route.subdomain.as_str());
+    builder = builder.header("X-TokenSwitch-Share-Id", share_id.as_str());
+    builder = builder.header("X-TokenSwitch-Share-Subdomain", route.subdomain.as_str());
     builder = builder.header(SHARE_DATA_SOURCE_HEADER, "gateway");
     builder = with_share_user_country_headers(builder, client_metadata.country_code.as_deref());
 
     let live_request_id = admission_request_id;
-    builder = builder.header("X-CC-Switch-Request-Id", live_request_id.as_str());
+    builder = builder.header("X-TokenSwitch-Request-Id", live_request_id.as_str());
     let share_cancellation = share_permit.cancellation_token();
     let Some(signed_builder) = await_share_request_or_cancel(
         &share_cancellation,
@@ -2664,11 +2664,11 @@ async fn user_model_proxy_handler_inner(
             response.headers_mut().insert(header::RETRY_AFTER, value);
         }
         response.headers_mut().insert(
-            "x-cc-switch-error-code",
-            HeaderValue::from_static("cc_switch_router_auth_client_banned"),
+            "x-tokenswitch-error-code",
+            HeaderValue::from_static("tokenswitch_router_auth_client_banned"),
         );
         response.headers_mut().insert(
-            "x-cc-switch-error-scope",
+            "x-tokenswitch-error-scope",
             HeaderValue::from_static("router"),
         );
         return response;
@@ -3514,7 +3514,7 @@ fn unified_model_list_response(app_type: &str, models: Vec<String>) -> Response 
                 "id": model,
                 "object": "model",
                 "created": 0,
-                "owned_by": "openai-via-cc-switch-router",
+                "owned_by": "openai-via-tokenswitch-router",
             })).collect::<Vec<_>>()
         }),
     )
@@ -3987,7 +3987,7 @@ pub(crate) fn with_unified_api_cors(mut response: Response) -> Response {
     response.headers_mut().insert(
         header::ACCESS_CONTROL_EXPOSE_HEADERS,
         HeaderValue::from_static(
-            "x-request-id, x-cc-switch-request-id, x-cc-switch-ingress-request-id, x-cc-switch-error-code, x-cc-switch-error-scope, x-share-router-error, retry-after",
+            "x-request-id, x-tokenswitch-request-id, x-tokenswitch-ingress-request-id, x-tokenswitch-error-code, x-tokenswitch-error-scope, x-share-router-error, retry-after",
         ),
     );
     response
@@ -4134,7 +4134,7 @@ async fn proxy_handler_inner(state: ServerState, peer: SocketAddr, req: Request)
     let is_dashboard_test = peer.ip().is_loopback()
         && parts
             .headers
-            .get("x-cc-switch-dashboard-test")
+            .get("x-tokenswitch-dashboard-test")
             .and_then(|value| value.to_str().ok())
             .is_some_and(|value| value == "1" || value.eq_ignore_ascii_case("true"));
     let request_source = if is_dashboard_test {
@@ -4501,7 +4501,7 @@ async fn proxy_handler_inner(state: ServerState, peer: SocketAddr, req: Request)
                     path = %path_and_query,
                     subdomain = %route.subdomain,
                     installation_id = route.installation_id().unwrap_or("-"),
-                    "proxy client web auth passthrough: tunnel owner metadata missing, forwarding bearer to cc-switch-server"
+                    "proxy client web auth passthrough: tunnel owner metadata missing, forwarding bearer to tokenswitch-client"
                 );
                 client_web_session = None;
             } else {
@@ -4763,7 +4763,7 @@ async fn proxy_handler_inner(state: ServerState, peer: SocketAddr, req: Request)
         }
         // Strip client-supplied user/share credentials on share routes; router
         // authenticates the caller at the edge (user_api_token + email ACL)
-        // and the cc-switch-server tunnel only needs the share id we inject below.
+        // and the tokenswitch-client tunnel only needs the share id we inject below.
         if should_strip_direct_proxy_internal_header(n, is_internal_share_router_path) {
             continue;
         }
@@ -4783,19 +4783,19 @@ async fn proxy_handler_inner(state: ServerState, peer: SocketAddr, req: Request)
         builder = builder.header(name, value);
     }
 
-    // Inject share id so cc-switch-server can identify the share on its tunnel side
+    // Inject share id so tokenswitch-client can identify the share on its tunnel side
     // and attribute usage. There is no longer a separate share_token credential —
     // tunnel transport itself is the only authority that we are speaking on
     // behalf of this share.
     if let Some(ref share_id) = route.share_id {
-        builder = builder.header("X-CC-Switch-Share-Id", share_id.as_str());
+        builder = builder.header("X-TokenSwitch-Share-Id", share_id.as_str());
     }
-    builder = builder.header("X-CC-Switch-Share-Subdomain", route.subdomain.as_str());
+    builder = builder.header("X-TokenSwitch-Share-Subdomain", route.subdomain.as_str());
     if route.is_share() {
         builder = builder.header(SHARE_DATA_SOURCE_HEADER, "direct");
     }
     if let Some(ref email) = api_user_email {
-        builder = builder.header("X-CC-Switch-User-Email", email.as_str());
+        builder = builder.header("X-TokenSwitch-User-Email", email.as_str());
     }
     if route.is_share() {
         builder = with_share_user_country_headers(builder, client_metadata.country_code.as_deref());
@@ -4871,7 +4871,7 @@ async fn proxy_handler_inner(state: ServerState, peer: SocketAddr, req: Request)
                     .clone();
                 return llm_concurrency_response(
                     app,
-                    "cc_switch_share_concurrency_limit_exceeded",
+                    "tokenswitch_share_concurrency_limit_exceeded",
                     "share",
                     exceeded.current,
                     exceeded.limit,
@@ -4921,7 +4921,7 @@ async fn proxy_handler_inner(state: ServerState, peer: SocketAddr, req: Request)
                     .clone();
                 return llm_concurrency_response(
                     &app,
-                    "cc_switch_free_share_ip_concurrency_limit_exceeded",
+                    "tokenswitch_free_share_ip_concurrency_limit_exceeded",
                     "free_share_ip",
                     exceeded.current,
                     exceeded.limit,
@@ -4963,7 +4963,7 @@ async fn proxy_handler_inner(state: ServerState, peer: SocketAddr, req: Request)
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .request_id = live_request_id.clone();
     if let Some(ref request_id) = live_request_id {
-        builder = builder.header("X-CC-Switch-Request-Id", request_id.as_str());
+        builder = builder.header("X-TokenSwitch-Request-Id", request_id.as_str());
     }
     if route.is_share() || route.is_client_web() {
         let installation_id = route.installation_id().unwrap_or_default();
@@ -5399,12 +5399,13 @@ fn requested_model_blocked_response(app_type: &str, requested_model: &str) -> Re
         serde_json::json!({ "appType": app_type, "requestedModel": requested_model }),
     );
     response.headers_mut().insert(
-        "x-cc-switch-error-code",
+        "x-tokenswitch-error-code",
         HeaderValue::from_static("share_requested_model_blocked"),
     );
-    response
-        .headers_mut()
-        .insert("x-cc-switch-error-scope", HeaderValue::from_static("share"));
+    response.headers_mut().insert(
+        "x-tokenswitch-error-scope",
+        HeaderValue::from_static("share"),
+    );
     response.extensions_mut().insert(LocalRequestedModelBlocked);
     response
 }
@@ -5692,7 +5693,7 @@ async fn handle_image_generation_stream_submit(
             );
             return llm_concurrency_response(
                 "codex",
-                "cc_switch_share_concurrency_limit_exceeded",
+                "tokenswitch_share_concurrency_limit_exceeded",
                 "share",
                 exceeded.current,
                 exceeded.limit,
@@ -5724,7 +5725,7 @@ async fn handle_image_generation_stream_submit(
                 );
                 return llm_concurrency_response(
                     "codex",
-                    "cc_switch_free_share_ip_concurrency_limit_exceeded",
+                    "tokenswitch_free_share_ip_concurrency_limit_exceeded",
                     "free_share_ip",
                     exceeded.current,
                     exceeded.limit,
@@ -5760,7 +5761,7 @@ async fn handle_image_generation_stream_submit(
             );
             return llm_concurrency_response(
                 "codex",
-                "cc_switch_image_concurrency_limit_exceeded",
+                "tokenswitch_image_concurrency_limit_exceeded",
                 "image",
                 exceeded.current,
                 exceeded.limit,
@@ -5827,13 +5828,13 @@ async fn handle_image_generation_stream_submit(
         .post(target)
         .header(header::CONTENT_TYPE, "application/json")
         .header(header::ACCEPT, "text/event-stream")
-        .header("X-CC-Switch-Share-Subdomain", route.subdomain.as_str())
+        .header("X-TokenSwitch-Share-Subdomain", route.subdomain.as_str())
         .header(SHARE_DATA_SOURCE_HEADER, "direct");
     if let Some(share_id) = route.share_id.as_deref() {
-        builder = builder.header("X-CC-Switch-Share-Id", share_id);
+        builder = builder.header("X-TokenSwitch-Share-Id", share_id);
     }
     if let Some(email) = api_user_email.as_deref() {
-        builder = builder.header("X-CC-Switch-User-Email", email);
+        builder = builder.header("X-TokenSwitch-User-Email", email);
     }
     builder = with_share_user_country_headers(builder, Some(user_country.as_str()));
 
@@ -7374,7 +7375,7 @@ fn llm_concurrency_response(
                 "details": [{
                     "@type": "type.googleapis.com/google.rpc.ErrorInfo",
                     "reason": code.to_ascii_uppercase(),
-                    "domain": "cc-switch",
+                    "domain": "tokenswitch",
                     "metadata": {
                         "code": code,
                         "retryable": "false",
@@ -7401,14 +7402,14 @@ fn llm_concurrency_response(
     );
     response
         .headers_mut()
-        .insert("x-cc-switch-error-code", HeaderValue::from_static(code));
+        .insert("x-tokenswitch-error-code", HeaderValue::from_static(code));
     response
         .headers_mut()
-        .insert("x-cc-switch-error-scope", HeaderValue::from_static(scope));
+        .insert("x-tokenswitch-error-scope", HeaderValue::from_static(scope));
     if let Ok(value) = HeaderValue::from_str(request_id) {
         response
             .headers_mut()
-            .insert("x-cc-switch-request-id", value.clone());
+            .insert("x-tokenswitch-request-id", value.clone());
         response.headers_mut().insert("x-request-id", value);
     }
     if surface == InferenceSurface::Anthropic {
@@ -7483,16 +7484,16 @@ fn client_banned_response(
     }
     let mut response = simple_response(StatusCode::FORBIDDEN, "client-banned");
     let code = if scope == "share" {
-        "cc_switch_share_client_banned"
+        "tokenswitch_share_client_banned"
     } else {
-        "cc_switch_router_auth_client_banned"
+        "tokenswitch_router_auth_client_banned"
     };
     response
         .headers_mut()
-        .insert("x-cc-switch-error-code", HeaderValue::from_static(code));
+        .insert("x-tokenswitch-error-code", HeaderValue::from_static(code));
     response
         .headers_mut()
-        .insert("x-cc-switch-error-scope", HeaderValue::from_static(scope));
+        .insert("x-tokenswitch-error-scope", HeaderValue::from_static(scope));
     if let Ok(value) = HeaderValue::from_str(&remaining.as_secs().max(1).to_string()) {
         response.headers_mut().insert(header::RETRY_AFTER, value);
     }
@@ -7566,7 +7567,7 @@ fn internal_i64_header(headers: &HeaderMap, name: &'static str) -> Option<i64> {
 }
 
 fn is_internal_upstream_response_header(name: &str) -> bool {
-    name.starts_with("x-cc-switch-internal-")
+    name.starts_with("x-tokenswitch-internal-")
 }
 
 fn copy_upstream_response_headers(source: &HeaderMap, target: &mut HeaderMap) {
@@ -7769,25 +7770,25 @@ fn is_internal_share_context_header(name: &str) -> bool {
         || name.starts_with("x-cc-gateway-")
         || matches!(
             name,
-            "x-cc-switch-share-id"
-                | "x-cc-switch-share-subdomain"
-                | "x-cc-switch-request-id"
-                | "x-cc-switch-user-email"
-                | "x-cc-switch-user-country"
-                | "x-cc-switch-user-country-iso3"
-                | "x-cc-switch-data-source"
-                | "x-cc-switch-source"
-                | "x-cc-switch-health-check"
-                | "x-cc-switch-web-user-email"
-                | "x-cc-switch-web-role"
-                | "x-cc-switch-installation-id"
-                | "x-cc-switch-client-tunnel-subdomain"
+            "x-tokenswitch-share-id"
+                | "x-tokenswitch-share-subdomain"
+                | "x-tokenswitch-request-id"
+                | "x-tokenswitch-user-email"
+                | "x-tokenswitch-user-country"
+                | "x-tokenswitch-user-country-iso3"
+                | "x-tokenswitch-data-source"
+                | "x-tokenswitch-source"
+                | "x-tokenswitch-health-check"
+                | "x-tokenswitch-web-user-email"
+                | "x-tokenswitch-web-role"
+                | "x-tokenswitch-installation-id"
+                | "x-tokenswitch-client-tunnel-subdomain"
                 | "x-user-email"
                 | "x-user-country"
                 | "x-user-country-iso3"
                 | "x-share-router-health-check"
                 | "x-share-router-probe"
-                | "x-cc-switch-dashboard-test"
+                | "x-tokenswitch-dashboard-test"
                 | crate::ingress_context::INGRESS_CONTEXT_HEADER
                 | crate::ingress_context::INGRESS_SIGNATURE_HEADER
                 | crate::ingress_context::INGRESS_BODY_LIMIT_HEADER
@@ -7826,7 +7827,7 @@ mod credential_boundary_tests {
         let mut upstream = HeaderMap::new();
         upstream.append(
             header::SET_COOKIE,
-            "cc_switch_router_access=forged; Domain=.router.test"
+            "tokenswitch_router_access=forged; Domain=.router.test"
                 .parse()
                 .unwrap(),
         );
@@ -7982,17 +7983,21 @@ fn share_abuse_signal<'a>(status: StatusCode, headers: &'a HeaderMap) -> Option<
     if !matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
         return None;
     }
-    let code = headers.get("x-cc-switch-error-code")?.to_str().ok()?.trim();
-    let scope = headers
-        .get("x-cc-switch-error-scope")?
+    let code = headers
+        .get("x-tokenswitch-error-code")?
         .to_str()
         .ok()?
         .trim();
-    if code != "cc_switch_share_client_abuse" || scope != "share" {
+    let scope = headers
+        .get("x-tokenswitch-error-scope")?
+        .to_str()
+        .ok()?
+        .trim();
+    if code != "tokenswitch_share_client_abuse" || scope != "share" {
         return None;
     }
     let reason = headers
-        .get("x-cc-switch-abuse-reason")?
+        .get("x-tokenswitch-abuse-reason")?
         .to_str()
         .ok()?
         .trim();
@@ -8114,7 +8119,7 @@ async fn resolve_client_web_bearer(
         && crate::online_client_market::management_protected(state, installation_id).await?
     {
         // Market Clients are separate trust domains. Their bearer token must
-        // pass through to cc-switch-server for local password/owner OTP auth;
+        // pass through to tokenswitch-client for local password/owner OTP auth;
         // Router sessions and Router admins are never delegated into them.
         return Ok(None);
     }
@@ -8757,7 +8762,7 @@ mod tests {
             (
                 [(
                     header::SET_COOKIE,
-                    "cc_switch_router_access=forged; Domain=.router.test",
+                    "tokenswitch_router_access=forged; Domain=.router.test",
                 )],
                 "upstream reached",
             )
@@ -8797,7 +8802,7 @@ mod tests {
             .header("host", "cookie-share.router.test")
             .header(
                 header::COOKIE,
-                "cc_switch_router_access=exposed-old-session; unrelated=also-secret",
+                "tokenswitch_router_access=exposed-old-session; unrelated=also-secret",
             )
             .header(header::AUTHORIZATION, "Bearer caller-secret")
             .body(Body::empty())
@@ -9201,7 +9206,7 @@ mod tests {
             store: AppStore::new(config).unwrap(),
             server_logs: Arc::new(crate::server_logs::ServerLogStore::disabled_for_tests(
                 std::env::temp_dir().join(format!(
-                    "cc-switch-router-proxy-server-logs-{}",
+                    "tokenswitch-router-proxy-server-logs-{}",
                     Uuid::new_v4()
                 )),
             )),
@@ -9229,7 +9234,7 @@ mod tests {
             ip_blacklist_stats: Arc::new(crate::ip_blacklist_stats::IpBlacklistStats::new()),
             upgrade_registry: Arc::new(crate::admin::upgrade::UpgradeRegistry::new()),
             share_edit_events,
-            env_path: std::env::temp_dir().join("cc-switch-router-proxy-test.env"),
+            env_path: std::env::temp_dir().join("tokenswitch-router-proxy-test.env"),
             settings_runtime: crate::admin::settings::SettingsRuntimeSnapshot::for_tests(),
             start_instant: Instant::now(),
             scheduling_overrides: crate::scheduling_signals::OverrideStore::new(),
@@ -9367,7 +9372,7 @@ mod tests {
     fn proxy_test_config(name: &str) -> Config {
         let data_dir = std::env::temp_dir();
         let db_path = data_dir.join(format!(
-            "cc-switch-router-proxy-{name}-{}.db",
+            "tokenswitch-router-proxy-{name}-{}.db",
             Uuid::new_v4()
         ));
         Config {
@@ -9383,7 +9388,7 @@ mod tests {
             data_dir,
             database: crate::config::DatabaseConfig::local(db_path),
             host_key_path: std::env::temp_dir().join(format!(
-                "cc-switch-router-proxy-{name}-{}.key",
+                "tokenswitch-router-proxy-{name}-{}.key",
                 Uuid::new_v4()
             )),
 
@@ -9423,7 +9428,7 @@ mod tests {
             metrics: crate::config::MetricsConfig {
                 enabled: false,
                 db_path: std::env::temp_dir().join(format!(
-                    "cc-switch-router-proxy-{name}-{}-metrics.db",
+                    "tokenswitch-router-proxy-{name}-{}-metrics.db",
                     Uuid::new_v4()
                 )),
                 retention_days: 7,
@@ -9638,7 +9643,7 @@ mod tests {
             .is_none()
         );
         assert!(is_internal_upstream_response_header(
-            "x-cc-switch-internal-anything"
+            "x-tokenswitch-internal-anything"
         ));
         assert!(!is_internal_upstream_response_header(
             "x-application-header"
@@ -9866,7 +9871,7 @@ mod tests {
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
         assert!(response.headers().contains_key(header::RETRY_AFTER));
         assert_eq!(
-            response.headers().get("x-cc-switch-error-scope"),
+            response.headers().get("x-tokenswitch-error-scope"),
             Some(&HeaderValue::from_static("router"))
         );
         assert_eq!(
@@ -10094,7 +10099,10 @@ mod tests {
         .await;
         assert_eq!(codex["object"], "list");
         assert_eq!(codex["data"][0]["object"], "model");
-        assert_eq!(codex["data"][0]["owned_by"], "openai-via-cc-switch-router");
+        assert_eq!(
+            codex["data"][0]["owned_by"],
+            "openai-via-tokenswitch-router"
+        );
         assert!(codex.get("has_more").is_none());
 
         let gemini = response_json(gemini_catalog_response(BTreeMap::from([(
@@ -10590,18 +10598,18 @@ mod tests {
             (
                 "codex",
                 "/error/code",
-                "cc_switch_share_concurrency_limit_exceeded",
+                "tokenswitch_share_concurrency_limit_exceeded",
             ),
             (
                 "claude",
                 "/error/code",
-                "cc_switch_share_concurrency_limit_exceeded",
+                "tokenswitch_share_concurrency_limit_exceeded",
             ),
             ("gemini", "/error/status", "ABORTED"),
         ] {
             let response = llm_concurrency_response(
                 app,
-                "cc_switch_share_concurrency_limit_exceeded",
+                "tokenswitch_share_concurrency_limit_exceeded",
                 "share",
                 4,
                 4,
@@ -10613,9 +10621,9 @@ mod tests {
             assert_eq!(
                 response
                     .headers()
-                    .get("x-cc-switch-error-code")
+                    .get("x-tokenswitch-error-code")
                     .and_then(|value| value.to_str().ok()),
-                Some("cc_switch_share_concurrency_limit_exceeded")
+                Some("tokenswitch_share_concurrency_limit_exceeded")
             );
             assert_eq!(
                 response
@@ -10648,7 +10656,7 @@ mod tests {
     #[tokio::test]
     async fn buffered_upstream_errors_preserve_native_contract() {
         let body = Bytes::from_static(
-            br#"{"error":{"message":"Account concurrency reached","code":"cc_switch_provider_account_concurrency_limit_exceeded"}}"#,
+            br#"{"error":{"message":"Account concurrency reached","code":"tokenswitch_provider_account_concurrency_limit_exceeded"}}"#,
         );
         let mut headers = HeaderMap::new();
         headers.insert(
@@ -10656,8 +10664,8 @@ mod tests {
             HeaderValue::from_static("application/json"),
         );
         headers.insert(
-            "x-cc-switch-error-code",
-            HeaderValue::from_static("cc_switch_provider_account_concurrency_limit_exceeded"),
+            "x-tokenswitch-error-code",
+            HeaderValue::from_static("tokenswitch_provider_account_concurrency_limit_exceeded"),
         );
         headers.insert(
             crate::ingress_context::INTERNAL_INGRESS_ERROR_HEADER,
@@ -10670,9 +10678,9 @@ mod tests {
         assert_eq!(
             response
                 .headers()
-                .get("x-cc-switch-error-code")
+                .get("x-tokenswitch-error-code")
                 .and_then(|value| value.to_str().ok()),
-            Some("cc_switch_provider_account_concurrency_limit_exceeded")
+            Some("tokenswitch_provider_account_concurrency_limit_exceeded")
         );
         assert!(
             response
@@ -10692,8 +10700,8 @@ mod tests {
     fn metric_error_kind_only_treats_stable_local_codes_as_concurrency() {
         let mut headers = HeaderMap::new();
         headers.insert(
-            "x-cc-switch-error-code",
-            HeaderValue::from_static("cc_switch_user_concurrency_limit_exceeded"),
+            "x-tokenswitch-error-code",
+            HeaderValue::from_static("tokenswitch_user_concurrency_limit_exceeded"),
         );
         assert_eq!(
             llm_error_kind(StatusCode::CONFLICT, &headers).as_deref(),
@@ -11587,25 +11595,25 @@ data: {"type":"image_generation.completed","b64_json":"iVBORw0KGgo="}
     #[test]
     fn router_owned_share_context_headers_are_never_forwarded_from_callers() {
         for name in [
-            "x-cc-switch-share-id",
-            "x-cc-switch-share-subdomain",
-            "x-cc-switch-request-id",
-            "x-cc-switch-user-email",
-            "x-cc-switch-user-country",
-            "x-cc-switch-user-country-iso3",
-            "x-cc-switch-data-source",
-            "x-cc-switch-source",
-            "x-cc-switch-health-check",
-            "x-cc-switch-web-user-email",
-            "x-cc-switch-web-role",
-            "x-cc-switch-installation-id",
-            "x-cc-switch-client-tunnel-subdomain",
+            "x-tokenswitch-share-id",
+            "x-tokenswitch-share-subdomain",
+            "x-tokenswitch-request-id",
+            "x-tokenswitch-user-email",
+            "x-tokenswitch-user-country",
+            "x-tokenswitch-user-country-iso3",
+            "x-tokenswitch-data-source",
+            "x-tokenswitch-source",
+            "x-tokenswitch-health-check",
+            "x-tokenswitch-web-user-email",
+            "x-tokenswitch-web-role",
+            "x-tokenswitch-installation-id",
+            "x-tokenswitch-client-tunnel-subdomain",
             "x-user-email",
             "x-user-country",
             "x-user-country-iso3",
             "x-share-router-health-check",
             "x-share-router-probe",
-            "x-cc-switch-dashboard-test",
+            "x-tokenswitch-dashboard-test",
             crate::ingress_context::INGRESS_CONTEXT_HEADER,
             crate::ingress_context::INGRESS_SIGNATURE_HEADER,
             crate::ingress_context::INGRESS_BODY_LIMIT_HEADER,
@@ -11628,7 +11636,7 @@ data: {"type":"image_generation.completed","b64_json":"iVBORw0KGgo="}
             assert!(!should_strip_direct_proxy_internal_header(name, true));
         }
         assert!(should_strip_direct_proxy_internal_header(
-            "x-cc-switch-share-id",
+            "x-tokenswitch-share-id",
             true
         ));
         assert!(should_strip_direct_proxy_internal_header(
@@ -12141,7 +12149,7 @@ data: {"type":"image_generation.completed","b64_json":"iVBORw0KGgo="}
                 [],
             )
             .expect("insert snapshot share");
-        let body_bytes = Bytes::from_static(br#"{"error":{"code":"cc_switch_rate_limited"}}"#);
+        let body_bytes = Bytes::from_static(br#"{"error":{"code":"tokenswitch_rate_limited"}}"#);
         let stream = proxy_response_body_stream(
             futures_util::stream::once(async move { Ok::<_, std::io::Error>(body_bytes) }),
             None,
@@ -12173,7 +12181,7 @@ data: {"type":"image_generation.completed","b64_json":"iVBORw0KGgo="}
         assert_eq!(chunks.len(), 1);
         assert_eq!(
             chunks[0].as_ref().unwrap().as_ref(),
-            br#"{"error":{"code":"cc_switch_rate_limited"}}"#
+            br#"{"error":{"code":"tokenswitch_rate_limited"}}"#
         );
         tokio::time::sleep(Duration::from_millis(80)).await;
         let listed = state
@@ -12185,7 +12193,7 @@ data: {"type":"image_generation.completed","b64_json":"iVBORw0KGgo="}
         assert_eq!(listed[0].status_code, 429);
         assert_eq!(
             listed[0].body_text,
-            r#"{"error":{"code":"cc_switch_rate_limited"}}"#
+            r#"{"error":{"code":"tokenswitch_rate_limited"}}"#
         );
         assert_eq!(listed[0].body_capture_reason, "buffered");
         assert_eq!(listed[0].caller_email.as_deref(), Some("alice@example.com"));
@@ -12661,12 +12669,15 @@ data: {"type":"image_generation.completed","b64_json":"iVBORw0KGgo="}
     fn share_abuse_signal_requires_typed_scope_and_allowlisted_reason() {
         let mut headers = HeaderMap::new();
         headers.insert(
-            "x-cc-switch-error-code",
-            HeaderValue::from_static("cc_switch_share_client_abuse"),
+            "x-tokenswitch-error-code",
+            HeaderValue::from_static("tokenswitch_share_client_abuse"),
         );
-        headers.insert("x-cc-switch-error-scope", HeaderValue::from_static("share"));
         headers.insert(
-            "x-cc-switch-abuse-reason",
+            "x-tokenswitch-error-scope",
+            HeaderValue::from_static("share"),
+        );
+        headers.insert(
+            "x-tokenswitch-abuse-reason",
             HeaderValue::from_static("invalid_share_client_credential"),
         );
         assert_eq!(
@@ -12675,7 +12686,7 @@ data: {"type":"image_generation.completed","b64_json":"iVBORw0KGgo="}
         );
 
         headers.insert(
-            "x-cc-switch-abuse-reason",
+            "x-tokenswitch-abuse-reason",
             HeaderValue::from_static("provider_forbidden"),
         );
         assert_eq!(share_abuse_signal(StatusCode::FORBIDDEN, &headers), None);

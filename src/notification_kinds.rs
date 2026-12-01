@@ -369,8 +369,8 @@ pub const KINDS: &[NoticeKind] = &[
         "Client 已离线",
         "Client {clientLabel} is confirmed offline.",
         "Client {clientLabel} 已确认离线。",
-        Some("Check the host and restart cc-switch-server if needed."),
-        Some("检查主机状态，必要时重启 cc-switch-server。"),
+        Some("Check the host and restart tokenswitch-client if needed."),
+        Some("检查主机状态，必要时重启 tokenswitch-client。"),
     ),
     record(
         "client_recovered",

@@ -6,8 +6,8 @@ use sha2::{Digest, Sha256};
 
 use crate::namespace::PROTOCOL_EPOCH;
 
-pub const INGRESS_CONTEXT_HEADER: &str = "x-cc-switch-ingress-context";
-pub const INGRESS_SIGNATURE_HEADER: &str = "x-cc-switch-ingress-signature";
+pub const INGRESS_CONTEXT_HEADER: &str = "x-tokenswitch-ingress-context";
+pub const INGRESS_SIGNATURE_HEADER: &str = "x-tokenswitch-ingress-signature";
 /// Router 为本次请求实际应用的请求体上限（字节，十进制）。
 ///
 /// 该头**不参与签名**：它只承载 Router 侧的天花板声明，Client 永远取
@@ -17,13 +17,13 @@ pub const INGRESS_SIGNATURE_HEADER: &str = "x-cc-switch-ingress-signature";
 ///
 /// 旧版 Client 不认识该头，会沿用自身硬编码上限；旧版 Router 不发送该头，
 /// 新版 Client 会回退到历史默认值。两个方向都可独立升级。
-pub const INGRESS_BODY_LIMIT_HEADER: &str = "x-cc-switch-ingress-body-limit";
-pub const INTERNAL_INGRESS_ERROR_HEADER: &str = "x-cc-switch-internal-ingress-error";
-pub const INTERNAL_INGRESS_AGE_MS_HEADER: &str = "x-cc-switch-internal-ingress-age-ms";
+pub const INGRESS_BODY_LIMIT_HEADER: &str = "x-tokenswitch-ingress-body-limit";
+pub const INTERNAL_INGRESS_ERROR_HEADER: &str = "x-tokenswitch-internal-ingress-error";
+pub const INTERNAL_INGRESS_AGE_MS_HEADER: &str = "x-tokenswitch-internal-ingress-age-ms";
 pub const INTERNAL_INGRESS_SERVER_TIME_MS_HEADER: &str =
-    "x-cc-switch-internal-ingress-server-time-ms";
+    "x-tokenswitch-internal-ingress-server-time-ms";
 pub const SIGNATURE_VERSION: u8 = 2;
-const SIGNING_DOMAIN: &str = "cc-switch-router-ingress-v2";
+const SIGNING_DOMAIN: &str = "tokenswitch-router-ingress-v2";
 const SHA256_HEX_LENGTH: usize = 64;
 const MAX_PATH_AND_QUERY_BYTES: usize = 16 * 1024;
 

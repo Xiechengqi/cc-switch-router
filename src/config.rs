@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
-const APP_NAME: &str = "cc-switch-router";
+const APP_NAME: &str = "tokenswitch-router";
 #[cfg(test)]
 pub const DEFAULT_FOOTER_TELEGRAM_URL: &str = "https://t.me/tokenswitchorg";
 pub const DEFAULT_REQUEST_LOG_RETENTION_DAYS: u32 = 30;
@@ -70,7 +70,7 @@ impl MarketProviderRecommendationMode {
             "shadow" => Ok(Self::Shadow),
             "on" => Ok(Self::On),
             _ => Err(format!(
-                "CC_SWITCH_ROUTER_MARKET_PROVIDER_RECOMMENDATION_MODE must be off, shadow, or on, got: {value}"
+                "TOKENSWITCH_ROUTER_MARKET_PROVIDER_RECOMMENDATION_MODE must be off, shadow, or on, got: {value}"
             )),
         }
     }
@@ -95,7 +95,7 @@ impl DatabaseMode {
             "local" => Ok(Self::Local),
             "turso" => Ok(Self::Turso),
             _ => Err(format!(
-                "CC_SWITCH_ROUTER_DB_MODE must be local or turso, got: {value}"
+                "TOKENSWITCH_ROUTER_DB_MODE must be local or turso, got: {value}"
             )),
         }
     }
@@ -125,11 +125,11 @@ impl DatabaseConfig {
 
     pub fn validate(&self) -> std::result::Result<(), String> {
         if self.path.as_os_str().is_empty() {
-            return Err("CC_SWITCH_ROUTER_DB_PATH cannot be empty".into());
+            return Err("TOKENSWITCH_ROUTER_DB_PATH cannot be empty".into());
         }
         if !(1..=3_600).contains(&self.sync_interval_secs) {
             return Err(format!(
-                "CC_SWITCH_ROUTER_DB_SYNC_INTERVAL_SECS must be between 1 and 3600, got: {}",
+                "TOKENSWITCH_ROUTER_DB_SYNC_INTERVAL_SECS must be between 1 and 3600, got: {}",
                 self.sync_interval_secs
             ));
         }
@@ -139,7 +139,7 @@ impl DatabaseConfig {
                 .as_deref()
                 .filter(|value| !value.trim().is_empty())
                 .ok_or_else(|| {
-                    "CC_SWITCH_ROUTER_TURSO_URL is required in turso mode".to_string()
+                    "TOKENSWITCH_ROUTER_TURSO_URL is required in turso mode".to_string()
                 })?;
             validate_turso_url(url)?;
             if self
@@ -147,7 +147,7 @@ impl DatabaseConfig {
                 .as_deref()
                 .is_none_or(|value| value.trim().is_empty())
             {
-                return Err("CC_SWITCH_ROUTER_TURSO_AUTH_TOKEN is required in turso mode".into());
+                return Err("TOKENSWITCH_ROUTER_TURSO_AUTH_TOKEN is required in turso mode".into());
             }
         }
         Ok(())
@@ -156,12 +156,12 @@ impl DatabaseConfig {
 
 pub(crate) fn validate_turso_url(value: &str) -> std::result::Result<(), String> {
     let parsed = url::Url::parse(value.trim())
-        .map_err(|_| "CC_SWITCH_ROUTER_TURSO_URL must be a valid URL".to_string())?;
+        .map_err(|_| "TOKENSWITCH_ROUTER_TURSO_URL must be a valid URL".to_string())?;
     if !matches!(parsed.scheme(), "libsql" | "https") {
-        return Err("CC_SWITCH_ROUTER_TURSO_URL must use libsql:// or https://".into());
+        return Err("TOKENSWITCH_ROUTER_TURSO_URL must use libsql:// or https://".into());
     }
     if parsed.host_str().is_none() {
-        return Err("CC_SWITCH_ROUTER_TURSO_URL must include a host".into());
+        return Err("TOKENSWITCH_ROUTER_TURSO_URL must include a host".into());
     }
     if !parsed.username().is_empty()
         || parsed.password().is_some()
@@ -169,7 +169,7 @@ pub(crate) fn validate_turso_url(value: &str) -> std::result::Result<(), String>
         || parsed.fragment().is_some()
     {
         return Err(
-            "CC_SWITCH_ROUTER_TURSO_URL must not contain credentials, query, or fragment; use CC_SWITCH_ROUTER_TURSO_AUTH_TOKEN for authentication"
+            "TOKENSWITCH_ROUTER_TURSO_URL must not contain credentials, query, or fragment; use TOKENSWITCH_ROUTER_TURSO_AUTH_TOKEN for authentication"
                 .into(),
         );
     }
@@ -222,56 +222,56 @@ impl Default for SshTransportConfig {
 impl SshTransportConfig {
     pub fn validate(&self) -> std::result::Result<(), String> {
         validate_u64_range(
-            "CC_SWITCH_ROUTER_SSH_INACTIVITY_TIMEOUT_SECS",
+            "TOKENSWITCH_ROUTER_SSH_INACTIVITY_TIMEOUT_SECS",
             self.inactivity_timeout_secs,
             30,
             3_600,
         )?;
         validate_u64_range(
-            "CC_SWITCH_ROUTER_SSH_KEEPALIVE_INTERVAL_SECS",
+            "TOKENSWITCH_ROUTER_SSH_KEEPALIVE_INTERVAL_SECS",
             self.keepalive_interval_secs,
             5,
             300,
         )?;
         validate_usize_range(
-            "CC_SWITCH_ROUTER_SSH_KEEPALIVE_MAX",
+            "TOKENSWITCH_ROUTER_SSH_KEEPALIVE_MAX",
             self.keepalive_max,
             1,
             10,
         )?;
         validate_u64_range(
-            "CC_SWITCH_ROUTER_SSH_CHANNEL_OPEN_TIMEOUT_SECS",
+            "TOKENSWITCH_ROUTER_SSH_CHANNEL_OPEN_TIMEOUT_SECS",
             self.channel_open_timeout_secs,
             1,
             120,
         )?;
         validate_u64_range(
-            "CC_SWITCH_ROUTER_SSH_BRIDGE_WRITE_STALL_TIMEOUT_SECS",
+            "TOKENSWITCH_ROUTER_SSH_BRIDGE_WRITE_STALL_TIMEOUT_SECS",
             self.bridge_write_stall_timeout_secs,
             30,
             3_600,
         )?;
         validate_u64_range(
-            "CC_SWITCH_ROUTER_SSH_BRIDGE_HALF_CLOSE_IDLE_TIMEOUT_SECS",
+            "TOKENSWITCH_ROUTER_SSH_BRIDGE_HALF_CLOSE_IDLE_TIMEOUT_SECS",
             self.bridge_half_close_idle_timeout_secs,
             30,
             3_600,
         )?;
         validate_usize_range(
-            "CC_SWITCH_ROUTER_SSH_MAX_FORWARD_CONNECTIONS",
+            "TOKENSWITCH_ROUTER_SSH_MAX_FORWARD_CONNECTIONS",
             self.max_forward_connections,
             1,
             65_536,
         )?;
         validate_usize_range(
-            "CC_SWITCH_ROUTER_SSH_MAX_FORWARD_CONNECTIONS_PER_TUNNEL",
+            "TOKENSWITCH_ROUTER_SSH_MAX_FORWARD_CONNECTIONS_PER_TUNNEL",
             self.max_forward_connections_per_tunnel,
             1,
             4_096,
         )?;
         if self.max_forward_connections_per_tunnel > self.max_forward_connections {
             return Err(
-                "CC_SWITCH_ROUTER_SSH_MAX_FORWARD_CONNECTIONS_PER_TUNNEL must not exceed CC_SWITCH_ROUTER_SSH_MAX_FORWARD_CONNECTIONS"
+                "TOKENSWITCH_ROUTER_SSH_MAX_FORWARD_CONNECTIONS_PER_TUNNEL must not exceed TOKENSWITCH_ROUTER_SSH_MAX_FORWARD_CONNECTIONS"
                     .into(),
             );
         }
@@ -281,7 +281,7 @@ impl SshTransportConfig {
             .ok_or_else(|| "SSH keepalive failure window overflowed".to_string())?;
         if keepalive_failure_window > self.inactivity_timeout_secs {
             return Err(format!(
-                "CC_SWITCH_ROUTER_SSH_INACTIVITY_TIMEOUT_SECS must be at least {} so all configured keepalive attempts can complete",
+                "TOKENSWITCH_ROUTER_SSH_INACTIVITY_TIMEOUT_SECS must be at least {} so all configured keepalive attempts can complete",
                 keepalive_failure_window
             ));
         }
@@ -352,55 +352,55 @@ impl ProxyStreamConfig {
 
     pub fn validate(&self) -> std::result::Result<(), String> {
         validate_u64_range(
-            "CC_SWITCH_ROUTER_PROXY_REQUEST_BODY_MAX_DURATION_SECS",
+            "TOKENSWITCH_ROUTER_PROXY_REQUEST_BODY_MAX_DURATION_SECS",
             self.request_body_timeout_secs,
             5,
             3_600,
         )?;
         for (key, value) in [
             (
-                "CC_SWITCH_ROUTER_PROXY_REQUEST_BODY_FIRST_BYTE_TIMEOUT_SECS",
+                "TOKENSWITCH_ROUTER_PROXY_REQUEST_BODY_FIRST_BYTE_TIMEOUT_SECS",
                 self.request_body_first_byte_timeout_secs,
             ),
             (
-                "CC_SWITCH_ROUTER_PROXY_REQUEST_BODY_IDLE_TIMEOUT_SECS",
+                "TOKENSWITCH_ROUTER_PROXY_REQUEST_BODY_IDLE_TIMEOUT_SECS",
                 self.request_body_idle_timeout_secs,
             ),
         ] {
             validate_u64_range(key, value, 5, 300)?;
         }
         validate_u64_range(
-            "CC_SWITCH_ROUTER_PROXY_REQUEST_MEMORY_BUDGET_MB",
+            "TOKENSWITCH_ROUTER_PROXY_REQUEST_MEMORY_BUDGET_MB",
             self.request_memory_budget_mb,
             16,
             65_536,
         )?;
         validate_u64_range(
-            "CC_SWITCH_ROUTER_PROXY_RESPONSE_HEADER_TIMEOUT_SECS",
+            "TOKENSWITCH_ROUTER_PROXY_RESPONSE_HEADER_TIMEOUT_SECS",
             self.response_header_timeout_secs,
             5,
             600,
         )?;
         validate_u64_range(
-            "CC_SWITCH_ROUTER_PROXY_STREAM_FIRST_EVENT_TIMEOUT_SECS",
+            "TOKENSWITCH_ROUTER_PROXY_STREAM_FIRST_EVENT_TIMEOUT_SECS",
             self.first_event_timeout_secs,
             5,
             600,
         )?;
         validate_u64_range(
-            "CC_SWITCH_ROUTER_PROXY_STREAM_IDLE_TIMEOUT_SECS",
+            "TOKENSWITCH_ROUTER_PROXY_STREAM_IDLE_TIMEOUT_SECS",
             self.idle_timeout_secs,
             30,
             3_600,
         )?;
         validate_u64_range(
-            "CC_SWITCH_ROUTER_PROXY_DOWNSTREAM_STALL_TIMEOUT_SECS",
+            "TOKENSWITCH_ROUTER_PROXY_DOWNSTREAM_STALL_TIMEOUT_SECS",
             self.downstream_stall_timeout_secs,
             5,
             600,
         )?;
         validate_u64_range(
-            "CC_SWITCH_ROUTER_PROXY_MAX_REQUEST_LIFETIME_SECS",
+            "TOKENSWITCH_ROUTER_PROXY_MAX_REQUEST_LIFETIME_SECS",
             self.max_request_lifetime_secs,
             60,
             86_400,
@@ -415,36 +415,36 @@ impl ProxyStreamConfig {
             .max(self.downstream_stall_timeout_secs);
         if self.max_request_lifetime_secs <= longest_phase_timeout {
             return Err(format!(
-                "CC_SWITCH_ROUTER_PROXY_MAX_REQUEST_LIFETIME_SECS must exceed every proxy phase timeout (currently {longest_phase_timeout} seconds)"
+                "TOKENSWITCH_ROUTER_PROXY_MAX_REQUEST_LIFETIME_SECS must exceed every proxy phase timeout (currently {longest_phase_timeout} seconds)"
             ));
         }
         validate_u64_range(
-            "CC_SWITCH_ROUTER_PROXY_REQUEST_BODY_LIMIT_MB",
+            "TOKENSWITCH_ROUTER_PROXY_REQUEST_BODY_LIMIT_MB",
             self.request_body_limit_mb,
             MIN_PROXY_REQUEST_BODY_LIMIT_MB,
             MAX_PROXY_REQUEST_BODY_LIMIT_MB,
         )?;
         validate_u64_range(
-            "CC_SWITCH_ROUTER_PROXY_MEDIA_REQUEST_BODY_LIMIT_MB",
+            "TOKENSWITCH_ROUTER_PROXY_MEDIA_REQUEST_BODY_LIMIT_MB",
             self.media_request_body_limit_mb,
             MIN_PROXY_REQUEST_BODY_LIMIT_MB,
             MAX_PROXY_MEDIA_REQUEST_BODY_LIMIT_MB,
         )?;
         validate_u64_range(
-            "CC_SWITCH_ROUTER_PROXY_IMAGE_REQUEST_BODY_LIMIT_MB",
+            "TOKENSWITCH_ROUTER_PROXY_IMAGE_REQUEST_BODY_LIMIT_MB",
             self.image_request_body_limit_mb,
             MIN_PROXY_REQUEST_BODY_LIMIT_MB,
             MAX_PROXY_MEDIA_REQUEST_BODY_LIMIT_MB,
         )?;
         if self.media_request_body_limit_mb < self.request_body_limit_mb {
             return Err(format!(
-                "CC_SWITCH_ROUTER_PROXY_MEDIA_REQUEST_BODY_LIMIT_MB must be at least CC_SWITCH_ROUTER_PROXY_REQUEST_BODY_LIMIT_MB ({} MB)",
+                "TOKENSWITCH_ROUTER_PROXY_MEDIA_REQUEST_BODY_LIMIT_MB must be at least TOKENSWITCH_ROUTER_PROXY_REQUEST_BODY_LIMIT_MB ({} MB)",
                 self.request_body_limit_mb
             ));
         }
         if self.image_request_body_limit_mb < self.request_body_limit_mb {
             return Err(format!(
-                "CC_SWITCH_ROUTER_PROXY_IMAGE_REQUEST_BODY_LIMIT_MB must be at least CC_SWITCH_ROUTER_PROXY_REQUEST_BODY_LIMIT_MB ({} MB)",
+                "TOKENSWITCH_ROUTER_PROXY_IMAGE_REQUEST_BODY_LIMIT_MB must be at least TOKENSWITCH_ROUTER_PROXY_REQUEST_BODY_LIMIT_MB ({} MB)",
                 self.request_body_limit_mb
             ));
         }
@@ -487,19 +487,19 @@ impl ClockHealthConfig {
     pub fn validate(&self) -> std::result::Result<(), String> {
         if !(15..=3_600).contains(&self.probe_interval_secs) {
             return Err(format!(
-                "CC_SWITCH_ROUTER_CLOCK_PROBE_INTERVAL_SECS must be between 15 and 3600, got: {}",
+                "TOKENSWITCH_ROUTER_CLOCK_PROBE_INTERVAL_SECS must be between 15 and 3600, got: {}",
                 self.probe_interval_secs
             ));
         }
         if !(1..=15).contains(&self.probe_timeout_secs) {
             return Err(format!(
-                "CC_SWITCH_ROUTER_CLOCK_PROBE_TIMEOUT_SECS must be between 1 and 15, got: {}",
+                "TOKENSWITCH_ROUTER_CLOCK_PROBE_TIMEOUT_SECS must be between 1 and 15, got: {}",
                 self.probe_timeout_secs
             ));
         }
         if self.sources.len() < 3 || self.sources.len() > 5 {
             return Err(
-                "CC_SWITCH_ROUTER_CLOCK_SOURCES must contain between 3 and 5 HTTPS URLs".into(),
+                "TOKENSWITCH_ROUTER_CLOCK_SOURCES must contain between 3 and 5 HTTPS URLs".into(),
             );
         }
         let mut hosts = HashSet::new();
@@ -881,347 +881,380 @@ pub struct Config {
 
 impl Config {
     pub fn from_env() -> Self {
-        let tunnel_domain = env_var("CC_SWITCH_ROUTER_TUNNEL_DOMAIN").unwrap_or_default();
+        let tunnel_domain = env_var("TOKENSWITCH_ROUTER_TUNNEL_DOMAIN").unwrap_or_default();
         let mut admin_emails =
-            parse_admin_emails(env_var("CC_SWITCH_ROUTER_ADMIN_EMAILS").as_deref());
+            parse_admin_emails(env_var("TOKENSWITCH_ROUTER_ADMIN_EMAILS").as_deref());
         if let Some(default_admin) = derive_default_admin_email(&tunnel_domain) {
             admin_emails.insert(default_admin);
         }
         let router_owner_email = resolve_router_owner_email(
-            env_var("CC_SWITCH_ROUTER_OWNER_EMAIL").as_deref(),
+            env_var("TOKENSWITCH_ROUTER_OWNER_EMAIL").as_deref(),
             &tunnel_domain,
         );
-        let data_dir = env_var("CC_SWITCH_ROUTER_DATA_DIR")
+        let data_dir = env_var("TOKENSWITCH_ROUTER_DATA_DIR")
             .map(PathBuf::from)
             .unwrap_or_else(default_data_dir);
         let database = DatabaseConfig {
             mode: DatabaseMode::parse(
-                env_var("CC_SWITCH_ROUTER_DB_MODE")
+                env_var("TOKENSWITCH_ROUTER_DB_MODE")
                     .as_deref()
                     .unwrap_or("local"),
             )
             .unwrap_or_else(|message| panic!("{message}")),
-            path: env_var("CC_SWITCH_ROUTER_DB_PATH")
+            path: env_var("TOKENSWITCH_ROUTER_DB_PATH")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| default_db_path_in(&data_dir)),
-            turso_url: env_var("CC_SWITCH_ROUTER_TURSO_URL"),
-            turso_auth_token: env_var("CC_SWITCH_ROUTER_TURSO_AUTH_TOKEN"),
-            sync_interval_secs: env_var("CC_SWITCH_ROUTER_DB_SYNC_INTERVAL_SECS")
+            turso_url: env_var("TOKENSWITCH_ROUTER_TURSO_URL"),
+            turso_auth_token: env_var("TOKENSWITCH_ROUTER_TURSO_AUTH_TOKEN"),
+            sync_interval_secs: env_var("TOKENSWITCH_ROUTER_DB_SYNC_INTERVAL_SECS")
                 .map(|value| {
                     value.parse::<u64>().unwrap_or_else(|_| {
-                        panic!("invalid CC_SWITCH_ROUTER_DB_SYNC_INTERVAL_SECS: {value}")
+                        panic!("invalid TOKENSWITCH_ROUTER_DB_SYNC_INTERVAL_SECS: {value}")
                     })
                 })
                 .unwrap_or(DEFAULT_DB_SYNC_INTERVAL_SECS),
         };
 
         Self {
-            api_addr: env_var("CC_SWITCH_ROUTER_API_ADDR")
+            api_addr: env_var("TOKENSWITCH_ROUTER_API_ADDR")
                 .unwrap_or_else(|| "0.0.0.0:80".to_string())
                 .parse()
-                .expect("invalid CC_SWITCH_ROUTER_API_ADDR"),
-            ssh_addr: env_var("CC_SWITCH_ROUTER_SSH_ADDR")
+                .expect("invalid TOKENSWITCH_ROUTER_API_ADDR"),
+            ssh_addr: env_var("TOKENSWITCH_ROUTER_SSH_ADDR")
                 .unwrap_or_else(|| "0.0.0.0:2222".to_string())
                 .parse()
-                .expect("invalid CC_SWITCH_ROUTER_SSH_ADDR"),
+                .expect("invalid TOKENSWITCH_ROUTER_SSH_ADDR"),
             tunnel_domain: tunnel_domain.clone(),
-            ssh_public_addr: env_var("CC_SWITCH_ROUTER_SSH_PUBLIC_ADDR").unwrap_or_default(),
+            ssh_public_addr: env_var("TOKENSWITCH_ROUTER_SSH_PUBLIC_ADDR").unwrap_or_default(),
             http_max_connections: env_usize(
-                "CC_SWITCH_ROUTER_HTTP_MAX_CONNECTIONS",
+                "TOKENSWITCH_ROUTER_HTTP_MAX_CONNECTIONS",
                 DEFAULT_HTTP_MAX_CONNECTIONS,
             ),
             ssh_transport: SshTransportConfig {
                 inactivity_timeout_secs: env_u64(
-                    "CC_SWITCH_ROUTER_SSH_INACTIVITY_TIMEOUT_SECS",
+                    "TOKENSWITCH_ROUTER_SSH_INACTIVITY_TIMEOUT_SECS",
                     DEFAULT_SSH_INACTIVITY_TIMEOUT_SECS,
                 ),
                 keepalive_interval_secs: env_u64(
-                    "CC_SWITCH_ROUTER_SSH_KEEPALIVE_INTERVAL_SECS",
+                    "TOKENSWITCH_ROUTER_SSH_KEEPALIVE_INTERVAL_SECS",
                     DEFAULT_SSH_KEEPALIVE_INTERVAL_SECS,
                 ),
                 keepalive_max: env_usize(
-                    "CC_SWITCH_ROUTER_SSH_KEEPALIVE_MAX",
+                    "TOKENSWITCH_ROUTER_SSH_KEEPALIVE_MAX",
                     DEFAULT_SSH_KEEPALIVE_MAX,
                 ),
                 channel_open_timeout_secs: env_u64(
-                    "CC_SWITCH_ROUTER_SSH_CHANNEL_OPEN_TIMEOUT_SECS",
+                    "TOKENSWITCH_ROUTER_SSH_CHANNEL_OPEN_TIMEOUT_SECS",
                     DEFAULT_SSH_CHANNEL_OPEN_TIMEOUT_SECS,
                 ),
                 bridge_write_stall_timeout_secs: env_u64(
-                    "CC_SWITCH_ROUTER_SSH_BRIDGE_WRITE_STALL_TIMEOUT_SECS",
+                    "TOKENSWITCH_ROUTER_SSH_BRIDGE_WRITE_STALL_TIMEOUT_SECS",
                     DEFAULT_SSH_BRIDGE_WRITE_STALL_TIMEOUT_SECS,
                 ),
                 bridge_half_close_idle_timeout_secs: env_u64(
-                    "CC_SWITCH_ROUTER_SSH_BRIDGE_HALF_CLOSE_IDLE_TIMEOUT_SECS",
+                    "TOKENSWITCH_ROUTER_SSH_BRIDGE_HALF_CLOSE_IDLE_TIMEOUT_SECS",
                     DEFAULT_SSH_BRIDGE_HALF_CLOSE_IDLE_TIMEOUT_SECS,
                 ),
                 max_forward_connections: env_usize(
-                    "CC_SWITCH_ROUTER_SSH_MAX_FORWARD_CONNECTIONS",
+                    "TOKENSWITCH_ROUTER_SSH_MAX_FORWARD_CONNECTIONS",
                     DEFAULT_SSH_MAX_FORWARD_CONNECTIONS,
                 ),
                 max_forward_connections_per_tunnel: env_usize(
-                    "CC_SWITCH_ROUTER_SSH_MAX_FORWARD_CONNECTIONS_PER_TUNNEL",
+                    "TOKENSWITCH_ROUTER_SSH_MAX_FORWARD_CONNECTIONS_PER_TUNNEL",
                     DEFAULT_SSH_MAX_FORWARD_CONNECTIONS_PER_TUNNEL,
                 ),
             },
             proxy_stream: ProxyStreamConfig {
                 request_body_timeout_secs: resolve_request_body_max_duration_secs(
-                    env_var("CC_SWITCH_ROUTER_PROXY_REQUEST_BODY_MAX_DURATION_SECS")
+                    env_var("TOKENSWITCH_ROUTER_PROXY_REQUEST_BODY_MAX_DURATION_SECS")
                         .and_then(|value| value.parse().ok()),
-                    env_var("CC_SWITCH_ROUTER_PROXY_REQUEST_BODY_TIMEOUT_SECS")
+                    env_var("TOKENSWITCH_ROUTER_PROXY_REQUEST_BODY_TIMEOUT_SECS")
                         .and_then(|value| value.parse().ok()),
                 ),
                 request_body_first_byte_timeout_secs: env_u64(
-                    "CC_SWITCH_ROUTER_PROXY_REQUEST_BODY_FIRST_BYTE_TIMEOUT_SECS",
+                    "TOKENSWITCH_ROUTER_PROXY_REQUEST_BODY_FIRST_BYTE_TIMEOUT_SECS",
                     DEFAULT_PROXY_REQUEST_BODY_FIRST_BYTE_TIMEOUT_SECS,
                 ),
                 request_body_idle_timeout_secs: env_u64(
-                    "CC_SWITCH_ROUTER_PROXY_REQUEST_BODY_IDLE_TIMEOUT_SECS",
+                    "TOKENSWITCH_ROUTER_PROXY_REQUEST_BODY_IDLE_TIMEOUT_SECS",
                     DEFAULT_PROXY_REQUEST_BODY_IDLE_TIMEOUT_SECS,
                 ),
                 request_memory_budget_mb: env_u64(
-                    "CC_SWITCH_ROUTER_PROXY_REQUEST_MEMORY_BUDGET_MB",
+                    "TOKENSWITCH_ROUTER_PROXY_REQUEST_MEMORY_BUDGET_MB",
                     DEFAULT_PROXY_REQUEST_MEMORY_BUDGET_MB,
                 ),
                 response_header_timeout_secs: env_u64(
-                    "CC_SWITCH_ROUTER_PROXY_RESPONSE_HEADER_TIMEOUT_SECS",
+                    "TOKENSWITCH_ROUTER_PROXY_RESPONSE_HEADER_TIMEOUT_SECS",
                     DEFAULT_PROXY_RESPONSE_HEADER_TIMEOUT_SECS,
                 ),
                 first_event_timeout_secs: env_u64(
-                    "CC_SWITCH_ROUTER_PROXY_STREAM_FIRST_EVENT_TIMEOUT_SECS",
+                    "TOKENSWITCH_ROUTER_PROXY_STREAM_FIRST_EVENT_TIMEOUT_SECS",
                     DEFAULT_PROXY_STREAM_FIRST_EVENT_TIMEOUT_SECS,
                 ),
                 idle_timeout_secs: env_u64(
-                    "CC_SWITCH_ROUTER_PROXY_STREAM_IDLE_TIMEOUT_SECS",
+                    "TOKENSWITCH_ROUTER_PROXY_STREAM_IDLE_TIMEOUT_SECS",
                     DEFAULT_PROXY_STREAM_IDLE_TIMEOUT_SECS,
                 ),
                 downstream_stall_timeout_secs: env_u64(
-                    "CC_SWITCH_ROUTER_PROXY_DOWNSTREAM_STALL_TIMEOUT_SECS",
+                    "TOKENSWITCH_ROUTER_PROXY_DOWNSTREAM_STALL_TIMEOUT_SECS",
                     DEFAULT_PROXY_DOWNSTREAM_STALL_TIMEOUT_SECS,
                 ),
                 max_request_lifetime_secs: env_u64(
-                    "CC_SWITCH_ROUTER_PROXY_MAX_REQUEST_LIFETIME_SECS",
+                    "TOKENSWITCH_ROUTER_PROXY_MAX_REQUEST_LIFETIME_SECS",
                     DEFAULT_PROXY_MAX_REQUEST_LIFETIME_SECS,
                 ),
                 request_body_limit_mb: env_u64(
-                    "CC_SWITCH_ROUTER_PROXY_REQUEST_BODY_LIMIT_MB",
+                    "TOKENSWITCH_ROUTER_PROXY_REQUEST_BODY_LIMIT_MB",
                     DEFAULT_PROXY_REQUEST_BODY_LIMIT_MB,
                 ),
                 media_request_body_limit_mb: env_u64(
-                    "CC_SWITCH_ROUTER_PROXY_MEDIA_REQUEST_BODY_LIMIT_MB",
+                    "TOKENSWITCH_ROUTER_PROXY_MEDIA_REQUEST_BODY_LIMIT_MB",
                     DEFAULT_PROXY_MEDIA_REQUEST_BODY_LIMIT_MB,
                 ),
                 image_request_body_limit_mb: env_u64(
-                    "CC_SWITCH_ROUTER_PROXY_IMAGE_REQUEST_BODY_LIMIT_MB",
+                    "TOKENSWITCH_ROUTER_PROXY_IMAGE_REQUEST_BODY_LIMIT_MB",
                     DEFAULT_PROXY_IMAGE_REQUEST_BODY_LIMIT_MB,
                 ),
             },
-            use_localhost: env_var("CC_SWITCH_ROUTER_USE_LOCALHOST")
+            use_localhost: env_var("TOKENSWITCH_ROUTER_USE_LOCALHOST")
                 .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
                 .unwrap_or(false),
-            lease_ttl_secs: env_var("CC_SWITCH_ROUTER_LEASE_TTL_SECS")
+            lease_ttl_secs: env_var("TOKENSWITCH_ROUTER_LEASE_TTL_SECS")
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(60),
             data_dir: data_dir.clone(),
             database,
-            host_key_path: env_var("CC_SWITCH_ROUTER_HOST_KEY_PATH")
+            host_key_path: env_var("TOKENSWITCH_ROUTER_HOST_KEY_PATH")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| data_dir.join("ssh_host_ed25519_key")),
-            cleanup_interval_secs: env_var("CC_SWITCH_ROUTER_CLEANUP_INTERVAL_SECS")
+            cleanup_interval_secs: env_var("TOKENSWITCH_ROUTER_CLEANUP_INTERVAL_SECS")
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(300),
-            lease_retention_secs: env_var("CC_SWITCH_ROUTER_LEASE_RETENTION_SECS")
+            lease_retention_secs: env_var("TOKENSWITCH_ROUTER_LEASE_RETENTION_SECS")
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(24 * 60 * 60),
             request_log_retention_days: parse_request_log_retention_days(
-                env_var("CC_SWITCH_ROUTER_REQUEST_LOG_RETENTION_DAYS").as_deref(),
+                env_var("TOKENSWITCH_ROUTER_REQUEST_LOG_RETENTION_DAYS").as_deref(),
             )
             .unwrap_or_else(|message| panic!("{message}")),
-            client_stale_secs: env_var("CC_SWITCH_ROUTER_CLIENT_STALE_SECS")
+            client_stale_secs: env_var("TOKENSWITCH_ROUTER_CLIENT_STALE_SECS")
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(60 * 60),
             client_installation_retention_secs: {
-                let stale = env_var("CC_SWITCH_ROUTER_CLIENT_STALE_SECS")
+                let stale = env_var("TOKENSWITCH_ROUTER_CLIENT_STALE_SECS")
                     .and_then(|v| v.parse::<i64>().ok())
                     .unwrap_or(60 * 60);
-                let retention = env_var("CC_SWITCH_ROUTER_CLIENT_INSTALLATION_RETENTION_SECS")
+                let retention = env_var("TOKENSWITCH_ROUTER_CLIENT_INSTALLATION_RETENTION_SECS")
                     .and_then(|v| v.parse().ok())
                     .unwrap_or(6 * 60 * 60);
                 retention.max(stale)
             },
-            paused_share_stale_secs: env_var("CC_SWITCH_ROUTER_PAUSED_SHARE_STALE_SECS")
+            paused_share_stale_secs: env_var("TOKENSWITCH_ROUTER_PAUSED_SHARE_STALE_SECS")
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(60 * 60),
-            resend_api_key: env_var("CC_SWITCH_ROUTER_RESEND_API_KEY"),
-            resend_from: env_var("CC_SWITCH_ROUTER_RESEND_FROM")
+            resend_api_key: env_var("TOKENSWITCH_ROUTER_RESEND_API_KEY"),
+            resend_from: env_var("TOKENSWITCH_ROUTER_RESEND_FROM")
                 .or_else(|| crate::startup_config::default_resend_from(&tunnel_domain)),
-            resend_from_name: env_var("CC_SWITCH_ROUTER_RESEND_FROM_NAME"),
-            resend_reply_to: env_var("CC_SWITCH_ROUTER_RESEND_REPLY_TO"),
-            resend_webhook_secret: env_var("CC_SWITCH_ROUTER_RESEND_WEBHOOK_SECRET")
+            resend_from_name: env_var("TOKENSWITCH_ROUTER_RESEND_FROM_NAME"),
+            resend_reply_to: env_var("TOKENSWITCH_ROUTER_RESEND_REPLY_TO"),
+            resend_webhook_secret: env_var("TOKENSWITCH_ROUTER_RESEND_WEBHOOK_SECRET")
                 .map(ResendWebhookSecret::from),
             service_notice_limits: ServiceNoticeLimits {
-                pause_cooldown_secs: env_i64("CC_SWITCH_ROUTER_SERVICE_NOTICE_COOLDOWN_SECS", 1800)
-                    .clamp(60, 86400),
-                pause_daily_limit: env_i64("CC_SWITCH_ROUTER_SERVICE_NOTICE_PAUSE_DAILY_LIMIT", 3)
-                    .clamp(0, 100),
-                user_hourly_limit: env_i64("CC_SWITCH_ROUTER_SERVICE_NOTICE_USER_HOURLY_LIMIT", 10)
-                    .clamp(0, 1000),
-                email_daily_limit: env_i64("CC_SWITCH_ROUTER_SERVICE_NOTICE_EMAIL_DAILY_LIMIT", 50)
-                    .clamp(0, 100000),
-                max_age_secs: env_i64("CC_SWITCH_ROUTER_SERVICE_NOTICE_MAX_AGE_SECS", 3600)
+                pause_cooldown_secs: env_i64(
+                    "TOKENSWITCH_ROUTER_SERVICE_NOTICE_COOLDOWN_SECS",
+                    1800,
+                )
+                .clamp(60, 86400),
+                pause_daily_limit: env_i64(
+                    "TOKENSWITCH_ROUTER_SERVICE_NOTICE_PAUSE_DAILY_LIMIT",
+                    3,
+                )
+                .clamp(0, 100),
+                user_hourly_limit: env_i64(
+                    "TOKENSWITCH_ROUTER_SERVICE_NOTICE_USER_HOURLY_LIMIT",
+                    10,
+                )
+                .clamp(0, 1000),
+                email_daily_limit: env_i64(
+                    "TOKENSWITCH_ROUTER_SERVICE_NOTICE_EMAIL_DAILY_LIMIT",
+                    50,
+                )
+                .clamp(0, 100000),
+                max_age_secs: env_i64("TOKENSWITCH_ROUTER_SERVICE_NOTICE_MAX_AGE_SECS", 3600)
                     .clamp(60, 86400),
             },
             client_notifications: ClientNotificationSettings {
-                enabled: env_bool("CC_SWITCH_ROUTER_CLIENT_EMAIL_NOTIFICATIONS_ENABLED", true),
-                offline_alert_secs: env_i64("CC_SWITCH_ROUTER_CLIENT_OFFLINE_ALERT_SECS", 180),
-                recovery_stable_secs: env_i64("CC_SWITCH_ROUTER_CLIENT_RECOVERY_STABLE_SECS", 120),
-                cooldown_secs: env_i64("CC_SWITCH_ROUTER_CLIENT_ALERT_COOLDOWN_SECS", 30 * 60),
-                batch_window_secs: env_i64("CC_SWITCH_ROUTER_CLIENT_ALERT_BATCH_WINDOW_SECS", 60),
+                enabled: env_bool(
+                    "TOKENSWITCH_ROUTER_CLIENT_EMAIL_NOTIFICATIONS_ENABLED",
+                    true,
+                ),
+                offline_alert_secs: env_i64("TOKENSWITCH_ROUTER_CLIENT_OFFLINE_ALERT_SECS", 180),
+                recovery_stable_secs: env_i64(
+                    "TOKENSWITCH_ROUTER_CLIENT_RECOVERY_STABLE_SECS",
+                    120,
+                ),
+                cooldown_secs: env_i64("TOKENSWITCH_ROUTER_CLIENT_ALERT_COOLDOWN_SECS", 30 * 60),
+                batch_window_secs: env_i64("TOKENSWITCH_ROUTER_CLIENT_ALERT_BATCH_WINDOW_SECS", 60),
                 storm_window_secs: env_i64(
-                    "CC_SWITCH_ROUTER_CLIENT_ALERT_STORM_WINDOW_SECS",
+                    "TOKENSWITCH_ROUTER_CLIENT_ALERT_STORM_WINDOW_SECS",
                     5 * 60,
                 ),
-                storm_min_clients: env_i64("CC_SWITCH_ROUTER_CLIENT_ALERT_STORM_MIN_CLIENTS", 5),
-                storm_percent: env_i64("CC_SWITCH_ROUTER_CLIENT_ALERT_STORM_PERCENT", 20),
+                storm_min_clients: env_i64("TOKENSWITCH_ROUTER_CLIENT_ALERT_STORM_MIN_CLIENTS", 5),
+                storm_percent: env_i64("TOKENSWITCH_ROUTER_CLIENT_ALERT_STORM_PERCENT", 20),
                 storm_reminder_secs: env_i64(
-                    "CC_SWITCH_ROUTER_CLIENT_ALERT_STORM_REMINDER_SECS",
+                    "TOKENSWITCH_ROUTER_CLIENT_ALERT_STORM_REMINDER_SECS",
                     30 * 60,
                 ),
                 recipient_hourly_limit: env_i64(
-                    "CC_SWITCH_ROUTER_CLIENT_ALERT_RECIPIENT_HOURLY_LIMIT",
+                    "TOKENSWITCH_ROUTER_CLIENT_ALERT_RECIPIENT_HOURLY_LIMIT",
                     10,
                 ),
                 global_hourly_limit: env_i64(
-                    "CC_SWITCH_ROUTER_CLIENT_ALERT_GLOBAL_HOURLY_LIMIT",
+                    "TOKENSWITCH_ROUTER_CLIENT_ALERT_GLOBAL_HOURLY_LIMIT",
                     50,
                 ),
                 registration_recipient_hourly_limit: env_i64(
-                    "CC_SWITCH_ROUTER_CLIENT_ALERT_REGISTRATION_RECIPIENT_HOURLY_LIMIT",
+                    "TOKENSWITCH_ROUTER_CLIENT_ALERT_REGISTRATION_RECIPIENT_HOURLY_LIMIT",
                     3,
                 ),
                 registration_global_hourly_limit: env_i64(
-                    "CC_SWITCH_ROUTER_CLIENT_ALERT_REGISTRATION_GLOBAL_HOURLY_LIMIT",
+                    "TOKENSWITCH_ROUTER_CLIENT_ALERT_REGISTRATION_GLOBAL_HOURLY_LIMIT",
                     10,
                 ),
             },
             telegram_bot: TelegramBotSettings {
-                enabled: env_bool("CC_SWITCH_ROUTER_TELEGRAM_BOT_ENABLED", false),
-                bot_token: env_var("CC_SWITCH_ROUTER_TELEGRAM_BOT_TOKEN"),
-                mode: env_var("CC_SWITCH_ROUTER_TELEGRAM_BOT_MODE")
+                enabled: env_bool("TOKENSWITCH_ROUTER_TELEGRAM_BOT_ENABLED", false),
+                bot_token: env_var("TOKENSWITCH_ROUTER_TELEGRAM_BOT_TOKEN"),
+                mode: env_var("TOKENSWITCH_ROUTER_TELEGRAM_BOT_MODE")
                     .and_then(|value| TelegramBotMode::parse(&value))
                     .unwrap_or(TelegramBotMode::Polling),
-                webhook_secret: env_var("CC_SWITCH_ROUTER_TELEGRAM_WEBHOOK_SECRET"),
-                bind_token_ttl_secs: env_i64("CC_SWITCH_ROUTER_TELEGRAM_BIND_TOKEN_TTL_SECS", 900),
+                webhook_secret: env_var("TOKENSWITCH_ROUTER_TELEGRAM_WEBHOOK_SECRET"),
+                bind_token_ttl_secs: env_i64(
+                    "TOKENSWITCH_ROUTER_TELEGRAM_BIND_TOKEN_TTL_SECS",
+                    900,
+                ),
                 recipient_hourly_limit: env_i64(
-                    "CC_SWITCH_ROUTER_TELEGRAM_RECIPIENT_HOURLY_LIMIT",
+                    "TOKENSWITCH_ROUTER_TELEGRAM_RECIPIENT_HOURLY_LIMIT",
                     10,
                 ),
-                global_hourly_limit: env_i64("CC_SWITCH_ROUTER_TELEGRAM_GLOBAL_HOURLY_LIMIT", 50),
+                global_hourly_limit: env_i64("TOKENSWITCH_ROUTER_TELEGRAM_GLOBAL_HOURLY_LIMIT", 50),
             },
             bark: BarkSettings {
-                enabled: env_bool("CC_SWITCH_ROUTER_BARK_ENABLED", false),
-                server_url: env_var("CC_SWITCH_ROUTER_BARK_SERVER_URL")
+                enabled: env_bool("TOKENSWITCH_ROUTER_BARK_ENABLED", false),
+                server_url: env_var("TOKENSWITCH_ROUTER_BARK_SERVER_URL")
                     .unwrap_or_else(|| DEFAULT_BARK_SERVER_URL.into()),
-                credential_master_key: env_var("CC_SWITCH_ROUTER_BARK_CREDENTIAL_MASTER_KEY"),
-                credential_key_version: env_i64("CC_SWITCH_ROUTER_BARK_CREDENTIAL_KEY_VERSION", 1),
+                credential_master_key: env_var("TOKENSWITCH_ROUTER_BARK_CREDENTIAL_MASTER_KEY"),
+                credential_key_version: env_i64(
+                    "TOKENSWITCH_ROUTER_BARK_CREDENTIAL_KEY_VERSION",
+                    1,
+                ),
                 credential_config_current: true,
-                recipient_hourly_limit: env_i64("CC_SWITCH_ROUTER_BARK_RECIPIENT_HOURLY_LIMIT", 10),
-                global_hourly_limit: env_i64("CC_SWITCH_ROUTER_BARK_GLOBAL_HOURLY_LIMIT", 50),
+                recipient_hourly_limit: env_i64(
+                    "TOKENSWITCH_ROUTER_BARK_RECIPIENT_HOURLY_LIMIT",
+                    10,
+                ),
+                global_hourly_limit: env_i64("TOKENSWITCH_ROUTER_BARK_GLOBAL_HOURLY_LIMIT", 50),
             },
-            auth_code_ttl_secs: env_var("CC_SWITCH_ROUTER_AUTH_CODE_TTL_SECS")
+            auth_code_ttl_secs: env_var("TOKENSWITCH_ROUTER_AUTH_CODE_TTL_SECS")
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(5 * 60),
-            auth_code_cooldown_secs: env_var("CC_SWITCH_ROUTER_AUTH_CODE_COOLDOWN_SECS")
+            auth_code_cooldown_secs: env_var("TOKENSWITCH_ROUTER_AUTH_CODE_COOLDOWN_SECS")
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(60),
-            auth_session_ttl_secs: env_var("CC_SWITCH_ROUTER_AUTH_SESSION_TTL_SECS")
+            auth_session_ttl_secs: env_var("TOKENSWITCH_ROUTER_AUTH_SESSION_TTL_SECS")
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(30 * 60),
-            auth_refresh_ttl_secs: env_var("CC_SWITCH_ROUTER_AUTH_REFRESH_TTL_SECS")
+            auth_refresh_ttl_secs: env_var("TOKENSWITCH_ROUTER_AUTH_REFRESH_TTL_SECS")
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(30 * 24 * 60 * 60),
-            auth_max_verify_attempts: env_var("CC_SWITCH_ROUTER_AUTH_MAX_VERIFY_ATTEMPTS")
+            auth_max_verify_attempts: env_var("TOKENSWITCH_ROUTER_AUTH_MAX_VERIFY_ATTEMPTS")
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(5),
-            auth_email_hourly_limit: env_var("CC_SWITCH_ROUTER_AUTH_EMAIL_HOURLY_LIMIT")
+            auth_email_hourly_limit: env_var("TOKENSWITCH_ROUTER_AUTH_EMAIL_HOURLY_LIMIT")
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(30),
-            auth_ip_hourly_limit: env_var("CC_SWITCH_ROUTER_AUTH_IP_HOURLY_LIMIT")
+            auth_ip_hourly_limit: env_var("TOKENSWITCH_ROUTER_AUTH_IP_HOURLY_LIMIT")
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(20),
-            auth_source_hourly_limit: env_var("CC_SWITCH_ROUTER_AUTH_SOURCE_HOURLY_LIMIT")
+            auth_source_hourly_limit: env_var("TOKENSWITCH_ROUTER_AUTH_SOURCE_HOURLY_LIMIT")
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(10),
-            ip_blacklist: env_var("CC_SWITCH_ROUTER_IP_BLACKLIST").unwrap_or_default(),
-            free_share_ip_parallel_limit: env_var("CC_SWITCH_ROUTER_FREE_SHARE_IP_PARALLEL_LIMIT")
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(1),
-            market_usd_cny_rate_micros: env_var("CC_SWITCH_ROUTER_MARKET_USD_CNY_RATE")
+            ip_blacklist: env_var("TOKENSWITCH_ROUTER_IP_BLACKLIST").unwrap_or_default(),
+            free_share_ip_parallel_limit: env_var(
+                "TOKENSWITCH_ROUTER_FREE_SHARE_IP_PARALLEL_LIMIT",
+            )
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1),
+            market_usd_cny_rate_micros: env_var("TOKENSWITCH_ROUTER_MARKET_USD_CNY_RATE")
                 .and_then(|value| crate::market_common::parse_usd_cny_rate_micros(&value).ok())
                 .unwrap_or(crate::market_common::DEFAULT_USD_CNY_RATE_MICROS),
             market_provider_recommendation_mode: MarketProviderRecommendationMode::parse(
-                env_var("CC_SWITCH_ROUTER_MARKET_PROVIDER_RECOMMENDATION_MODE")
+                env_var("TOKENSWITCH_ROUTER_MARKET_PROVIDER_RECOMMENDATION_MODE")
                     .as_deref()
                     .unwrap_or("shadow"),
             )
             .unwrap_or_else(|message| panic!("{message}")),
             verification_service_base_url: env_var(
-                "CC_SWITCH_ROUTER_VERIFICATION_SERVICE_BASE_URL",
+                "TOKENSWITCH_ROUTER_VERIFICATION_SERVICE_BASE_URL",
             )
             .unwrap_or_else(|| "https://tokenswitch.org".to_string()),
-            verification_service_api_key: env_var("CC_SWITCH_ROUTER_VERIFICATION_SERVICE_API_KEY"),
+            verification_service_api_key: env_var(
+                "TOKENSWITCH_ROUTER_VERIFICATION_SERVICE_API_KEY",
+            ),
             router_owner_email,
             admin_emails,
-            footer_telegram_url: env::var("CC_SWITCH_ROUTER_FOOTER_TELEGRAM_URL")
+            footer_telegram_url: env::var("TOKENSWITCH_ROUTER_FOOTER_TELEGRAM_URL")
                 .ok()
                 .map(|value| value.trim().to_string())
                 .unwrap_or_default(),
             metrics: MetricsConfig {
-                enabled: env_bool("CC_SWITCH_ROUTER_METRICS_ENABLED", true),
-                db_path: env_var("CC_SWITCH_ROUTER_METRICS_DB_PATH")
+                enabled: env_bool("TOKENSWITCH_ROUTER_METRICS_ENABLED", true),
+                db_path: env_var("TOKENSWITCH_ROUTER_METRICS_DB_PATH")
                     .map(PathBuf::from)
                     .unwrap_or_else(|| default_metrics_db_path_in(&data_dir)),
-                retention_days: env_var("CC_SWITCH_ROUTER_METRICS_RETENTION_DAYS")
+                retention_days: env_var("TOKENSWITCH_ROUTER_METRICS_RETENTION_DAYS")
                     .and_then(|v| v.parse().ok())
                     .unwrap_or(7),
-                sample_interval_secs: env_var("CC_SWITCH_ROUTER_METRICS_SAMPLE_INTERVAL_SECS")
+                sample_interval_secs: env_var("TOKENSWITCH_ROUTER_METRICS_SAMPLE_INTERVAL_SECS")
                     .and_then(|v| v.parse().ok())
                     .unwrap_or(5),
                 alerting: AlertingSettings {
-                    enabled: env_bool("CC_SWITCH_ROUTER_ALERTING_ENABLED", true),
+                    enabled: env_bool("TOKENSWITCH_ROUTER_ALERTING_ENABLED", true),
                     repeat_interval_secs: env_i64(
-                        "CC_SWITCH_ROUTER_ALERT_REPEAT_INTERVAL_SECS",
+                        "TOKENSWITCH_ROUTER_ALERT_REPEAT_INTERVAL_SECS",
                         6 * 60 * 60,
                     ),
                     history_retention_days: env_var(
-                        "CC_SWITCH_ROUTER_ALERT_HISTORY_RETENTION_DAYS",
+                        "TOKENSWITCH_ROUTER_ALERT_HISTORY_RETENTION_DAYS",
                     )
                     .and_then(|value| value.parse().ok())
                     .unwrap_or(90),
-                    telegram_enabled: env_bool("CC_SWITCH_ROUTER_ALERT_TELEGRAM_ENABLED", false),
-                    telegram_bot_token: env_var("CC_SWITCH_ROUTER_ALERT_TELEGRAM_BOT_TOKEN"),
-                    telegram_chat_id: env_var("CC_SWITCH_ROUTER_ALERT_TELEGRAM_CHAT_ID"),
-                    telegram_topic_id: env_var("CC_SWITCH_ROUTER_ALERT_TELEGRAM_TOPIC_ID")
+                    telegram_enabled: env_bool("TOKENSWITCH_ROUTER_ALERT_TELEGRAM_ENABLED", false),
+                    telegram_bot_token: env_var("TOKENSWITCH_ROUTER_ALERT_TELEGRAM_BOT_TOKEN"),
+                    telegram_chat_id: env_var("TOKENSWITCH_ROUTER_ALERT_TELEGRAM_CHAT_ID"),
+                    telegram_topic_id: env_var("TOKENSWITCH_ROUTER_ALERT_TELEGRAM_TOPIC_ID")
                         .and_then(|value| value.parse().ok()),
-                    telegram_min_severity: env_var("CC_SWITCH_ROUTER_ALERT_TELEGRAM_MIN_SEVERITY")
-                        .unwrap_or_else(|| "warning".into()),
-                    bark_enabled: env_bool("CC_SWITCH_ROUTER_ALERT_BARK_ENABLED", false),
-                    bark_server_url: env_var("CC_SWITCH_ROUTER_ALERT_BARK_SERVER_URL")
+                    telegram_min_severity: env_var(
+                        "TOKENSWITCH_ROUTER_ALERT_TELEGRAM_MIN_SEVERITY",
+                    )
+                    .unwrap_or_else(|| "warning".into()),
+                    bark_enabled: env_bool("TOKENSWITCH_ROUTER_ALERT_BARK_ENABLED", false),
+                    bark_server_url: env_var("TOKENSWITCH_ROUTER_ALERT_BARK_SERVER_URL")
                         .unwrap_or_else(|| DEFAULT_BARK_SERVER_URL.into()),
-                    bark_device_key: env_var("CC_SWITCH_ROUTER_ALERT_BARK_DEVICE_KEY"),
-                    bark_min_severity: env_var("CC_SWITCH_ROUTER_ALERT_BARK_MIN_SEVERITY")
+                    bark_device_key: env_var("TOKENSWITCH_ROUTER_ALERT_BARK_DEVICE_KEY"),
+                    bark_min_severity: env_var("TOKENSWITCH_ROUTER_ALERT_BARK_MIN_SEVERITY")
                         .unwrap_or_else(|| "warning".into()),
                 },
             },
             clock_health: ClockHealthConfig {
-                enabled: env_bool("CC_SWITCH_ROUTER_CLOCK_MONITOR_ENABLED", true),
-                probe_interval_secs: env_var("CC_SWITCH_ROUTER_CLOCK_PROBE_INTERVAL_SECS")
+                enabled: env_bool("TOKENSWITCH_ROUTER_CLOCK_MONITOR_ENABLED", true),
+                probe_interval_secs: env_var("TOKENSWITCH_ROUTER_CLOCK_PROBE_INTERVAL_SECS")
                     .and_then(|value| value.parse().ok())
                     .unwrap_or(DEFAULT_CLOCK_PROBE_INTERVAL_SECS),
-                probe_timeout_secs: env_var("CC_SWITCH_ROUTER_CLOCK_PROBE_TIMEOUT_SECS")
+                probe_timeout_secs: env_var("TOKENSWITCH_ROUTER_CLOCK_PROBE_TIMEOUT_SECS")
                     .and_then(|value| value.parse().ok())
                     .unwrap_or(DEFAULT_CLOCK_PROBE_TIMEOUT_SECS),
-                sources: env_var("CC_SWITCH_ROUTER_CLOCK_SOURCES")
+                sources: env_var("TOKENSWITCH_ROUTER_CLOCK_SOURCES")
                     .map(|value| {
                         value
                             .split(',')
@@ -1266,7 +1299,7 @@ impl Config {
     pub fn validate_database_config(&self) -> std::result::Result<(), String> {
         self.database.validate()?;
         if self.data_dir.as_os_str().is_empty() {
-            return Err("CC_SWITCH_ROUTER_DATA_DIR cannot be empty".into());
+            return Err("TOKENSWITCH_ROUTER_DATA_DIR cannot be empty".into());
         }
         if self.database.path == self.metrics.db_path {
             return Err("business database and metrics database must use different paths".into());
@@ -1279,25 +1312,25 @@ impl Config {
     }
 
     pub fn validate_http_connection_config(&self) -> std::result::Result<(), String> {
-        let key = "CC_SWITCH_ROUTER_HTTP_MAX_CONNECTIONS";
+        let key = "TOKENSWITCH_ROUTER_HTTP_MAX_CONNECTIONS";
         validate_optional_env_usize(key)?;
         validate_usize_range(key, self.http_max_connections, 1, 65_536)
     }
 
     pub fn validate_ssh_transport_config(&self) -> std::result::Result<(), String> {
         for key in [
-            "CC_SWITCH_ROUTER_SSH_INACTIVITY_TIMEOUT_SECS",
-            "CC_SWITCH_ROUTER_SSH_KEEPALIVE_INTERVAL_SECS",
-            "CC_SWITCH_ROUTER_SSH_CHANNEL_OPEN_TIMEOUT_SECS",
-            "CC_SWITCH_ROUTER_SSH_BRIDGE_WRITE_STALL_TIMEOUT_SECS",
-            "CC_SWITCH_ROUTER_SSH_BRIDGE_HALF_CLOSE_IDLE_TIMEOUT_SECS",
+            "TOKENSWITCH_ROUTER_SSH_INACTIVITY_TIMEOUT_SECS",
+            "TOKENSWITCH_ROUTER_SSH_KEEPALIVE_INTERVAL_SECS",
+            "TOKENSWITCH_ROUTER_SSH_CHANNEL_OPEN_TIMEOUT_SECS",
+            "TOKENSWITCH_ROUTER_SSH_BRIDGE_WRITE_STALL_TIMEOUT_SECS",
+            "TOKENSWITCH_ROUTER_SSH_BRIDGE_HALF_CLOSE_IDLE_TIMEOUT_SECS",
         ] {
             validate_optional_env_u64(key)?;
         }
         for key in [
-            "CC_SWITCH_ROUTER_SSH_KEEPALIVE_MAX",
-            "CC_SWITCH_ROUTER_SSH_MAX_FORWARD_CONNECTIONS",
-            "CC_SWITCH_ROUTER_SSH_MAX_FORWARD_CONNECTIONS_PER_TUNNEL",
+            "TOKENSWITCH_ROUTER_SSH_KEEPALIVE_MAX",
+            "TOKENSWITCH_ROUTER_SSH_MAX_FORWARD_CONNECTIONS",
+            "TOKENSWITCH_ROUTER_SSH_MAX_FORWARD_CONNECTIONS_PER_TUNNEL",
         ] {
             validate_optional_env_usize(key)?;
         }
@@ -1306,22 +1339,22 @@ impl Config {
 
     pub fn validate_proxy_stream_config(&self) -> std::result::Result<(), String> {
         for key in [
-            "CC_SWITCH_ROUTER_PROXY_REQUEST_BODY_TIMEOUT_SECS",
-            "CC_SWITCH_ROUTER_PROXY_REQUEST_BODY_MAX_DURATION_SECS",
-            "CC_SWITCH_ROUTER_PROXY_REQUEST_BODY_FIRST_BYTE_TIMEOUT_SECS",
-            "CC_SWITCH_ROUTER_PROXY_REQUEST_BODY_IDLE_TIMEOUT_SECS",
-            "CC_SWITCH_ROUTER_PROXY_REQUEST_MEMORY_BUDGET_MB",
-            "CC_SWITCH_ROUTER_PROXY_RESPONSE_HEADER_TIMEOUT_SECS",
-            "CC_SWITCH_ROUTER_PROXY_STREAM_FIRST_EVENT_TIMEOUT_SECS",
-            "CC_SWITCH_ROUTER_PROXY_STREAM_IDLE_TIMEOUT_SECS",
-            "CC_SWITCH_ROUTER_PROXY_DOWNSTREAM_STALL_TIMEOUT_SECS",
-            "CC_SWITCH_ROUTER_PROXY_MAX_REQUEST_LIFETIME_SECS",
+            "TOKENSWITCH_ROUTER_PROXY_REQUEST_BODY_TIMEOUT_SECS",
+            "TOKENSWITCH_ROUTER_PROXY_REQUEST_BODY_MAX_DURATION_SECS",
+            "TOKENSWITCH_ROUTER_PROXY_REQUEST_BODY_FIRST_BYTE_TIMEOUT_SECS",
+            "TOKENSWITCH_ROUTER_PROXY_REQUEST_BODY_IDLE_TIMEOUT_SECS",
+            "TOKENSWITCH_ROUTER_PROXY_REQUEST_MEMORY_BUDGET_MB",
+            "TOKENSWITCH_ROUTER_PROXY_RESPONSE_HEADER_TIMEOUT_SECS",
+            "TOKENSWITCH_ROUTER_PROXY_STREAM_FIRST_EVENT_TIMEOUT_SECS",
+            "TOKENSWITCH_ROUTER_PROXY_STREAM_IDLE_TIMEOUT_SECS",
+            "TOKENSWITCH_ROUTER_PROXY_DOWNSTREAM_STALL_TIMEOUT_SECS",
+            "TOKENSWITCH_ROUTER_PROXY_MAX_REQUEST_LIFETIME_SECS",
         ] {
             validate_optional_env_u64(key)?;
         }
-        if let Some(value) = env_var("CC_SWITCH_ROUTER_PROXY_REQUEST_BODY_TIMEOUT_SECS") {
+        if let Some(value) = env_var("TOKENSWITCH_ROUTER_PROXY_REQUEST_BODY_TIMEOUT_SECS") {
             validate_u64_range(
-                "CC_SWITCH_ROUTER_PROXY_REQUEST_BODY_TIMEOUT_SECS",
+                "TOKENSWITCH_ROUTER_PROXY_REQUEST_BODY_TIMEOUT_SECS",
                 value
                     .parse()
                     .map_err(|_| "invalid legacy request body timeout".to_string())?,
@@ -1334,35 +1367,35 @@ impl Config {
 
     pub fn validate_bark_config(&self) -> std::result::Result<(), String> {
         for key in [
-            "CC_SWITCH_ROUTER_BARK_CREDENTIAL_KEY_VERSION",
-            "CC_SWITCH_ROUTER_BARK_RECIPIENT_HOURLY_LIMIT",
-            "CC_SWITCH_ROUTER_BARK_GLOBAL_HOURLY_LIMIT",
+            "TOKENSWITCH_ROUTER_BARK_CREDENTIAL_KEY_VERSION",
+            "TOKENSWITCH_ROUTER_BARK_RECIPIENT_HOURLY_LIMIT",
+            "TOKENSWITCH_ROUTER_BARK_GLOBAL_HOURLY_LIMIT",
         ] {
             validate_optional_env_i64(key)?;
         }
         crate::bark::normalize_server_url(&self.bark.server_url)
-            .map_err(|message| format!("CC_SWITCH_ROUTER_BARK_SERVER_URL: {message}"))?;
+            .map_err(|message| format!("TOKENSWITCH_ROUTER_BARK_SERVER_URL: {message}"))?;
         if !(1..=1_000_000).contains(&self.bark.credential_key_version) {
             return Err(format!(
-                "CC_SWITCH_ROUTER_BARK_CREDENTIAL_KEY_VERSION must be between 1 and 1000000, got: {}",
+                "TOKENSWITCH_ROUTER_BARK_CREDENTIAL_KEY_VERSION must be between 1 and 1000000, got: {}",
                 self.bark.credential_key_version
             ));
         }
         if !(1..=1_000).contains(&self.bark.recipient_hourly_limit) {
             return Err(format!(
-                "CC_SWITCH_ROUTER_BARK_RECIPIENT_HOURLY_LIMIT must be between 1 and 1000, got: {}",
+                "TOKENSWITCH_ROUTER_BARK_RECIPIENT_HOURLY_LIMIT must be between 1 and 1000, got: {}",
                 self.bark.recipient_hourly_limit
             ));
         }
         if !(1..=10_000).contains(&self.bark.global_hourly_limit) {
             return Err(format!(
-                "CC_SWITCH_ROUTER_BARK_GLOBAL_HOURLY_LIMIT must be between 1 and 10000, got: {}",
+                "TOKENSWITCH_ROUTER_BARK_GLOBAL_HOURLY_LIMIT must be between 1 and 10000, got: {}",
                 self.bark.global_hourly_limit
             ));
         }
         if self.bark.recipient_hourly_limit > self.bark.global_hourly_limit {
             return Err(format!(
-                "CC_SWITCH_ROUTER_BARK_RECIPIENT_HOURLY_LIMIT ({}) cannot exceed CC_SWITCH_ROUTER_BARK_GLOBAL_HOURLY_LIMIT ({})",
+                "TOKENSWITCH_ROUTER_BARK_RECIPIENT_HOURLY_LIMIT ({}) cannot exceed TOKENSWITCH_ROUTER_BARK_GLOBAL_HOURLY_LIMIT ({})",
                 self.bark.recipient_hourly_limit, self.bark.global_hourly_limit
             ));
         }
@@ -1370,7 +1403,7 @@ impl Config {
             .map_err(|error| error.to_string())?;
         if self.bark.enabled && cipher.is_none() {
             return Err(
-                "CC_SWITCH_ROUTER_BARK_CREDENTIAL_MASTER_KEY is required when Bark user notifications are enabled"
+                "TOKENSWITCH_ROUTER_BARK_CREDENTIAL_MASTER_KEY is required when Bark user notifications are enabled"
                     .into(),
             );
         }
@@ -1408,7 +1441,7 @@ pub fn default_env_path() -> PathBuf {
     path_in_home(".env").unwrap_or_else(|| PathBuf::from("./.env"))
 }
 
-/// Default data directory: `$HOME/.cc-switch-router` (or `./data` when `HOME` is unset).
+/// Default data directory: `$HOME/.tokenswitch-router` (or `./data` when `HOME` is unset).
 pub fn default_data_dir() -> PathBuf {
     data_dir_in_home().unwrap_or_else(|| PathBuf::from("./data"))
 }
@@ -1537,149 +1570,149 @@ pub(crate) fn decode_env_value(raw: &str) -> std::result::Result<String, String>
 fn default_env_contents() -> String {
     format!(
         "\
-CC_SWITCH_ROUTER_API_ADDR=0.0.0.0:80
-CC_SWITCH_ROUTER_SSH_ADDR=0.0.0.0:2222
-CC_SWITCH_ROUTER_TUNNEL_DOMAIN=
-CC_SWITCH_ROUTER_SSH_PUBLIC_ADDR=
-CC_SWITCH_ROUTER_SSH_INACTIVITY_TIMEOUT_SECS=300
-CC_SWITCH_ROUTER_SSH_KEEPALIVE_INTERVAL_SECS=30
-CC_SWITCH_ROUTER_SSH_KEEPALIVE_MAX=3
-CC_SWITCH_ROUTER_SSH_CHANNEL_OPEN_TIMEOUT_SECS=15
-CC_SWITCH_ROUTER_SSH_BRIDGE_WRITE_STALL_TIMEOUT_SECS=300
-CC_SWITCH_ROUTER_SSH_BRIDGE_HALF_CLOSE_IDLE_TIMEOUT_SECS=300
-CC_SWITCH_ROUTER_SSH_MAX_FORWARD_CONNECTIONS=2048
-CC_SWITCH_ROUTER_HTTP_MAX_CONNECTIONS=8192
-CC_SWITCH_ROUTER_SSH_MAX_FORWARD_CONNECTIONS_PER_TUNNEL=256
-CC_SWITCH_ROUTER_PROXY_REQUEST_BODY_TIMEOUT_SECS=
-CC_SWITCH_ROUTER_PROXY_REQUEST_BODY_MAX_DURATION_SECS=300
-CC_SWITCH_ROUTER_PROXY_REQUEST_BODY_FIRST_BYTE_TIMEOUT_SECS=30
-CC_SWITCH_ROUTER_PROXY_REQUEST_BODY_IDLE_TIMEOUT_SECS=30
-CC_SWITCH_ROUTER_PROXY_REQUEST_MEMORY_BUDGET_MB=256
-CC_SWITCH_ROUTER_PROXY_RESPONSE_HEADER_TIMEOUT_SECS=120
-CC_SWITCH_ROUTER_PROXY_STREAM_FIRST_EVENT_TIMEOUT_SECS=120
-CC_SWITCH_ROUTER_PROXY_STREAM_IDLE_TIMEOUT_SECS=900
-CC_SWITCH_ROUTER_PROXY_DOWNSTREAM_STALL_TIMEOUT_SECS=120
-CC_SWITCH_ROUTER_PROXY_MAX_REQUEST_LIFETIME_SECS=7200
-CC_SWITCH_ROUTER_PROXY_REQUEST_BODY_LIMIT_MB=10
-CC_SWITCH_ROUTER_PROXY_MEDIA_REQUEST_BODY_LIMIT_MB=32
-CC_SWITCH_ROUTER_PROXY_IMAGE_REQUEST_BODY_LIMIT_MB=48
-CC_SWITCH_ROUTER_OWNER_EMAIL=
-CC_SWITCH_ROUTER_USE_LOCALHOST=false
-CC_SWITCH_ROUTER_LEASE_TTL_SECS=60
-CC_SWITCH_ROUTER_DATA_DIR={}
-CC_SWITCH_ROUTER_DB_MODE=local
-CC_SWITCH_ROUTER_DB_PATH={}
-# Required only when CC_SWITCH_ROUTER_DB_MODE=turso.
-CC_SWITCH_ROUTER_TURSO_URL=
-CC_SWITCH_ROUTER_TURSO_AUTH_TOKEN=
-CC_SWITCH_ROUTER_DB_SYNC_INTERVAL_SECS=60
-CC_SWITCH_ROUTER_HOST_KEY_PATH=
-CC_SWITCH_ROUTER_CLEANUP_INTERVAL_SECS=300
-CC_SWITCH_ROUTER_LEASE_RETENTION_SECS=86400
-CC_SWITCH_ROUTER_REQUEST_LOG_RETENTION_DAYS=30
-CC_SWITCH_ROUTER_SERVER_LOG_INGEST_ENABLED=true
-CC_SWITCH_ROUTER_SERVER_LOG_PUBLIC_ENABLED=true
-CC_SWITCH_ROUTER_SERVER_LOG_DATA_DIR=
-CC_SWITCH_ROUTER_SERVER_LOG_RETENTION_DAYS=7
-CC_SWITCH_ROUTER_SERVER_LOG_MAX_TOTAL_MIB=1024
-CC_SWITCH_ROUTER_CLIENT_STALE_SECS=3600
-CC_SWITCH_ROUTER_CLIENT_INSTALLATION_RETENTION_SECS=21600
-CC_SWITCH_ROUTER_CLIENT_SERVER_RELEASE=latest
-CC_SWITCH_ROUTER_REGISTRATION_SOURCE_RATE_PER_MINUTE=60
-CC_SWITCH_ROUTER_REGISTRATION_SOURCE_BURST=20
-CC_SWITCH_ROUTER_REGISTRATION_GLOBAL_RATE_PER_MINUTE=600
-CC_SWITCH_ROUTER_REGISTRATION_GLOBAL_BURST=200
-CC_SWITCH_ROUTER_REGISTRATION_KEY_RATE_PER_MINUTE=10
-CC_SWITCH_ROUTER_REGISTRATION_KEY_BURST=3
-CC_SWITCH_ROUTER_REGISTRATION_BUCKET_IDLE_SECS=600
-CC_SWITCH_ROUTER_REGISTRATION_MAX_SOURCE_BUCKETS=8192
-CC_SWITCH_ROUTER_REGISTRATION_MAX_KEY_BUCKETS=16384
-CC_SWITCH_ROUTER_REGISTRATION_NEW_IDENTITY_SOURCE_10M_LIMIT=30
-CC_SWITCH_ROUTER_REGISTRATION_NEW_IDENTITY_SOURCE_HOURLY_LIMIT=100
-CC_SWITCH_ROUTER_REGISTRATION_NEW_IDENTITY_SOURCE_DAILY_LIMIT=300
-CC_SWITCH_ROUTER_REGISTRATION_NEW_IDENTITY_GLOBAL_10M_LIMIT=300
-CC_SWITCH_ROUTER_REGISTRATION_NEW_IDENTITY_GLOBAL_HOURLY_LIMIT=1000
-CC_SWITCH_ROUTER_REGISTRATION_NEW_IDENTITY_GLOBAL_DAILY_LIMIT=5000
-CC_SWITCH_ROUTER_REGISTRATION_UNOWNED_INSTALLATION_WATERMARK=50000
-CC_SWITCH_ROUTER_PAUSED_SHARE_STALE_SECS=3600
-CC_SWITCH_ROUTER_AUTH_CODE_TTL_SECS=300
-CC_SWITCH_ROUTER_AUTH_CODE_COOLDOWN_SECS=60
-CC_SWITCH_ROUTER_AUTH_SESSION_TTL_SECS=1800
-CC_SWITCH_ROUTER_AUTH_REFRESH_TTL_SECS=2592000
-CC_SWITCH_ROUTER_AUTH_MAX_VERIFY_ATTEMPTS=5
-CC_SWITCH_ROUTER_AUTH_EMAIL_HOURLY_LIMIT=30
-CC_SWITCH_ROUTER_AUTH_IP_HOURLY_LIMIT=20
-CC_SWITCH_ROUTER_AUTH_SOURCE_HOURLY_LIMIT=10
-CC_SWITCH_ROUTER_IP_BLACKLIST=
-CC_SWITCH_ROUTER_FREE_SHARE_IP_PARALLEL_LIMIT=1
-# Existing CC_SWITCH_ROUTER_MARKET_USD_CNY_RATE values are used only as an
+TOKENSWITCH_ROUTER_API_ADDR=0.0.0.0:80
+TOKENSWITCH_ROUTER_SSH_ADDR=0.0.0.0:2222
+TOKENSWITCH_ROUTER_TUNNEL_DOMAIN=
+TOKENSWITCH_ROUTER_SSH_PUBLIC_ADDR=
+TOKENSWITCH_ROUTER_SSH_INACTIVITY_TIMEOUT_SECS=300
+TOKENSWITCH_ROUTER_SSH_KEEPALIVE_INTERVAL_SECS=30
+TOKENSWITCH_ROUTER_SSH_KEEPALIVE_MAX=3
+TOKENSWITCH_ROUTER_SSH_CHANNEL_OPEN_TIMEOUT_SECS=15
+TOKENSWITCH_ROUTER_SSH_BRIDGE_WRITE_STALL_TIMEOUT_SECS=300
+TOKENSWITCH_ROUTER_SSH_BRIDGE_HALF_CLOSE_IDLE_TIMEOUT_SECS=300
+TOKENSWITCH_ROUTER_SSH_MAX_FORWARD_CONNECTIONS=2048
+TOKENSWITCH_ROUTER_HTTP_MAX_CONNECTIONS=8192
+TOKENSWITCH_ROUTER_SSH_MAX_FORWARD_CONNECTIONS_PER_TUNNEL=256
+TOKENSWITCH_ROUTER_PROXY_REQUEST_BODY_TIMEOUT_SECS=
+TOKENSWITCH_ROUTER_PROXY_REQUEST_BODY_MAX_DURATION_SECS=300
+TOKENSWITCH_ROUTER_PROXY_REQUEST_BODY_FIRST_BYTE_TIMEOUT_SECS=30
+TOKENSWITCH_ROUTER_PROXY_REQUEST_BODY_IDLE_TIMEOUT_SECS=30
+TOKENSWITCH_ROUTER_PROXY_REQUEST_MEMORY_BUDGET_MB=256
+TOKENSWITCH_ROUTER_PROXY_RESPONSE_HEADER_TIMEOUT_SECS=120
+TOKENSWITCH_ROUTER_PROXY_STREAM_FIRST_EVENT_TIMEOUT_SECS=120
+TOKENSWITCH_ROUTER_PROXY_STREAM_IDLE_TIMEOUT_SECS=900
+TOKENSWITCH_ROUTER_PROXY_DOWNSTREAM_STALL_TIMEOUT_SECS=120
+TOKENSWITCH_ROUTER_PROXY_MAX_REQUEST_LIFETIME_SECS=7200
+TOKENSWITCH_ROUTER_PROXY_REQUEST_BODY_LIMIT_MB=10
+TOKENSWITCH_ROUTER_PROXY_MEDIA_REQUEST_BODY_LIMIT_MB=32
+TOKENSWITCH_ROUTER_PROXY_IMAGE_REQUEST_BODY_LIMIT_MB=48
+TOKENSWITCH_ROUTER_OWNER_EMAIL=
+TOKENSWITCH_ROUTER_USE_LOCALHOST=false
+TOKENSWITCH_ROUTER_LEASE_TTL_SECS=60
+TOKENSWITCH_ROUTER_DATA_DIR={}
+TOKENSWITCH_ROUTER_DB_MODE=local
+TOKENSWITCH_ROUTER_DB_PATH={}
+# Required only when TOKENSWITCH_ROUTER_DB_MODE=turso.
+TOKENSWITCH_ROUTER_TURSO_URL=
+TOKENSWITCH_ROUTER_TURSO_AUTH_TOKEN=
+TOKENSWITCH_ROUTER_DB_SYNC_INTERVAL_SECS=60
+TOKENSWITCH_ROUTER_HOST_KEY_PATH=
+TOKENSWITCH_ROUTER_CLEANUP_INTERVAL_SECS=300
+TOKENSWITCH_ROUTER_LEASE_RETENTION_SECS=86400
+TOKENSWITCH_ROUTER_REQUEST_LOG_RETENTION_DAYS=30
+TOKENSWITCH_ROUTER_SERVER_LOG_INGEST_ENABLED=true
+TOKENSWITCH_ROUTER_SERVER_LOG_PUBLIC_ENABLED=true
+TOKENSWITCH_ROUTER_SERVER_LOG_DATA_DIR=
+TOKENSWITCH_ROUTER_SERVER_LOG_RETENTION_DAYS=7
+TOKENSWITCH_ROUTER_SERVER_LOG_MAX_TOTAL_MIB=1024
+TOKENSWITCH_ROUTER_CLIENT_STALE_SECS=3600
+TOKENSWITCH_ROUTER_CLIENT_INSTALLATION_RETENTION_SECS=21600
+TOKENSWITCH_ROUTER_CLIENT_SERVER_RELEASE=latest
+TOKENSWITCH_ROUTER_REGISTRATION_SOURCE_RATE_PER_MINUTE=60
+TOKENSWITCH_ROUTER_REGISTRATION_SOURCE_BURST=20
+TOKENSWITCH_ROUTER_REGISTRATION_GLOBAL_RATE_PER_MINUTE=600
+TOKENSWITCH_ROUTER_REGISTRATION_GLOBAL_BURST=200
+TOKENSWITCH_ROUTER_REGISTRATION_KEY_RATE_PER_MINUTE=10
+TOKENSWITCH_ROUTER_REGISTRATION_KEY_BURST=3
+TOKENSWITCH_ROUTER_REGISTRATION_BUCKET_IDLE_SECS=600
+TOKENSWITCH_ROUTER_REGISTRATION_MAX_SOURCE_BUCKETS=8192
+TOKENSWITCH_ROUTER_REGISTRATION_MAX_KEY_BUCKETS=16384
+TOKENSWITCH_ROUTER_REGISTRATION_NEW_IDENTITY_SOURCE_10M_LIMIT=30
+TOKENSWITCH_ROUTER_REGISTRATION_NEW_IDENTITY_SOURCE_HOURLY_LIMIT=100
+TOKENSWITCH_ROUTER_REGISTRATION_NEW_IDENTITY_SOURCE_DAILY_LIMIT=300
+TOKENSWITCH_ROUTER_REGISTRATION_NEW_IDENTITY_GLOBAL_10M_LIMIT=300
+TOKENSWITCH_ROUTER_REGISTRATION_NEW_IDENTITY_GLOBAL_HOURLY_LIMIT=1000
+TOKENSWITCH_ROUTER_REGISTRATION_NEW_IDENTITY_GLOBAL_DAILY_LIMIT=5000
+TOKENSWITCH_ROUTER_REGISTRATION_UNOWNED_INSTALLATION_WATERMARK=50000
+TOKENSWITCH_ROUTER_PAUSED_SHARE_STALE_SECS=3600
+TOKENSWITCH_ROUTER_AUTH_CODE_TTL_SECS=300
+TOKENSWITCH_ROUTER_AUTH_CODE_COOLDOWN_SECS=60
+TOKENSWITCH_ROUTER_AUTH_SESSION_TTL_SECS=1800
+TOKENSWITCH_ROUTER_AUTH_REFRESH_TTL_SECS=2592000
+TOKENSWITCH_ROUTER_AUTH_MAX_VERIFY_ATTEMPTS=5
+TOKENSWITCH_ROUTER_AUTH_EMAIL_HOURLY_LIMIT=30
+TOKENSWITCH_ROUTER_AUTH_IP_HOURLY_LIMIT=20
+TOKENSWITCH_ROUTER_AUTH_SOURCE_HOURLY_LIMIT=10
+TOKENSWITCH_ROUTER_IP_BLACKLIST=
+TOKENSWITCH_ROUTER_FREE_SHARE_IP_PARALLEL_LIMIT=1
+# Existing TOKENSWITCH_ROUTER_MARKET_USD_CNY_RATE values are used only as an
 # emergency display fallback; new installations use the verified FX feed.
-CC_SWITCH_ROUTER_MARKET_PROVIDER_RECOMMENDATION_MODE=shadow
-CC_SWITCH_ROUTER_VERIFICATION_SERVICE_BASE_URL=https://tokenswitch.org
-CC_SWITCH_ROUTER_VERIFICATION_SERVICE_API_KEY=
-CC_SWITCH_ROUTER_RESEND_API_KEY=
-# CC_SWITCH_ROUTER_RESEND_FROM defaults to noreply@[CC_SWITCH_ROUTER_TUNNEL_DOMAIN]
-CC_SWITCH_ROUTER_RESEND_FROM=
-CC_SWITCH_ROUTER_RESEND_FROM_NAME=
-CC_SWITCH_ROUTER_RESEND_REPLY_TO=
-CC_SWITCH_ROUTER_RESEND_WEBHOOK_SECRET=
+TOKENSWITCH_ROUTER_MARKET_PROVIDER_RECOMMENDATION_MODE=shadow
+TOKENSWITCH_ROUTER_VERIFICATION_SERVICE_BASE_URL=https://tokenswitch.org
+TOKENSWITCH_ROUTER_VERIFICATION_SERVICE_API_KEY=
+TOKENSWITCH_ROUTER_RESEND_API_KEY=
+# TOKENSWITCH_ROUTER_RESEND_FROM defaults to noreply@[TOKENSWITCH_ROUTER_TUNNEL_DOMAIN]
+TOKENSWITCH_ROUTER_RESEND_FROM=
+TOKENSWITCH_ROUTER_RESEND_FROM_NAME=
+TOKENSWITCH_ROUTER_RESEND_REPLY_TO=
+TOKENSWITCH_ROUTER_RESEND_WEBHOOK_SECRET=
 # Marketplace service notices only; financial receipts/login are excluded.
-CC_SWITCH_ROUTER_SERVICE_NOTICE_COOLDOWN_SECS=1800
-CC_SWITCH_ROUTER_SERVICE_NOTICE_PAUSE_DAILY_LIMIT=3
-CC_SWITCH_ROUTER_SERVICE_NOTICE_USER_HOURLY_LIMIT=10
-CC_SWITCH_ROUTER_SERVICE_NOTICE_EMAIL_DAILY_LIMIT=50
-CC_SWITCH_ROUTER_SERVICE_NOTICE_MAX_AGE_SECS=3600
+TOKENSWITCH_ROUTER_SERVICE_NOTICE_COOLDOWN_SECS=1800
+TOKENSWITCH_ROUTER_SERVICE_NOTICE_PAUSE_DAILY_LIMIT=3
+TOKENSWITCH_ROUTER_SERVICE_NOTICE_USER_HOURLY_LIMIT=10
+TOKENSWITCH_ROUTER_SERVICE_NOTICE_EMAIL_DAILY_LIMIT=50
+TOKENSWITCH_ROUTER_SERVICE_NOTICE_MAX_AGE_SECS=3600
 # Client lifecycle email notifications default to enabled and go to each currently verified owner.
-CC_SWITCH_ROUTER_CLIENT_EMAIL_NOTIFICATIONS_ENABLED=true
-CC_SWITCH_ROUTER_CLIENT_OFFLINE_ALERT_SECS=180
-CC_SWITCH_ROUTER_CLIENT_RECOVERY_STABLE_SECS=120
-CC_SWITCH_ROUTER_CLIENT_ALERT_COOLDOWN_SECS=1800
-CC_SWITCH_ROUTER_CLIENT_ALERT_BATCH_WINDOW_SECS=60
-CC_SWITCH_ROUTER_CLIENT_ALERT_STORM_WINDOW_SECS=300
-CC_SWITCH_ROUTER_CLIENT_ALERT_STORM_MIN_CLIENTS=5
-CC_SWITCH_ROUTER_CLIENT_ALERT_STORM_PERCENT=20
-CC_SWITCH_ROUTER_CLIENT_ALERT_STORM_REMINDER_SECS=1800
-CC_SWITCH_ROUTER_CLIENT_ALERT_RECIPIENT_HOURLY_LIMIT=10
-CC_SWITCH_ROUTER_CLIENT_ALERT_GLOBAL_HOURLY_LIMIT=50
-CC_SWITCH_ROUTER_CLIENT_ALERT_REGISTRATION_RECIPIENT_HOURLY_LIMIT=3
-CC_SWITCH_ROUTER_CLIENT_ALERT_REGISTRATION_GLOBAL_HOURLY_LIMIT=10
+TOKENSWITCH_ROUTER_CLIENT_EMAIL_NOTIFICATIONS_ENABLED=true
+TOKENSWITCH_ROUTER_CLIENT_OFFLINE_ALERT_SECS=180
+TOKENSWITCH_ROUTER_CLIENT_RECOVERY_STABLE_SECS=120
+TOKENSWITCH_ROUTER_CLIENT_ALERT_COOLDOWN_SECS=1800
+TOKENSWITCH_ROUTER_CLIENT_ALERT_BATCH_WINDOW_SECS=60
+TOKENSWITCH_ROUTER_CLIENT_ALERT_STORM_WINDOW_SECS=300
+TOKENSWITCH_ROUTER_CLIENT_ALERT_STORM_MIN_CLIENTS=5
+TOKENSWITCH_ROUTER_CLIENT_ALERT_STORM_PERCENT=20
+TOKENSWITCH_ROUTER_CLIENT_ALERT_STORM_REMINDER_SECS=1800
+TOKENSWITCH_ROUTER_CLIENT_ALERT_RECIPIENT_HOURLY_LIMIT=10
+TOKENSWITCH_ROUTER_CLIENT_ALERT_GLOBAL_HOURLY_LIMIT=50
+TOKENSWITCH_ROUTER_CLIENT_ALERT_REGISTRATION_RECIPIENT_HOURLY_LIMIT=3
+TOKENSWITCH_ROUTER_CLIENT_ALERT_REGISTRATION_GLOBAL_HOURLY_LIMIT=10
 # router@<tunnel_domain-host> is always treated as admin. Use this variable
 # to add additional admin emails (comma-separated, case-insensitive).
-CC_SWITCH_ROUTER_ADMIN_EMAILS=
-CC_SWITCH_ROUTER_FOOTER_TELEGRAM_URL=https://t.me/tokenswitchorg
-CC_SWITCH_ROUTER_METRICS_ENABLED=true
-CC_SWITCH_ROUTER_METRICS_DB_PATH={}
-CC_SWITCH_ROUTER_METRICS_RETENTION_DAYS=7
-CC_SWITCH_ROUTER_METRICS_SAMPLE_INTERVAL_SECS=5
-CC_SWITCH_ROUTER_CLOCK_MONITOR_ENABLED=true
-CC_SWITCH_ROUTER_CLOCK_PROBE_INTERVAL_SECS=60
-CC_SWITCH_ROUTER_CLOCK_PROBE_TIMEOUT_SECS=4
-CC_SWITCH_ROUTER_CLOCK_SOURCES=https://www.cloudflare.com/cdn-cgi/trace,https://www.apple.com/library/test/success.html,https://checkip.amazonaws.com/
-CC_SWITCH_ROUTER_ALERTING_ENABLED=true
-CC_SWITCH_ROUTER_ALERT_REPEAT_INTERVAL_SECS=21600
-CC_SWITCH_ROUTER_ALERT_HISTORY_RETENTION_DAYS=90
-CC_SWITCH_ROUTER_ALERT_TELEGRAM_ENABLED=false
-CC_SWITCH_ROUTER_ALERT_TELEGRAM_BOT_TOKEN=
-CC_SWITCH_ROUTER_ALERT_TELEGRAM_CHAT_ID=
-CC_SWITCH_ROUTER_ALERT_TELEGRAM_TOPIC_ID=
-CC_SWITCH_ROUTER_ALERT_TELEGRAM_MIN_SEVERITY=warning
-CC_SWITCH_ROUTER_ALERT_BARK_ENABLED=false
-CC_SWITCH_ROUTER_ALERT_BARK_SERVER_URL=https://api.day.app
-CC_SWITCH_ROUTER_ALERT_BARK_DEVICE_KEY=
-CC_SWITCH_ROUTER_ALERT_BARK_MIN_SEVERITY=warning
-CC_SWITCH_ROUTER_TELEGRAM_BOT_ENABLED=false
-CC_SWITCH_ROUTER_TELEGRAM_BOT_TOKEN=
-CC_SWITCH_ROUTER_TELEGRAM_BOT_MODE=polling
-CC_SWITCH_ROUTER_TELEGRAM_WEBHOOK_SECRET=
-CC_SWITCH_ROUTER_TELEGRAM_BIND_TOKEN_TTL_SECS=900
-CC_SWITCH_ROUTER_TELEGRAM_RECIPIENT_HOURLY_LIMIT=10
-CC_SWITCH_ROUTER_TELEGRAM_GLOBAL_HOURLY_LIMIT=50
-CC_SWITCH_ROUTER_BARK_ENABLED=false
-CC_SWITCH_ROUTER_BARK_SERVER_URL=https://api.day.app
-CC_SWITCH_ROUTER_BARK_CREDENTIAL_MASTER_KEY=
-CC_SWITCH_ROUTER_BARK_CREDENTIAL_KEY_VERSION=1
-CC_SWITCH_ROUTER_BARK_RECIPIENT_HOURLY_LIMIT=10
-CC_SWITCH_ROUTER_BARK_GLOBAL_HOURLY_LIMIT=50
+TOKENSWITCH_ROUTER_ADMIN_EMAILS=
+TOKENSWITCH_ROUTER_FOOTER_TELEGRAM_URL=https://t.me/tokenswitchorg
+TOKENSWITCH_ROUTER_METRICS_ENABLED=true
+TOKENSWITCH_ROUTER_METRICS_DB_PATH={}
+TOKENSWITCH_ROUTER_METRICS_RETENTION_DAYS=7
+TOKENSWITCH_ROUTER_METRICS_SAMPLE_INTERVAL_SECS=5
+TOKENSWITCH_ROUTER_CLOCK_MONITOR_ENABLED=true
+TOKENSWITCH_ROUTER_CLOCK_PROBE_INTERVAL_SECS=60
+TOKENSWITCH_ROUTER_CLOCK_PROBE_TIMEOUT_SECS=4
+TOKENSWITCH_ROUTER_CLOCK_SOURCES=https://www.cloudflare.com/cdn-cgi/trace,https://www.apple.com/library/test/success.html,https://checkip.amazonaws.com/
+TOKENSWITCH_ROUTER_ALERTING_ENABLED=true
+TOKENSWITCH_ROUTER_ALERT_REPEAT_INTERVAL_SECS=21600
+TOKENSWITCH_ROUTER_ALERT_HISTORY_RETENTION_DAYS=90
+TOKENSWITCH_ROUTER_ALERT_TELEGRAM_ENABLED=false
+TOKENSWITCH_ROUTER_ALERT_TELEGRAM_BOT_TOKEN=
+TOKENSWITCH_ROUTER_ALERT_TELEGRAM_CHAT_ID=
+TOKENSWITCH_ROUTER_ALERT_TELEGRAM_TOPIC_ID=
+TOKENSWITCH_ROUTER_ALERT_TELEGRAM_MIN_SEVERITY=warning
+TOKENSWITCH_ROUTER_ALERT_BARK_ENABLED=false
+TOKENSWITCH_ROUTER_ALERT_BARK_SERVER_URL=https://api.day.app
+TOKENSWITCH_ROUTER_ALERT_BARK_DEVICE_KEY=
+TOKENSWITCH_ROUTER_ALERT_BARK_MIN_SEVERITY=warning
+TOKENSWITCH_ROUTER_TELEGRAM_BOT_ENABLED=false
+TOKENSWITCH_ROUTER_TELEGRAM_BOT_TOKEN=
+TOKENSWITCH_ROUTER_TELEGRAM_BOT_MODE=polling
+TOKENSWITCH_ROUTER_TELEGRAM_WEBHOOK_SECRET=
+TOKENSWITCH_ROUTER_TELEGRAM_BIND_TOKEN_TTL_SECS=900
+TOKENSWITCH_ROUTER_TELEGRAM_RECIPIENT_HOURLY_LIMIT=10
+TOKENSWITCH_ROUTER_TELEGRAM_GLOBAL_HOURLY_LIMIT=50
+TOKENSWITCH_ROUTER_BARK_ENABLED=false
+TOKENSWITCH_ROUTER_BARK_SERVER_URL=https://api.day.app
+TOKENSWITCH_ROUTER_BARK_CREDENTIAL_MASTER_KEY=
+TOKENSWITCH_ROUTER_BARK_CREDENTIAL_KEY_VERSION=1
+TOKENSWITCH_ROUTER_BARK_RECIPIENT_HOURLY_LIMIT=10
+TOKENSWITCH_ROUTER_BARK_GLOBAL_HOURLY_LIMIT=50
 ",
         default_data_dir().display(),
         default_db_path().display(),
@@ -1695,8 +1728,8 @@ fn env_var(key: &str) -> Option<String> {
 }
 
 pub fn legacy_request_body_timeout_in_use() -> bool {
-    env_var("CC_SWITCH_ROUTER_PROXY_REQUEST_BODY_TIMEOUT_SECS").is_some()
-        && env_var("CC_SWITCH_ROUTER_PROXY_REQUEST_BODY_MAX_DURATION_SECS").is_none()
+    env_var("TOKENSWITCH_ROUTER_PROXY_REQUEST_BODY_TIMEOUT_SECS").is_some()
+        && env_var("TOKENSWITCH_ROUTER_PROXY_REQUEST_BODY_MAX_DURATION_SECS").is_none()
 }
 
 pub fn resolve_request_body_max_duration_secs(primary: Option<u64>, legacy: Option<u64>) -> u64 {
@@ -1807,13 +1840,13 @@ fn parse_request_log_retention_days(value: Option<&str>) -> std::result::Result<
     };
     let days = value.parse::<u32>().map_err(|_| {
         format!(
-            "invalid CC_SWITCH_ROUTER_REQUEST_LOG_RETENTION_DAYS: expected an integer between {} and {}",
+            "invalid TOKENSWITCH_ROUTER_REQUEST_LOG_RETENTION_DAYS: expected an integer between {} and {}",
             MIN_REQUEST_LOG_RETENTION_DAYS, MAX_REQUEST_LOG_RETENTION_DAYS
         )
     })?;
     if !(MIN_REQUEST_LOG_RETENTION_DAYS..=MAX_REQUEST_LOG_RETENTION_DAYS).contains(&days) {
         return Err(format!(
-            "invalid CC_SWITCH_ROUTER_REQUEST_LOG_RETENTION_DAYS: expected an integer between {} and {}, got {days}",
+            "invalid TOKENSWITCH_ROUTER_REQUEST_LOG_RETENTION_DAYS: expected an integer between {} and {}, got {days}",
             MIN_REQUEST_LOG_RETENTION_DAYS, MAX_REQUEST_LOG_RETENTION_DAYS
         ));
     }
@@ -1874,7 +1907,7 @@ fn validate_official_provider_config(
         return Ok(());
     }
     Err(
-        "production Client Market requires a valid CC_SWITCH_ROUTER_OWNER_EMAIL or a tunnel domain that resolves router@<tunnel-domain>"
+        "production Client Market requires a valid TOKENSWITCH_ROUTER_OWNER_EMAIL or a tunnel domain that resolves router@<tunnel-domain>"
             .into(),
     )
 }
@@ -2050,20 +2083,22 @@ mod tests {
     #[test]
     fn default_env_excludes_legacy_client_notification_recipient_switches() {
         let contents = default_env_contents();
-        assert!(!contents.contains("CC_SWITCH_ROUTER_CLIENT_ALERT_EMAILS"));
-        assert!(!contents.contains("CC_SWITCH_ROUTER_CLIENT_OFFLINE_NOTIFY_OWNER"));
+        assert!(!contents.contains("TOKENSWITCH_ROUTER_CLIENT_ALERT_EMAILS"));
+        assert!(!contents.contains("TOKENSWITCH_ROUTER_CLIENT_OFFLINE_NOTIFY_OWNER"));
     }
 
     #[test]
     fn default_env_includes_request_log_retention_default() {
-        assert!(default_env_contents().contains("CC_SWITCH_ROUTER_REQUEST_LOG_RETENTION_DAYS=30"));
+        assert!(
+            default_env_contents().contains("TOKENSWITCH_ROUTER_REQUEST_LOG_RETENTION_DAYS=30")
+        );
     }
 
     #[test]
     fn database_defaults_to_local_mode() {
         let contents = default_env_contents();
-        assert!(contents.contains("CC_SWITCH_ROUTER_DB_MODE=local"));
-        assert!(contents.contains("CC_SWITCH_ROUTER_DB_SYNC_INTERVAL_SECS=60"));
+        assert!(contents.contains("TOKENSWITCH_ROUTER_DB_MODE=local"));
+        assert!(contents.contains("TOKENSWITCH_ROUTER_DB_SYNC_INTERVAL_SECS=60"));
         assert_eq!(DatabaseMode::parse("LOCAL"), Ok(DatabaseMode::Local));
         assert_eq!(DatabaseMode::parse("turso"), Ok(DatabaseMode::Turso));
         assert!(DatabaseMode::parse("remote").is_err());
@@ -2121,14 +2156,14 @@ mod tests {
         assert!(SshTransportConfig::default().validate().is_ok());
         let contents = default_env_contents();
         for expected in [
-            "CC_SWITCH_ROUTER_SSH_INACTIVITY_TIMEOUT_SECS=300",
-            "CC_SWITCH_ROUTER_SSH_KEEPALIVE_INTERVAL_SECS=30",
-            "CC_SWITCH_ROUTER_SSH_KEEPALIVE_MAX=3",
-            "CC_SWITCH_ROUTER_SSH_CHANNEL_OPEN_TIMEOUT_SECS=15",
-            "CC_SWITCH_ROUTER_SSH_BRIDGE_WRITE_STALL_TIMEOUT_SECS=300",
-            "CC_SWITCH_ROUTER_SSH_BRIDGE_HALF_CLOSE_IDLE_TIMEOUT_SECS=300",
-            "CC_SWITCH_ROUTER_SSH_MAX_FORWARD_CONNECTIONS=2048",
-            "CC_SWITCH_ROUTER_SSH_MAX_FORWARD_CONNECTIONS_PER_TUNNEL=256",
+            "TOKENSWITCH_ROUTER_SSH_INACTIVITY_TIMEOUT_SECS=300",
+            "TOKENSWITCH_ROUTER_SSH_KEEPALIVE_INTERVAL_SECS=30",
+            "TOKENSWITCH_ROUTER_SSH_KEEPALIVE_MAX=3",
+            "TOKENSWITCH_ROUTER_SSH_CHANNEL_OPEN_TIMEOUT_SECS=15",
+            "TOKENSWITCH_ROUTER_SSH_BRIDGE_WRITE_STALL_TIMEOUT_SECS=300",
+            "TOKENSWITCH_ROUTER_SSH_BRIDGE_HALF_CLOSE_IDLE_TIMEOUT_SECS=300",
+            "TOKENSWITCH_ROUTER_SSH_MAX_FORWARD_CONNECTIONS=2048",
+            "TOKENSWITCH_ROUTER_SSH_MAX_FORWARD_CONNECTIONS_PER_TUNNEL=256",
         ] {
             assert!(contents.contains(expected), "missing default: {expected}");
         }
@@ -2156,19 +2191,19 @@ mod tests {
 
         let contents = default_env_contents();
         for expected in [
-            "CC_SWITCH_ROUTER_PROXY_REQUEST_BODY_TIMEOUT_SECS=",
-            "CC_SWITCH_ROUTER_PROXY_REQUEST_BODY_MAX_DURATION_SECS=300",
-            "CC_SWITCH_ROUTER_PROXY_REQUEST_BODY_FIRST_BYTE_TIMEOUT_SECS=30",
-            "CC_SWITCH_ROUTER_PROXY_REQUEST_BODY_IDLE_TIMEOUT_SECS=30",
-            "CC_SWITCH_ROUTER_PROXY_REQUEST_MEMORY_BUDGET_MB=256",
-            "CC_SWITCH_ROUTER_PROXY_RESPONSE_HEADER_TIMEOUT_SECS=120",
-            "CC_SWITCH_ROUTER_PROXY_STREAM_FIRST_EVENT_TIMEOUT_SECS=120",
-            "CC_SWITCH_ROUTER_PROXY_STREAM_IDLE_TIMEOUT_SECS=900",
-            "CC_SWITCH_ROUTER_PROXY_DOWNSTREAM_STALL_TIMEOUT_SECS=120",
-            "CC_SWITCH_ROUTER_PROXY_MAX_REQUEST_LIFETIME_SECS=7200",
-            "CC_SWITCH_ROUTER_PROXY_REQUEST_BODY_LIMIT_MB=10",
-            "CC_SWITCH_ROUTER_PROXY_MEDIA_REQUEST_BODY_LIMIT_MB=32",
-            "CC_SWITCH_ROUTER_PROXY_IMAGE_REQUEST_BODY_LIMIT_MB=48",
+            "TOKENSWITCH_ROUTER_PROXY_REQUEST_BODY_TIMEOUT_SECS=",
+            "TOKENSWITCH_ROUTER_PROXY_REQUEST_BODY_MAX_DURATION_SECS=300",
+            "TOKENSWITCH_ROUTER_PROXY_REQUEST_BODY_FIRST_BYTE_TIMEOUT_SECS=30",
+            "TOKENSWITCH_ROUTER_PROXY_REQUEST_BODY_IDLE_TIMEOUT_SECS=30",
+            "TOKENSWITCH_ROUTER_PROXY_REQUEST_MEMORY_BUDGET_MB=256",
+            "TOKENSWITCH_ROUTER_PROXY_RESPONSE_HEADER_TIMEOUT_SECS=120",
+            "TOKENSWITCH_ROUTER_PROXY_STREAM_FIRST_EVENT_TIMEOUT_SECS=120",
+            "TOKENSWITCH_ROUTER_PROXY_STREAM_IDLE_TIMEOUT_SECS=900",
+            "TOKENSWITCH_ROUTER_PROXY_DOWNSTREAM_STALL_TIMEOUT_SECS=120",
+            "TOKENSWITCH_ROUTER_PROXY_MAX_REQUEST_LIFETIME_SECS=7200",
+            "TOKENSWITCH_ROUTER_PROXY_REQUEST_BODY_LIMIT_MB=10",
+            "TOKENSWITCH_ROUTER_PROXY_MEDIA_REQUEST_BODY_LIMIT_MB=32",
+            "TOKENSWITCH_ROUTER_PROXY_IMAGE_REQUEST_BODY_LIMIT_MB=48",
         ] {
             assert!(contents.contains(expected), "missing default: {expected}");
         }
@@ -2269,7 +2304,7 @@ mod tests {
         };
         let error = config.validate().expect_err("media below default lane");
         assert!(
-            error.contains("CC_SWITCH_ROUTER_PROXY_MEDIA_REQUEST_BODY_LIMIT_MB"),
+            error.contains("TOKENSWITCH_ROUTER_PROXY_MEDIA_REQUEST_BODY_LIMIT_MB"),
             "{error}"
         );
 
@@ -2280,7 +2315,7 @@ mod tests {
         };
         let error = config.validate().expect_err("image below default lane");
         assert!(
-            error.contains("CC_SWITCH_ROUTER_PROXY_IMAGE_REQUEST_BODY_LIMIT_MB"),
+            error.contains("TOKENSWITCH_ROUTER_PROXY_IMAGE_REQUEST_BODY_LIMIT_MB"),
             "{error}"
         );
 
@@ -2463,9 +2498,9 @@ mod tests {
     #[test]
     fn legacy_recipient_env_vars_do_not_gate_owner_notifications() {
         let keys = [
-            "CC_SWITCH_ROUTER_CLIENT_EMAIL_NOTIFICATIONS_ENABLED",
-            "CC_SWITCH_ROUTER_CLIENT_ALERT_EMAILS",
-            "CC_SWITCH_ROUTER_CLIENT_OFFLINE_NOTIFY_OWNER",
+            "TOKENSWITCH_ROUTER_CLIENT_EMAIL_NOTIFICATIONS_ENABLED",
+            "TOKENSWITCH_ROUTER_CLIENT_ALERT_EMAILS",
+            "TOKENSWITCH_ROUTER_CLIENT_OFFLINE_NOTIFY_OWNER",
         ];
         let previous = keys.map(|key| (key, env::var_os(key)));
         unsafe {
@@ -2494,11 +2529,11 @@ mod tests {
     fn client_notification_registration_caps_load_from_env() {
         unsafe {
             env::set_var(
-                "CC_SWITCH_ROUTER_CLIENT_ALERT_REGISTRATION_RECIPIENT_HOURLY_LIMIT",
+                "TOKENSWITCH_ROUTER_CLIENT_ALERT_REGISTRATION_RECIPIENT_HOURLY_LIMIT",
                 "7",
             );
             env::set_var(
-                "CC_SWITCH_ROUTER_CLIENT_ALERT_REGISTRATION_GLOBAL_HOURLY_LIMIT",
+                "TOKENSWITCH_ROUTER_CLIENT_ALERT_REGISTRATION_GLOBAL_HOURLY_LIMIT",
                 "19",
             );
         }
@@ -2516,8 +2551,8 @@ mod tests {
         );
 
         unsafe {
-            env::remove_var("CC_SWITCH_ROUTER_CLIENT_ALERT_REGISTRATION_RECIPIENT_HOURLY_LIMIT");
-            env::remove_var("CC_SWITCH_ROUTER_CLIENT_ALERT_REGISTRATION_GLOBAL_HOURLY_LIMIT");
+            env::remove_var("TOKENSWITCH_ROUTER_CLIENT_ALERT_REGISTRATION_RECIPIENT_HOURLY_LIMIT");
+            env::remove_var("TOKENSWITCH_ROUTER_CLIENT_ALERT_REGISTRATION_GLOBAL_HOURLY_LIMIT");
         }
     }
 
@@ -2525,26 +2560,26 @@ mod tests {
     fn default_env_includes_registration_admission_defaults() {
         let contents = default_env_contents();
         let expected = vec![
-            "CC_SWITCH_ROUTER_REGISTRATION_SOURCE_RATE_PER_MINUTE=60",
-            "CC_SWITCH_ROUTER_REGISTRATION_SOURCE_BURST=20",
-            "CC_SWITCH_ROUTER_REGISTRATION_GLOBAL_RATE_PER_MINUTE=600",
-            "CC_SWITCH_ROUTER_REGISTRATION_GLOBAL_BURST=200",
-            "CC_SWITCH_ROUTER_REGISTRATION_KEY_RATE_PER_MINUTE=10",
-            "CC_SWITCH_ROUTER_REGISTRATION_KEY_BURST=3",
-            "CC_SWITCH_ROUTER_REGISTRATION_BUCKET_IDLE_SECS=600",
-            "CC_SWITCH_ROUTER_REGISTRATION_MAX_SOURCE_BUCKETS=8192",
-            "CC_SWITCH_ROUTER_REGISTRATION_MAX_KEY_BUCKETS=16384",
-            "CC_SWITCH_ROUTER_REGISTRATION_NEW_IDENTITY_SOURCE_10M_LIMIT=30",
-            "CC_SWITCH_ROUTER_REGISTRATION_NEW_IDENTITY_SOURCE_HOURLY_LIMIT=100",
-            "CC_SWITCH_ROUTER_REGISTRATION_NEW_IDENTITY_SOURCE_DAILY_LIMIT=300",
-            "CC_SWITCH_ROUTER_REGISTRATION_NEW_IDENTITY_GLOBAL_10M_LIMIT=300",
-            "CC_SWITCH_ROUTER_REGISTRATION_NEW_IDENTITY_GLOBAL_HOURLY_LIMIT=1000",
-            "CC_SWITCH_ROUTER_REGISTRATION_NEW_IDENTITY_GLOBAL_DAILY_LIMIT=5000",
-            "CC_SWITCH_ROUTER_REGISTRATION_UNOWNED_INSTALLATION_WATERMARK=50000",
+            "TOKENSWITCH_ROUTER_REGISTRATION_SOURCE_RATE_PER_MINUTE=60",
+            "TOKENSWITCH_ROUTER_REGISTRATION_SOURCE_BURST=20",
+            "TOKENSWITCH_ROUTER_REGISTRATION_GLOBAL_RATE_PER_MINUTE=600",
+            "TOKENSWITCH_ROUTER_REGISTRATION_GLOBAL_BURST=200",
+            "TOKENSWITCH_ROUTER_REGISTRATION_KEY_RATE_PER_MINUTE=10",
+            "TOKENSWITCH_ROUTER_REGISTRATION_KEY_BURST=3",
+            "TOKENSWITCH_ROUTER_REGISTRATION_BUCKET_IDLE_SECS=600",
+            "TOKENSWITCH_ROUTER_REGISTRATION_MAX_SOURCE_BUCKETS=8192",
+            "TOKENSWITCH_ROUTER_REGISTRATION_MAX_KEY_BUCKETS=16384",
+            "TOKENSWITCH_ROUTER_REGISTRATION_NEW_IDENTITY_SOURCE_10M_LIMIT=30",
+            "TOKENSWITCH_ROUTER_REGISTRATION_NEW_IDENTITY_SOURCE_HOURLY_LIMIT=100",
+            "TOKENSWITCH_ROUTER_REGISTRATION_NEW_IDENTITY_SOURCE_DAILY_LIMIT=300",
+            "TOKENSWITCH_ROUTER_REGISTRATION_NEW_IDENTITY_GLOBAL_10M_LIMIT=300",
+            "TOKENSWITCH_ROUTER_REGISTRATION_NEW_IDENTITY_GLOBAL_HOURLY_LIMIT=1000",
+            "TOKENSWITCH_ROUTER_REGISTRATION_NEW_IDENTITY_GLOBAL_DAILY_LIMIT=5000",
+            "TOKENSWITCH_ROUTER_REGISTRATION_UNOWNED_INSTALLATION_WATERMARK=50000",
         ];
         let actual = contents
             .lines()
-            .filter(|line| line.starts_with("CC_SWITCH_ROUTER_REGISTRATION_"))
+            .filter(|line| line.starts_with("TOKENSWITCH_ROUTER_REGISTRATION_"))
             .collect::<Vec<_>>();
 
         assert_eq!(actual, expected);
@@ -2591,23 +2626,26 @@ mod tests {
     #[test]
     fn default_admin_email_is_always_in_admin_set() {
         unsafe {
-            env::set_var("CC_SWITCH_ROUTER_TUNNEL_DOMAIN", "router.example.com");
-            env::remove_var("CC_SWITCH_ROUTER_ADMIN_EMAILS");
+            env::set_var("TOKENSWITCH_ROUTER_TUNNEL_DOMAIN", "router.example.com");
+            env::remove_var("TOKENSWITCH_ROUTER_ADMIN_EMAILS");
         }
         let config = Config::from_env();
         assert!(config.is_admin("router@router.example.com"));
         assert!(config.is_admin("Router@Router.Example.com"));
         assert!(!config.is_admin("eve@router.example.com"));
         unsafe {
-            env::remove_var("CC_SWITCH_ROUTER_TUNNEL_DOMAIN");
+            env::remove_var("TOKENSWITCH_ROUTER_TUNNEL_DOMAIN");
         }
     }
 
     #[test]
     fn resend_from_defaults_to_tunnel_domain_host() {
         unsafe {
-            env::set_var("CC_SWITCH_ROUTER_TUNNEL_DOMAIN", "router.example.com:8787");
-            env::set_var("CC_SWITCH_ROUTER_RESEND_FROM", "");
+            env::set_var(
+                "TOKENSWITCH_ROUTER_TUNNEL_DOMAIN",
+                "router.example.com:8787",
+            );
+            env::set_var("TOKENSWITCH_ROUTER_RESEND_FROM", "");
         }
         let config = Config::from_env();
         assert_eq!(
@@ -2615,8 +2653,8 @@ mod tests {
             Some("noreply@router.example.com")
         );
         unsafe {
-            env::remove_var("CC_SWITCH_ROUTER_TUNNEL_DOMAIN");
-            env::remove_var("CC_SWITCH_ROUTER_RESEND_FROM");
+            env::remove_var("TOKENSWITCH_ROUTER_TUNNEL_DOMAIN");
+            env::remove_var("TOKENSWITCH_ROUTER_RESEND_FROM");
         }
     }
 
@@ -2624,7 +2662,7 @@ mod tests {
     fn default_data_dir_uses_home_dot_prefix() {
         let dir = default_data_dir();
         if let Some(home) = env::var_os("HOME") {
-            assert_eq!(dir, PathBuf::from(home).join(".cc-switch-router"));
+            assert_eq!(dir, PathBuf::from(home).join(".tokenswitch-router"));
         } else {
             assert_eq!(dir, PathBuf::from("./data"));
         }
@@ -2633,21 +2671,21 @@ mod tests {
     #[test]
     fn env_bool_falls_back_to_default_for_garbage() {
         unsafe {
-            env::set_var("CC_SWITCH_ROUTER_TEST_BOOL_GARBAGE", "maybe");
+            env::set_var("TOKENSWITCH_ROUTER_TEST_BOOL_GARBAGE", "maybe");
         }
-        assert!(env_bool("CC_SWITCH_ROUTER_TEST_BOOL_GARBAGE", true));
-        assert!(!env_bool("CC_SWITCH_ROUTER_TEST_BOOL_GARBAGE", false));
+        assert!(env_bool("TOKENSWITCH_ROUTER_TEST_BOOL_GARBAGE", true));
+        assert!(!env_bool("TOKENSWITCH_ROUTER_TEST_BOOL_GARBAGE", false));
         unsafe {
-            env::remove_var("CC_SWITCH_ROUTER_TEST_BOOL_GARBAGE");
+            env::remove_var("TOKENSWITCH_ROUTER_TEST_BOOL_GARBAGE");
         }
     }
 
     #[test]
     fn managed_env_file_overrides_process_environment() {
-        let key = "CC_SWITCH_ROUTER_MANAGED_ENV_PRECEDENCE_TEST";
+        let key = "TOKENSWITCH_ROUTER_MANAGED_ENV_PRECEDENCE_TEST";
         let previous = env::var_os(key);
         let path = std::env::temp_dir().join(format!(
-            "cc-switch-router-managed-env-{}.env",
+            "tokenswitch-router-managed-env-{}.env",
             uuid::Uuid::new_v4()
         ));
         std::fs::write(&path, format!("{key}=from-settings\n")).expect("write managed env fixture");
@@ -2670,10 +2708,10 @@ mod tests {
 
     #[test]
     fn managed_env_file_empty_value_clears_process_environment() {
-        let key = "CC_SWITCH_ROUTER_MANAGED_ENV_CLEAR_TEST";
+        let key = "TOKENSWITCH_ROUTER_MANAGED_ENV_CLEAR_TEST";
         let previous = env::var_os(key);
         let path = std::env::temp_dir().join(format!(
-            "cc-switch-router-managed-env-clear-{}.env",
+            "tokenswitch-router-managed-env-clear-{}.env",
             uuid::Uuid::new_v4()
         ));
         std::fs::write(&path, format!("{key}=\n")).expect("write managed env fixture");

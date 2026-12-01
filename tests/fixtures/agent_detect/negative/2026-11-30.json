@@ -151,7 +151,7 @@
         "curl/8.5.0"
       ],
       [
-        "x-cc-switch-agent",
+        "x-tokenswitch-agent",
         "codex"
       ]
     ],
@@ -167,7 +167,7 @@
     "pathAgentKey": "opencode",
     "headers": [
       [
-        "x-cc-switch-agent",
+        "x-tokenswitch-agent",
         "pi"
       ]
     ],

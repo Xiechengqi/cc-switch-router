@@ -208,7 +208,7 @@ function main() {
   const trade = read("src/market_provider_contacts.rs"), online = read("src/online_client_market.rs"), share = read("src/share_market.rs");
   for (const [label, source, forbidden] of [
     ["runtime", main, /binance_settlement|mod market_billing|mod market_recurring|run_market_billing_worker/],
-    ["Settings", settings, /CC_SWITCH_ROUTER_BINANCE|Binance settlement/],
+    ["Settings", settings, /TOKENSWITCH_ROUTER_BINANCE|Binance settlement/],
     ["frontend API", api, /\/v1\/(?:admin\/)?market-billing|\/v1\/account\/(?:payment-profile|payment-assets|binance-auto-settlement)|credit-lines|price-changes|termination-quotes/],
     ["frontend DTO", types, /\b(?:MarketFundingSummary|MarketRecurringContract|MarketCreditLine|BinanceFundingIntent|ClientMarketPaymentMethod)\b/],
     ["frontend messages", read("frontend/lib/i18n.ts"), /"(?:account\.binanceAuto\.|marketReadiness\.|marketFunding\.|marketRecurring\.|createClient\.quoteTerms\.postpaid|clientMarket\.offerRequires(?:Payment|Settlement)|shareMarket\.(?:catalog\.postpaidHint|subscription\.activePostpaid))/],

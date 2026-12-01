@@ -286,15 +286,15 @@ export function ModelHubPanel({
   const [resetConfirmOpen, setResetConfirmOpen] = React.useState(false);
   const [reloadConfirmOpen, setReloadConfirmOpen] = React.useState(false);
   const [persistedExpanded, setPersistedExpanded, expandedHydrated] = usePersistentState<boolean>(
-    "cc_switch_router_model_hub_expanded_v1",
+    "tokenswitch_router_model_hub_expanded_v1",
     false,
   );
   const [persistedProtocol, setPersistedProtocol, protocolHydrated] = usePersistentState<ModelRoutingProtocol | null>(
-    "cc_switch_router_model_hub_protocol_v1",
+    "tokenswitch_router_model_hub_protocol_v1",
     null,
   );
   const [persistedLayer, setPersistedLayer, layerHydrated] = usePersistentState<ModelRoutingLayer>(
-    "cc_switch_router_model_hub_layer_v1",
+    "tokenswitch_router_model_hub_layer_v1",
     DEFAULT_MODEL_ROUTING_LAYER,
   );
   const [expanded, setExpandedState] = React.useState(controller.dirty || !!forceExpanded);

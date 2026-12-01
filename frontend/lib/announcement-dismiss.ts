@@ -1,5 +1,5 @@
-const TODAY_KEY = "cc_switch_router_announcement_dismiss_today_v1";
-const PERMANENT_KEY = "cc_switch_router_announcement_dismiss_permanent_v1";
+const TODAY_KEY = "tokenswitch_router_announcement_dismiss_today_v1";
+const PERMANENT_KEY = "tokenswitch_router_announcement_dismiss_permanent_v1";
 
 type TodayDismiss = {
   revision: string;

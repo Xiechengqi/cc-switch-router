@@ -960,7 +960,7 @@ pub async fn run_service(
     mut shutdown: watch::Receiver<bool>,
 ) -> anyhow::Result<()> {
     let http = reqwest::Client::builder()
-        .user_agent("cc-switch-router/0.1 market-notifications")
+        .user_agent("tokenswitch-router/0.1 market-notifications")
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(20))
         .build()?;

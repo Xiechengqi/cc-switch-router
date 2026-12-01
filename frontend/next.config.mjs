@@ -1,4 +1,4 @@
-const devApiTarget = process.env.CC_SWITCH_ROUTER_DEV_API_TARGET || "http://127.0.0.1:8787";
+const devApiTarget = process.env.TOKENSWITCH_ROUTER_DEV_API_TARGET || "http://127.0.0.1:8787";
 const isDev = process.env.NODE_ENV === "development";
 
 /** @type {import('next').NextConfig} */

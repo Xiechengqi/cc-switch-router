@@ -191,11 +191,11 @@ fn required<'a>(value: Option<&'a str>, message: &str) -> Result<&'a str, Channe
 }
 
 pub fn build_http_client() -> Result<reqwest::Client, reqwest::Error> {
-    telegram::build_send_http_client("cc-switch-router/0.1 operator-alerts")
+    telegram::build_send_http_client("tokenswitch-router/0.1 operator-alerts")
 }
 
 pub fn build_bark_http_client() -> Result<reqwest::Client, reqwest::Error> {
-    crate::bark::build_http_client("cc-switch-router/0.1 operator-bark-alerts")
+    crate::bark::build_http_client("tokenswitch-router/0.1 operator-bark-alerts")
 }
 
 #[cfg(test)]

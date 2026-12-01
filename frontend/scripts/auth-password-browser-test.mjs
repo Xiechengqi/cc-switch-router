@@ -71,10 +71,10 @@ try {
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.addInitScript((initial) => {
-    if (!localStorage.getItem("cc_switch_router_locale_v1"))
-      localStorage.setItem("cc_switch_router_locale_v1", "en");
-    if (!localStorage.getItem("cc_switch_router_auth_v2"))
-      localStorage.setItem("cc_switch_router_auth_v2", JSON.stringify(initial));
+    if (!localStorage.getItem("tokenswitch_router_locale_v1"))
+      localStorage.setItem("tokenswitch_router_locale_v1", "en");
+    if (!localStorage.getItem("tokenswitch_router_auth_v2"))
+      localStorage.setItem("tokenswitch_router_auth_v2", JSON.stringify(initial));
   }, identity);
   let actor = null;
   let state = {
@@ -212,10 +212,10 @@ try {
         rotateNextSave = false;
         await page.evaluate(() => {
           const current = JSON.parse(
-            localStorage.getItem("cc_switch_router_auth_v2"),
+            localStorage.getItem("tokenswitch_router_auth_v2"),
           );
           localStorage.setItem(
-            "cc_switch_router_auth_v2",
+            "tokenswitch_router_auth_v2",
             JSON.stringify({
               ...current,
               accessToken: "rotated-access",
@@ -223,7 +223,7 @@ try {
             }),
           );
           window.dispatchEvent(
-            new StorageEvent("storage", { key: "cc_switch_router_auth_v2" }),
+            new StorageEvent("storage", { key: "tokenswitch_router_auth_v2" }),
           );
         });
       }
@@ -452,9 +452,9 @@ try {
   assert.equal(typeof releaseSession, "function");
   actor = { id: "another-user", email: "another@example.test" };
   await page.evaluate(() => {
-    const state = JSON.parse(localStorage.getItem("cc_switch_router_auth_v2"));
+    const state = JSON.parse(localStorage.getItem("tokenswitch_router_auth_v2"));
     localStorage.setItem(
-      "cc_switch_router_auth_v2",
+      "tokenswitch_router_auth_v2",
       JSON.stringify({
         ...state,
         accessToken: "another-access",
@@ -463,7 +463,7 @@ try {
       }),
     );
     window.dispatchEvent(
-      new StorageEvent("storage", { key: "cc_switch_router_auth_v2" }),
+      new StorageEvent("storage", { key: "tokenswitch_router_auth_v2" }),
     );
   });
   await page.getByRole("button", { name: actor.email, exact: true }).waitFor();
@@ -502,10 +502,10 @@ try {
   actor = { id: "another-user", email: "another@example.test" };
   await page.evaluate(() => {
     const current = JSON.parse(
-      localStorage.getItem("cc_switch_router_auth_v2"),
+      localStorage.getItem("tokenswitch_router_auth_v2"),
     );
     localStorage.setItem(
-      "cc_switch_router_auth_v2",
+      "tokenswitch_router_auth_v2",
       JSON.stringify({
         ...current,
         email: "another@example.test",
@@ -514,7 +514,7 @@ try {
       }),
     );
     window.dispatchEvent(
-      new StorageEvent("storage", { key: "cc_switch_router_auth_v2" }),
+      new StorageEvent("storage", { key: "tokenswitch_router_auth_v2" }),
     );
   });
   await page.getByRole("button", { name: actor.email, exact: true }).waitFor();
@@ -526,7 +526,7 @@ try {
   assert.equal(
     await page.evaluate(
       () =>
-        JSON.parse(localStorage.getItem("cc_switch_router_auth_v2"))
+        JSON.parse(localStorage.getItem("tokenswitch_router_auth_v2"))
           .accessToken,
     ),
     "newer-access",
@@ -535,7 +535,7 @@ try {
   await dialog().waitFor({ state: "hidden" });
 
   await page.evaluate(() =>
-    localStorage.setItem("cc_switch_router_locale_v1", "zh-CN"),
+    localStorage.setItem("tokenswitch_router_locale_v1", "zh-CN"),
   );
   await page.setViewportSize({ width: 375, height: 812 });
   await page.reload();

@@ -57,17 +57,17 @@ pub struct ServerLogRuntimeConfig {
 
 impl ServerLogRuntimeConfig {
     fn from_env(data_dir: &Path) -> Result<Self, AppError> {
-        let enabled = env_bool("CC_SWITCH_ROUTER_SERVER_LOG_INGEST_ENABLED", true);
-        let root = std::env::var("CC_SWITCH_ROUTER_SERVER_LOG_DATA_DIR")
+        let enabled = env_bool("TOKENSWITCH_ROUTER_SERVER_LOG_INGEST_ENABLED", true);
+        let root = std::env::var("TOKENSWITCH_ROUTER_SERVER_LOG_DATA_DIR")
             .ok()
             .and_then(|value| {
                 let value = value.trim();
                 (!value.is_empty()).then(|| PathBuf::from(value))
             })
             .unwrap_or_else(|| data_dir.join("server-logs"));
-        let retention_days = env_u32("CC_SWITCH_ROUTER_SERVER_LOG_RETENTION_DAYS", 7, 1, 90)?;
+        let retention_days = env_u32("TOKENSWITCH_ROUTER_SERVER_LOG_RETENTION_DAYS", 7, 1, 90)?;
         let max_total_mib = env_u64(
-            "CC_SWITCH_ROUTER_SERVER_LOG_MAX_TOTAL_MIB",
+            "TOKENSWITCH_ROUTER_SERVER_LOG_MAX_TOTAL_MIB",
             1_024,
             16,
             1_048_576,
@@ -752,7 +752,7 @@ impl ServerLogStore {
                 occurred_at_ms: event.timestamp_ms,
                 received_at_ms,
                 level: "info".to_string(),
-                target: "cc_switch_server::audit".to_string(),
+                target: "tokenswitch_client::audit".to_string(),
                 message: event.event,
                 fields,
                 file: None,
@@ -1493,7 +1493,7 @@ async fn build_server_log_export_response(
         .header(header::CONTENT_TYPE, "application/x-ndjson; charset=utf-8")
         .header(
             header::CONTENT_DISPOSITION,
-            "attachment; filename=cc-switch-server-logs.jsonl",
+            "attachment; filename=tokenswitch-client-logs.jsonl",
         )
         .header(header::CACHE_CONTROL, "no-store")
         .body(Body::from_stream(stream))
@@ -3070,7 +3070,7 @@ fn env_bool(key: &str, default: bool) -> bool {
 }
 
 pub fn public_enabled_from_env() -> bool {
-    env_bool("CC_SWITCH_ROUTER_SERVER_LOG_PUBLIC_ENABLED", true)
+    env_bool("TOKENSWITCH_ROUTER_SERVER_LOG_PUBLIC_ENABLED", true)
 }
 
 fn env_u32(key: &str, default: u32, min: u32, max: u32) -> Result<u32, AppError> {
@@ -3109,7 +3109,7 @@ mod tests {
 
     fn test_store() -> (Arc<ServerLogStore>, PathBuf) {
         let root = std::env::temp_dir().join(format!(
-            "cc-switch-router-server-logs-{}",
+            "tokenswitch-router-server-logs-{}",
             Utc::now().timestamp_nanos_opt().unwrap_or_default()
         ));
         let store = ServerLogStore::open(ServerLogRuntimeConfig {
@@ -3266,7 +3266,7 @@ mod tests {
         assert!(response.events[0].installation_id.is_none());
         assert!(response.events[0].fields.is_none());
         assert_eq!(response.events[0].message, "inference.request.accepted");
-        assert_eq!(response.events[0].target, "cc_switch_server::audit");
+        assert_eq!(response.events[0].target, "tokenswitch_client::audit");
 
         let side_channel = store
             .query(
@@ -3710,7 +3710,7 @@ mod tests {
     #[test]
     fn historical_active_recovery_reads_only_the_last_complete_record() {
         let root = std::env::temp_dir().join(format!(
-            "cc-switch-router-server-log-tail-{}",
+            "tokenswitch-router-server-log-tail-{}",
             Utc::now().timestamp_nanos_opt().unwrap_or_default()
         ));
         fs::create_dir_all(&root).unwrap();
@@ -3869,7 +3869,7 @@ mod tests {
     #[tokio::test]
     async fn ingest_capacity_keeps_the_newest_acknowledged_file() {
         let root = std::env::temp_dir().join(format!(
-            "cc-switch-router-server-log-capacity-{}",
+            "tokenswitch-router-server-log-capacity-{}",
             Utc::now().timestamp_nanos_opt().unwrap_or_default()
         ));
         let store = Arc::new(
@@ -3951,7 +3951,7 @@ mod tests {
     #[test]
     fn capacity_cleanup_uses_ingest_order_instead_of_file_mtime() {
         let root = std::env::temp_dir().join(format!(
-            "cc-switch-router-server-log-capacity-order-{}",
+            "tokenswitch-router-server-log-capacity-order-{}",
             Utc::now().timestamp_nanos_opt().unwrap_or_default()
         ));
         fs::create_dir_all(&root).unwrap();
@@ -3984,7 +3984,7 @@ mod tests {
     #[test]
     fn capacity_cleanup_removes_oldest_logical_segment_before_newer_segments() {
         let root = std::env::temp_dir().join(format!(
-            "cc-switch-router-server-log-capacity-full-order-{}",
+            "tokenswitch-router-server-log-capacity-full-order-{}",
             Utc::now().timestamp_nanos_opt().unwrap_or_default()
         ));
         fs::create_dir_all(&root).unwrap();
@@ -4029,7 +4029,7 @@ mod tests {
     #[test]
     fn capacity_cleanup_preserves_leased_export_files() {
         let root = std::env::temp_dir().join(format!(
-            "cc-switch-router-server-log-capacity-lease-{}",
+            "tokenswitch-router-server-log-capacity-lease-{}",
             Utc::now().timestamp_nanos_opt().unwrap_or_default()
         ));
         fs::create_dir_all(&root).unwrap();
@@ -4075,7 +4075,7 @@ mod tests {
             occurred_at_ms: Utc::now().timestamp_millis(),
             received_at_ms: Utc::now().timestamp_millis(),
             level: "info".into(),
-            target: "cc_switch_server::audit".into(),
+            target: "tokenswitch_client::audit".into(),
             message: "inference.request.completed".into(),
             fields: BTreeMap::new(),
             file: None,

@@ -1,6 +1,6 @@
-# Router ↔ cc-switch-server 协议契约
+# Router ↔ tokenswitch-client 协议契约
 
-本文档记录 `cc-switch-router`(以下简称 Router)与 `cc-switch-server`(以下简称 Server)之间的接口契约。
+本文档记录 `tokenswitch-router`(以下简称 Router)与 `tokenswitch-client`(以下简称 Server)之间的接口契约。
 
 Server 是唯一可以注册为 **Client installation**、建立隧道并出现在 Client 监控中的程序。Dashboard 浏览器和公开 Share Web 使用独立的 **auth device** 身份,不会创建 Client。Router 内建 Share/Client Market 与未来外部容量平台通过独立的 Gateway 身份接入；它们不是 Client installation。
 
@@ -15,7 +15,7 @@ Server 是唯一可以注册为 **Client installation**、建立隧道并出现�
 | `PROTOCOL_EPOCH` | `namespace-flat-1` | `src/namespace.rs:1` |
 | Client 注册动作 | `register_installation` | `src/store.rs::verify_registration_signature` |
 | Auth device 注册动作 | `register_auth_device` | `src/store.rs::verify_auth_device_registration_signature` |
-| Ingress 签名域 | `cc-switch-router-ingress-v1` | `src/ingress_context.rs:11` |
+| Ingress 签名域 | `tokenswitch-router-ingress-v1` | `src/ingress_context.rs:11` |
 
 Epoch 参与所有 Ed25519 签名的规范串。两侧 epoch 不一致时**硬失败**,不做协商降级。注册协议没有独立 proof 版本字段或其他版本分支,当前规范串就是唯一格式。
 
@@ -134,7 +134,7 @@ Router 主 Host 的 Session 鉴权 `POST /v1/auth/client-web-tickets` 接收 `{i
 
 Client 嵌入页的 `routerOrigin` 查询参数只携带父 origin。子页通过 `postMessage` 发出 `cc-client-login-request` 和随机 nonce；父页核对准确的 origin 与 iframe `contentWindow` 后签发并返回 `cc-client-login-ticket`。子页在本 Client Host 上 POST `/web-api/auth/router-exchange`，请求 `{ticket,nonce}` 且 Origin 必须匹配目标 Host。此端点由 Router 自身处理。兑换结果 `{token,expiresAt}` 最长有效 10 分钟，且不超过父 access Session 期限。
 
-Client 请求通过 `x-cc-switch-client-web-session` 携带内存凭据。Router 每次重新校验父会话、owner、Host revision、隧道启用及市场租约，剥离窗口头后复用已有签名 IngressContext。事件流每 5 秒复核授权，撤销后关闭；新输入也逐次验证。`POST /web-api/auth/router-logout` 撤销对应窗口凭据。票据及窗口凭据不写 Cookie、localStorage、sessionStorage、URL 或业务日志。窗口刷新／恢复重新握手，旧客户端继续本地登录。
+Client 请求通过 `x-tokenswitch-client-web-session` 携带内存凭据。Router 每次重新校验父会话、owner、Host revision、隧道启用及市场租约，剥离窗口头后复用已有签名 IngressContext。事件流每 5 秒复核授权，撤销后关闭；新输入也逐次验证。`POST /web-api/auth/router-logout` 撤销对应窗口凭据。票据及窗口凭据不写 Cookie、localStorage、sessionStorage、URL 或业务日志。窗口刷新／恢复重新握手，旧客户端继续本地登录。
 
 租户从商店、账户页或租户域名根地址进入时，`GET /client-market/leases/:id/open` 引导浏览器到 Router 主域。主域使用已有登录或要求登录，核对有效租约后领票。浏览器通过跨域表单 POST 把 `ticket,nonce` 交给目标别名上的 `/web-api/auth/router-launch`。Router 校验主域 Origin、目标 Host 和租约，读取 Client 首页。支持 `cc-workspace-launch-v1` 的页面从一次性 meta 数据读取票据，立即删除并在本域兑换。旧版 Client 返回主域内嵌窗口，继续使用原有握手。
 
@@ -395,7 +395,7 @@ applied ACK 必须带 `terminationReceipt={terminationId,entitlementId,shareId,e
 
 独立归档保留每次 admission 的 request、原 entitlement、邮箱、阶段、开始时间、修订及最终状态，不依赖有限展示日志或 Share 内 35 天保留窗口。必须排空所有原 entitlement 的请求，包括试用和截止附近竞态；USD 读取执行 ledger 的全部已结算尝试，缺价格／未结算／不确定不能当作零。只有具备最终失败且零消费凭据的未执行请求才能证明零值。
 
-等待期间返回 rejected ACK，`errorCode=market_termination_pending,retryable=true`。这表示操作可能已在 Server 撤权，**不能**删除 Server 的原操作回放记录，或使 Router 改写同一 operation 的 expectedRevision。Router 保持原 pending edit 和 dispatched operation 重试；成功回执按原 installation、edit revision、operation、租约、计费区间验证并不可变落库。普通描述符缺 grant 或 Share 删除不能替代回执。Server 在活跃市场授权或该成功 ACK 未确认期间拒绝删除 Share，错误码 `cc_switch_share_market_settlement_pending`。
+等待期间返回 rejected ACK，`errorCode=market_termination_pending,retryable=true`。这表示操作可能已在 Server 撤权，**不能**删除 Server 的原操作回放记录，或使 Router 改写同一 operation 的 expectedRevision。Router 保持原 pending edit 和 dispatched operation 重试；成功回执按原 installation、edit revision、operation、租约、计费区间验证并不可变落库。普通描述符缺 grant 或 Share 删除不能替代回执。Server 在活跃市场授权或该成功 ACK 未确认期间拒绝删除 Share，错误码 `tokenswitch_share_market_settlement_pending`。
 
 Server 发出最终 applied ACK 前须将其写入绑定原 Router URL／installation 的持久化 outbox。重启后即使 Router 已不再返回该 pending edit，仍重放原 ACK；Router 幂等确认后，先持久化清理 Server 的 pending 标记，最后删除 outbox。不能仅靠内存中的 HTTP 成功结果解除或永久遗留删除门禁。
 
@@ -528,7 +528,7 @@ Router 每五分钟主动探测，在 UTC 自然小时的 12 个时段里取得�
 
 v1 权重固定为服务质量 45%、有效选择 30%、履约 15%、供给广度 10%；正式名次要求至少 3 个不同 Router 买家账户和 7 个观测日。免费选择权重为付费选择的 0.25；pending Share grant、自租和一天内释放不算有效选择，`grant_failed` 进入履约失败分母。自租按用户 ID 和双方 canonical email 双重排除；Share 历史质量、选择、履约和性能按显式的 listing Provider 半开时间窗归属，关闭、重开或换主不会移动旧证据；当前供给只统计与公开 catalog 一致的 active Share/可见 seat。这里的账户去重不是 KYC 或完整反女巫证明。TTFT/TPS 明确为 display-only。官方身份没有 score boost，探索展示不改写 `rankPosition`。
 
-一个 generation 只有在完整 entries 与 `published` 状态同事务提交后才可见。`building` 或 `failed` generation 不得替换 last-good；超过 30 分钟只标记 `stale`，不能用不完整新数据覆盖。没有任何已发布代次时端点返回 503。推荐模式由 `CC_SWITCH_ROUTER_MARKET_PROVIDER_RECOMMENDATION_MODE=off|shadow|on` 控制，默认 `shadow`；Share/Client 响应携带 `recommendationMode`，只有 `on` 改变推荐顺序，显式价格/空闲/在线率排序不受影响。
+一个 generation 只有在完整 entries 与 `published` 状态同事务提交后才可见。`building` 或 `failed` generation 不得替换 last-good；超过 30 分钟只标记 `stale`，不能用不完整新数据覆盖。没有任何已发布代次时端点返回 503。推荐模式由 `TOKENSWITCH_ROUTER_MARKET_PROVIDER_RECOMMENDATION_MODE=off|shadow|on` 控制，默认 `shadow`；Share/Client 响应携带 `recommendationMode`，只有 `on` 改变推荐顺序，显式价格/空闲/在线率排序不受影响。
 
 所有供应商共用一份平台余额，不提供分户资金汇总。完整算法和运维边界见 [docs/provider-ranking.md](docs/provider-ranking.md)。
 
@@ -565,7 +565,7 @@ Router 在向 Client 发起目标 commit 可确定的升级前检查历史失败
 
 `upgrade_failed`、`resource_preflight_failed`、`health_check_timeout` 等不进入熔断计数。熔断按目标 commit 隔离，不影响其他 release；Router Web 收到该 409 后禁用当前 installation 的连续重试。
 
-Router Web 的升级按钮只把进行中的任务写入 `sessionStorage`（`cc_switch_router_client_upgrade_v3:`）。`failed` / `idle` 不落盘，刷新走 discovery：没有 running task 则回到普通「升级」，不把历史失败闩回「重试升级」。同一标签里的失败闩只在隧道在线且 `installations.status` 上报的 `commitId` 相对失败时快照发生变化时静默清除；不使用 `updateAvailable=false`（已经是最新仍预检失败时会抹掉诊断）。`CLIENT_UPGRADE_ROLLOUT_CIRCUIT_OPEN` 的 `retryBlocked` 保持到离开该标签。`installation_upgrade_tasks` 终态仍以 Server 上报为准，手动换二进制不会把失败任务改成 success。
+Router Web 的升级按钮只把进行中的任务写入 `sessionStorage`（`tokenswitch_router_client_upgrade_v3:`）。`failed` / `idle` 不落盘，刷新走 discovery：没有 running task 则回到普通「升级」，不把历史失败闩回「重试升级」。同一标签里的失败闩只在隧道在线且 `installations.status` 上报的 `commitId` 相对失败时快照发生变化时静默清除；不使用 `updateAvailable=false`（已经是最新仍预检失败时会抹掉诊断）。`CLIENT_UPGRADE_ROLLOUT_CIRCUIT_OPEN` 的 `retryBlocked` 保持到离开该标签。`installation_upgrade_tasks` 终态仍以 Server 上报为准，手动换二进制不会把失败任务改成 success。
 
 ---
 
@@ -590,7 +590,7 @@ Router 经隧道拉取 share 侧运行时数据。Server 需实现:
 | `POST /_share-router/model-health/batch` | 模型健康批协议 v1,仅用于滚动升级回退 |
 | `POST /_share-router/model-health/batch-v2` | 当前模型健康批协议 v2;同一 installation 最多 256 个目标 |
 
-校验方式与第 7 节相同(同一 HMAC 契约)。`request-logs` 与单目标 `model-health` 使用 `x-cc-switch-share-id` 标识目标 Share;`share-runtime` 在多 Share Server 上使用 `shareId` query;batch 端点从签名 body 的 `targets[] { shareId, appType }` 取目标,不依赖单 Share header。v2 body 还必须携带 `contractVersion=2`;Router 仅在 v2 返回 404/405 时回退 v1,其他协议错误不得静默降级。
+校验方式与第 7 节相同(同一 HMAC 契约)。`request-logs` 与单目标 `model-health` 使用 `x-tokenswitch-share-id` 标识目标 Share;`share-runtime` 在多 Share Server 上使用 `shareId` query;batch 端点从签名 body 的 `targets[] { shareId, appType }` 取目标,不依赖单 Share header。v2 body 还必须携带 `contractVersion=2`;Router 仅在 v2 返回 404/405 时回退 v1,其他协议错误不得静默降级。
 
 ### 8.1 连通性与模型健康是两套信号
 
@@ -618,7 +618,7 @@ Dashboard Share 与 Share Market listing 同时返回 Router 只读投影 `model
 
 客户端、Share 直达页和 Share Market 另返回只用于卡片展示的 `liveModelHealthStatus`。它以 `modelHealthStatus` 为基线，可采用时间更新且匹配当前 installation、代表 App、Provider、模型策略、请求/执行模型、health fingerprint 和当前 epoch 的手动证据。`source` 为 `periodic`、`server_manual` 或 `router_connection_test`，可携带 `latencyMs`。手动结果有效期同为 65 分钟；配置切换、暂停/恢复后不能复用旧 epoch 的结果。新配置即使要到下一半小时槽才开始周期监测，也可先显示可信的手动验证结果。首次正常验证为绿，响应慢为黄，真实失败先黄；已有近期失败时，手动成功仅显示黄“恢复中”，重复点击不能清除恢复窗口或制造三个周期成功。更新的周期结果优先。周期统计、service readiness、调度及资金仍只使用各自原有证据，不读取该实时展示投影。
 
-`GET /_share-router/share-runtime` 根对象新增可选 `manualModelHealth` 数组与 `modelHealthDegradedThresholdMs`（1000..30000，来自 Server 当前配置）。每条手动证据包含 `observationId/appType/providerId/healthFingerprint/requestedModel/actualModel/status/statusCode/latencyMs/checkedAt`，不含账号、凭据或原始错误。仅从当前配置已接受的真实 `cc-switch-manual` 检查日志生成，发送最新结果及有效期内最新的非正常结果（去重，最多两条），不从调度容错后的 `healthy/available` 推断。Router 经受认证的控制 RPC 接收，幂等存入独立展示表，保留七天，不回填半小时槽。旧 Router 忽略这两个根字段；旧 Server 缺字段时新 Router 回退周期结果，不把旧摘要当作可信手动证据。Share descriptor 及其签名结构不增加字段。
+`GET /_share-router/share-runtime` 根对象新增可选 `manualModelHealth` 数组与 `modelHealthDegradedThresholdMs`（1000..30000，来自 Server 当前配置）。每条手动证据包含 `observationId/appType/providerId/healthFingerprint/requestedModel/actualModel/status/statusCode/latencyMs/checkedAt`，不含账号、凭据或原始错误。仅从当前配置已接受的真实 `tokenswitch-manual` 检查日志生成，发送最新结果及有效期内最新的非正常结果（去重，最多两条），不从调度容错后的 `healthy/available` 推断。Router 经受认证的控制 RPC 接收，幂等存入独立展示表，保留七天，不回填半小时槽。旧 Router 忽略这两个根字段；旧 Server 缺字段时新 Router 回退周期结果，不把旧摘要当作可信手动证据。Share descriptor 及其签名结构不增加字段。
 
 `GET /v1/shares/:share_id/model-health-calendar?days=N` 返回 UTC 日历聚合,`N` 被限制在 1..400,Dashboard 默认读取 365 天。每个 active 日同时返回 eligible、completed、observed、successful、已确认上游侧失败、monitoring gap、成功率和覆盖率；成功率固定为 `successful / eligible`,覆盖率为 `observed / eligible`,缺失检查不能算成功。历史槽、canonical observation 与已结束 epoch 保留 400 天。日历只对以下调用方可见:活跃公开 Share Market listing 的访客、Share Owner、管理员、活跃 ShareTo 用户。
 
@@ -733,7 +733,7 @@ Share 直连 Host 的公开模型 API 与模型列表也提供无 Cookie 的 Bea
 **Agent 识别**——鉴权通过后、选路前，Router 按以下顺序确定请求所属的 Agent（规则与依据见 `docs/model-hub-agent-routing-plan.md` §4）：
 
 1. 路径前缀 `/agent/<agentKey>/…`：Router 在记录和转发前剥除该前缀（查询串保留），其余路径按上表白名单处理。`agentKey` 不区分大小写；格式合法但不是已知 Agent 时返回 `404 user_model_route_agent_unknown`。
-2. 声明头 `x-cc-switch-agent: <agentKey>`：未知值返回 `400 user_model_route_agent_unknown`。前缀与声明头不一致时以前缀为准并标记冲突。该头在转发给 Share 前移除。
+2. 声明头 `x-tokenswitch-agent: <agentKey>`：未知值返回 `400 user_model_route_agent_unknown`。前缀与声明头不一致时以前缀为准并标记冲突。该头在转发给 Share 前移除。
 3. 请求内置特征（指纹）：只读取白名单请求头，Owner 模式为 `off` 时跳过。两条规则同时命中视为冲突，结果为未识别。
 
 前缀与声明头总是参与选层；指纹只有在 Owner 模式为 `route` 时才参与选层，`observe` 模式只记录到实时路径（`observed: true`），不改变选路。
@@ -793,7 +793,7 @@ Router 先从协议路径确定 App，再用 `(user_id, agent, app, requested mo
 | 422 | `user_model_route_model_required` | 无法取得非空 requested model |
 | 400 | `user_model_route_model_pattern_unsupported` | 配置的模型名含 `*` 但不等于 `*`；Router 不支持模式匹配 |
 | 404 | `user_model_route_agent_unknown` | 路径前缀 `/agent/<key>` 的 key 不是已知 Agent；`details` 为 `{agentKey, source: "path"}` |
-| 400 | `user_model_route_agent_unknown` | 声明头 `x-cc-switch-agent` 的值不是已知 Agent；`details` 为 `{agentKey, source: "header"}` |
+| 400 | `user_model_route_agent_unknown` | 声明头 `x-tokenswitch-agent` 的值不是已知 Agent；`details` 为 `{agentKey, source: "header"}` |
 | 404 | `user_model_route_not_configured` | 按 9.2 的分层顺序都没有映射。`details` 含 `appType`、`requestedModel`；按 Agent 层选路时另含 `agentKey` 与 `strict`（该 Agent 层在此协议下有规则却未命中时为 true） |
 | 403 | `share_requested_model_blocked` | 队列中所有未失效目标都禁用了该模型，且没有离线或熔断的目标 |
 | 403 | `user_model_route_unauthorized` | 首选的用户权限已失效，且所有备选也都失效；只要有一个目标仍有资格就不返回该错误 |
@@ -804,7 +804,7 @@ Host 判断必须精确匹配 `api.<tunnel_domain>`（含配置中的端口语�
 
 所有统一入口实际响应带 `Access-Control-Allow-Origin: *`、`Cache-Control: no-store` 并暴露公开 request/error headers。`OPTIONS` 无需 Key，返回 `204`、`GET, POST, OPTIONS`，并回显浏览器请求的 `Access-Control-Request-Headers`；不启用 credentialed cookies。DNS/证书必须覆盖 `api.<tunnel_domain>`，部署约束见 [README.md](README.md)。
 
-入口请求体由统一 collector 读取一次并复用于模型路由、模型封禁检查和转发。默认首字节/有效数据空闲/上传总时限分别为 30/30/300 秒；旧 `REQUEST_BODY_TIMEOUT_SECS` 仍是总时限别名，新 `REQUEST_BODY_MAX_DURATION_SECS` 优先。入口错误的 `details.phase` 区分 `first_byte_timeout`、`idle_timeout`、`hard_timeout` 等；`requestId` 与响应 `x-cc-switch-ingress-request-id` 对应，`upstreamSent: false` 表示尚未发送到 Share。
+入口请求体由统一 collector 读取一次并复用于模型路由、模型封禁检查和转发。默认首字节/有效数据空闲/上传总时限分别为 30/30/300 秒；旧 `REQUEST_BODY_TIMEOUT_SECS` 仍是总时限别名，新 `REQUEST_BODY_MAX_DURATION_SECS` 优先。入口错误的 `details.phase` 区分 `first_byte_timeout`、`idle_timeout`、`hard_timeout` 等；`requestId` 与响应 `x-tokenswitch-ingress-request-id` 对应，`upstreamSent: false` 表示尚未发送到 Share。
 
 需要读取 JSON model/stream 时支持单层 `gzip`、`deflate`（zlib）和 `zstd` 的有界检查视图，保留原始 wire bytes、Content-Encoding、Content-Length 参与转发和 IngressContext 签名；图片 stream 提交沿用显式 JSON 重写路径，对重写后的内容签名。HTTP/1.x 对未读完 body 的早退响应关闭连接；HTTP/2 不发送 `Connection: close`，不关闭其他流。升级、观测及验收说明见 [入口上传超时运行手册](docs/runbook-ingress-body-timeouts.md)。
 
@@ -884,13 +884,13 @@ Router 的 Share/Gateway 转发剥离客户端 `authorization`、`x-api-key` 等
 
 结构见 `src/ingress_context.rs`:`protocolEpoch`、`routerId`、`routeId`、`installationId`、`targetLaneId`、`publicHost`、`shareId`、`requestId`、`userEmail`、`userRole`(`owner` / `admin`)、`userCountry`、`issuedAtMs`。
 
-签名以 `control_secret` 为密钥,签名域 `cc-switch-router-ingress-v1`(`src/ingress_context.rs:11, 50`)。
+签名以 `control_secret` 为密钥,签名域 `tokenswitch-router-ingress-v1`(`src/ingress_context.rs:11, 50`)。
 
 Server 侧必须:
 
 1. 校验签名
 2. **校验 `issuedAtMs` 新鲜度**:允许 `server_now - issuedAtMs <= 30000ms`,同时只允许 `issuedAtMs - server_now <= 5000ms`;两个边界值本身有效
-3. 剥离客户端自带的所有 `x-cc-switch-*` 头,再由已验证的上下文重新注入
+3. 剥离客户端自带的所有 `x-tokenswitch-*` 头,再由已验证的上下文重新注入
 
 > Router 侧 `sign` 只校验 `issued_at_ms > 0`(`src/ingress_context.rs:72`),**不做接收侧重放窗口检查**。新鲜度判定完全依赖 Server 实现;若 Server 放宽该窗口,历史签名上下文可被重放。
 
@@ -900,15 +900,15 @@ Server 拒绝带 ingress 的请求时仍返回空正文 `401`,并仅向 Router �
 
 | Header | 内容 |
 |---|---|
-| `x-cc-switch-internal-ingress-error` | 稳定原因码；时间类为 `expired` 或 `future_timestamp`,其余为签名、身份、epoch、字段或配置契约错误 |
-| `x-cc-switch-internal-ingress-age-ms` | 仅时间类错误存在,值为 `server_now - issuedAtMs`,可以为负数 |
-| `x-cc-switch-internal-ingress-server-time-ms` | 仅时间类错误存在,Server 校验时的 Unix 毫秒时间 |
+| `x-tokenswitch-internal-ingress-error` | 稳定原因码；时间类为 `expired` 或 `future_timestamp`,其余为签名、身份、epoch、字段或配置契约错误 |
+| `x-tokenswitch-internal-ingress-age-ms` | 仅时间类错误存在,值为 `server_now - issuedAtMs`,可以为负数 |
+| `x-tokenswitch-internal-ingress-server-time-ms` | 仅时间类错误存在,Server 校验时的 Unix 毫秒时间 |
 
-Router 对所有上游响应无条件剥离 `x-cc-switch-internal-*`。带 typed freshness 原因的 `401` 映射为 `503 ingress-clock-skew` 并附 `Retry-After: 5`;其他 typed ingress `401` 映射为 `502 ingress-contract-rejected`;没有 typed 头的普通业务 `401` 保持不变。不得根据空正文或 URL 猜测时钟偏差。
+Router 对所有上游响应无条件剥离 `x-tokenswitch-internal-*`。带 typed freshness 原因的 `401` 映射为 `503 ingress-clock-skew` 并附 `Retry-After: 5`;其他 typed ingress `401` 映射为 `502 ingress-contract-rejected`;没有 typed 头的普通业务 `401` 保持不变。不得根据空正文或 URL 猜测时钟偏差。
 
 滚动发布必须先部署剥离/识别这些内部头的 Router,再部署发送诊断头的 Server；回滚先 Server 后 Router。
 
-### 10.1 请求体上限声明:`x-cc-switch-ingress-body-limit`
+### 10.1 请求体上限声明:`x-tokenswitch-ingress-body-limit`
 
 与签名上下文同批注入,但**不参与签名**:值是十进制字节数,等于 Router 为本次请求命中的档位上限(普通 / 视频 / 图片,见 `src/proxy.rs` `proxy_request_body_limit()`)。
 
@@ -919,27 +919,27 @@ Server 侧契约:生效上限取 `min(本地上限, 声明值)`。因此该头�
 - 旧 Server 不认识该头 → 沿用自身硬编码上限,行为不变。
 - 旧 Router 不发送该头 → 新 Server 回退到历史默认值(普通 2 MiB / 视频 32 MiB / 图片 48 MiB)。
 
-Server 的本地上限默认取 Router 允许的最大档位,使 Router settings 成为默认的唯一天花板;Server owner 可用 `requestBodyLimits` / `CC_SWITCH_{,MEDIA_,IMAGE_}REQUEST_BODY_LIMIT_MB` 主动收紧。
+Server 的本地上限默认取 Router 允许的最大档位,使 Router settings 成为默认的唯一天花板;Server owner 可用 `requestBodyLimits` / `TOKENSWITCH_{,MEDIA_,IMAGE_}REQUEST_BODY_LIMIT_MB` 主动收紧。
 
 ### 10.2 推理身份与本地并发错误
 
 - Direct Share 与统一模型入口都使用 Router API Token 解析出的规范化邮箱作为 `IngressContext.userEmail`；统一入口选中目标后不创造另一种终端用户身份。
 - Gateway 请求不会伪造终端用户邮箱；Router 仅注入 `dataSource=gateway`、Share/route/request identity 和可信地域字段。不得把 Gateway owner email 当成终端用户身份，也不得只在 Router 做授权后向 Server 签发空用户身份。
-- Gateway 不伪造终端用户邮箱。非免费 Share 缺少 `userEmail` 时由 Server fail closed,返回 `cc_switch_user_identity_required`；`/_share-router/*` 健康探测不进入 Share 用户授权与并发校验。
-- Router 必须剥离调用方提供的 `x-user-email` / `x-user-country*` 等旧身份头；Server 推理上下文只接受签名上下文重新注入的 `x-cc-switch-user-*` 头。
+- Gateway 不伪造终端用户邮箱。非免费 Share 缺少 `userEmail` 时由 Server fail closed,返回 `tokenswitch_user_identity_required`；`/_share-router/*` 健康探测不进入 Share 用户授权与并发校验。
+- Router 必须剥离调用方提供的 `x-user-email` / `x-user-country*` 等旧身份头；Server 推理上下文只接受签名上下文重新注入的 `x-tokenswitch-user-*` 头。
 - Email grant 的 `parallelLimit` 由 Server 统一执行,并在同一 Share 下跨 Claude、Codex、Gemini Surface 共用。Router 的 email inflight 仅用于观测,不得成为第二套授权或限额权威。
 
 本地并发槽位冲突使用 `409 Conflict`,不复用 `429 Too Many Requests`。`429` 仅表示上游限流、RPM/TPM 或时间窗口配额。槽位释放时间未知,并发冲突不得发送虚假的 `Retry-After`。
 
 | 稳定错误码 | scope | 执行方 |
 |---|---|---|
-| `cc_switch_user_concurrency_limit_exceeded` | `user` | Server email grant |
-| `cc_switch_share_concurrency_limit_exceeded` | `share` | Router / Server Share 池 |
-| `cc_switch_provider_account_concurrency_limit_exceeded` | `provider_account` | Server Provider account |
-| `cc_switch_free_share_ip_concurrency_limit_exceeded` | `free_share_ip` | Router 免费 Share IP 池 |
-| `cc_switch_image_concurrency_limit_exceeded` | `image` | Router 图片任务池 |
+| `tokenswitch_user_concurrency_limit_exceeded` | `user` | Server email grant |
+| `tokenswitch_share_concurrency_limit_exceeded` | `share` | Router / Server Share 池 |
+| `tokenswitch_provider_account_concurrency_limit_exceeded` | `provider_account` | Server Provider account |
+| `tokenswitch_free_share_ip_concurrency_limit_exceeded` | `free_share_ip` | Router 免费 Share IP 池 |
+| `tokenswitch_image_concurrency_limit_exceeded` | `image` | Router 图片任务池 |
 
-所有本地推理错误返回 `x-cc-switch-error-code`、可用时返回 `x-cc-switch-error-scope`，并同时返回 `x-cc-switch-request-id` 与 `x-request-id`。OpenAI/Codex 使用 `error.message/type/code/param/details`；Anthropic 使用 `type=error`、`error.type/message/code/details` 和 `request_id`,本地并发错误附 `x-should-retry: false`；Gemini 使用 HTTP `409`、RPC `ABORTED` 与 `google.rpc.ErrorInfo`。并发详情只公开锁内捕获的 `current/limit`,不得包含用户邮箱。
+所有本地推理错误返回 `x-tokenswitch-error-code`、可用时返回 `x-tokenswitch-error-scope`，并同时返回 `x-tokenswitch-request-id` 与 `x-request-id`。OpenAI/Codex 使用 `error.message/type/code/param/details`；Anthropic 使用 `type=error`、`error.type/message/code/details` 和 `request_id`,本地并发错误附 `x-should-retry: false`；Gemini 使用 HTTP `409`、RPC `ABORTED` 与 `google.rpc.ErrorInfo`。并发详情只公开锁内捕获的 `current/limit`,不得包含用户邮箱。
 
 Router 原样转发 Server 的公开错误头与响应体,不得按状态码重写真实上游错误。指标只在稳定本地错误码匹配时记为 `concurrency_limited`;普通 `409` 仍按上游错误处理。
 

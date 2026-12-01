@@ -13,8 +13,8 @@ const notoSansSC = Noto_Sans_SC({
 });
 
 export const metadata: Metadata = {
-  title: "CC-Switch Router",
-  description: "cc-switch-router dashboard and administration console",
+  title: "TokenSwitch Router",
+  description: "tokenswitch-router dashboard and administration console",
   icons: {
     icon: "/router-logo.svg",
     shortcut: "/router-logo.svg",

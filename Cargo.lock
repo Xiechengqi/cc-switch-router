@@ -487,59 +487,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cc-switch-router"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "argon2 0.5.3",
- "async-stream",
- "async-trait",
- "axum 0.7.9",
- "base64 0.22.1",
- "bs58",
- "bytes",
- "chacha20poly1305",
- "chrono",
- "ed25519-dalek 2.2.0",
- "flate2",
- "fs2",
- "futures-util",
- "hex",
- "hmac 0.12.1",
- "http 1.4.0",
- "http-body 1.0.1",
- "http-body-util",
- "httpdate",
- "hyper 1.9.0",
- "hyper-util",
- "libc",
- "libsql",
- "libsql-rusqlite",
- "percent-encoding",
- "portable-pty",
- "rand 0.10.2",
- "rand 0.8.5",
- "reqwest",
- "resend-rs",
- "rpassword",
- "russh",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "thiserror 2.0.18",
- "tokio",
- "tokio-util",
- "tower 0.5.3",
- "tower-http 0.6.8",
- "tracing",
- "tracing-subscriber",
- "url",
- "uuid",
- "zeroize",
- "zstd",
-]
-
-[[package]]
 name = "cexpr"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4075,6 +4022,59 @@ name = "tinyvec_macros"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1f3ccbac311fea05f86f61904b462b55fb3df8837a366dfc601a0161d0532f20"
+
+[[package]]
+name = "tokenswitch-router"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "argon2 0.5.3",
+ "async-stream",
+ "async-trait",
+ "axum 0.7.9",
+ "base64 0.22.1",
+ "bs58",
+ "bytes",
+ "chacha20poly1305",
+ "chrono",
+ "ed25519-dalek 2.2.0",
+ "flate2",
+ "fs2",
+ "futures-util",
+ "hex",
+ "hmac 0.12.1",
+ "http 1.4.0",
+ "http-body 1.0.1",
+ "http-body-util",
+ "httpdate",
+ "hyper 1.9.0",
+ "hyper-util",
+ "libc",
+ "libsql",
+ "libsql-rusqlite",
+ "percent-encoding",
+ "portable-pty",
+ "rand 0.10.2",
+ "rand 0.8.5",
+ "reqwest",
+ "resend-rs",
+ "rpassword",
+ "russh",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.18",
+ "tokio",
+ "tokio-util",
+ "tower 0.5.3",
+ "tower-http 0.6.8",
+ "tracing",
+ "tracing-subscriber",
+ "url",
+ "uuid",
+ "zeroize",
+ "zstd",
+]
 
 [[package]]
 name = "tokio"

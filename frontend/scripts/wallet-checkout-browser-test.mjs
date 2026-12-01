@@ -100,8 +100,8 @@ try {
   page.context().on("page", (tab) => tab.on("pageerror", (error) => pageErrors.push(error.message)));
   page.on("pageerror", (error) => pageErrors.push(error.message));
   await page.addInitScript(() => {
-    localStorage.setItem("cc_switch_router_locale_v1", "en");
-    localStorage.setItem("cc_switch_router_auth_v2", JSON.stringify({
+    localStorage.setItem("tokenswitch_router_locale_v1", "en");
+    localStorage.setItem("tokenswitch_router_auth_v2", JSON.stringify({
       authDeviceId: "test-device",
       publicKey: "test-public-key",
       privateKey: "test-private-key",
@@ -857,13 +857,13 @@ try {
     await route.fulfill({ json: risk });
   });
   const openSettings = section => page.goto(`${baseUrl}/settings/?section=${section}`);
-  await page.evaluate(() => localStorage.setItem("cc_switch_router_settings_navigation_v2", JSON.stringify({
+  await page.evaluate(() => localStorage.setItem("tokenswitch_router_settings_navigation_v2", JSON.stringify({
     activeCategory: "marketplace", activeSections: { marketplace: "wallet_payments" },
   })));
   await page.goto(`${baseUrl}/settings/`);
   await page.getByRole("tab", { name: "Basic settings", selected: true }).waitFor();
   await page.waitForFunction(() => {
-    const saved = JSON.parse(localStorage.getItem("cc_switch_router_settings_navigation_v2"));
+    const saved = JSON.parse(localStorage.getItem("tokenswitch_router_settings_navigation_v2"));
     return saved?.activeCategory === "wallet" && saved.activeSections.wallet === "wallet_general";
   });
   await openSettings("rental_terms");

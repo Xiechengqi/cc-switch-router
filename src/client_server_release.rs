@@ -6,19 +6,19 @@ use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
-pub const CLIENT_SERVER_RELEASE_ENV: &str = "CC_SWITCH_ROUTER_CLIENT_SERVER_RELEASE";
+pub const CLIENT_SERVER_RELEASE_ENV: &str = "TOKENSWITCH_ROUTER_CLIENT_SERVER_RELEASE";
 pub const DEFAULT_CLIENT_SERVER_RELEASE: &str = "latest";
 const RELEASE_API_BASE: &str =
-    "https://api.github.com/repos/Xiechengqi/cc-switch-server/releases/tags";
+    "https://api.github.com/repos/Xiechengqi/tokenswitch-client/releases/tags";
 const POSITIVE_CACHE_TTL: Duration = Duration::from_secs(5 * 60);
 const NEGATIVE_CACHE_TTL: Duration = Duration::from_secs(30);
 const UNAVAILABLE_CACHE_TTL: Duration = Duration::from_secs(10);
 
 pub const REQUIRED_RELEASE_ASSETS: [&str; 4] = [
-    "cc-switch-server-linux-amd64",
-    "cc-switch-server-linux-amd64.sha256",
-    "cc-switch-server-linux-arm64",
-    "cc-switch-server-linux-arm64.sha256",
+    "tokenswitch-client-linux-amd64",
+    "tokenswitch-client-linux-amd64.sha256",
+    "tokenswitch-client-linux-arm64",
+    "tokenswitch-client-linux-arm64.sha256",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -67,7 +67,7 @@ struct CachedValidation {
     value: ClientServerReleaseValidation,
 }
 
-/// Validates Router-selected cc-switch-server releases against GitHub.
+/// Validates Router-selected tokenswitch-client releases against GitHub.
 ///
 /// A per-selector lock makes concurrent UI validation and Settings PATCH
 /// requests share one upstream fetch. Results are cached briefly to avoid
@@ -83,7 +83,7 @@ pub struct ClientServerReleaseValidator {
 impl ClientServerReleaseValidator {
     pub fn new() -> Result<Self, reqwest::Error> {
         let client = reqwest::Client::builder()
-            .user_agent("cc-switch-router/0.1 client-server-release-validator")
+            .user_agent("tokenswitch-router/0.1 client-server-release-validator")
             .connect_timeout(Duration::from_secs(5))
             .timeout(Duration::from_secs(10))
             .build()?;
@@ -155,7 +155,7 @@ impl ClientServerReleaseValidator {
         {
             Ok(response) => response,
             Err(error) => {
-                tracing::warn!(release, error = %error, "cc-switch-server release validation request failed");
+                tracing::warn!(release, error = %error, "tokenswitch-client release validation request failed");
                 return validation_result(
                     release,
                     ClientServerReleaseValidationStatus::Unavailable,
@@ -208,7 +208,7 @@ fn validation_for_http_status(
         StatusCode::NOT_FOUND => Some(validation_result(
             release,
             ClientServerReleaseValidationStatus::NotFound,
-            "The selected cc-switch-server release does not exist",
+            "The selected tokenswitch-client release does not exist",
             None,
             Vec::new(),
         )),
@@ -287,7 +287,7 @@ fn validate_release_payload(
     validation_result(
         release,
         ClientServerReleaseValidationStatus::Valid,
-        "The selected cc-switch-server release is ready for installation",
+        "The selected tokenswitch-client release is ready for installation",
         metadata,
         Vec::new(),
     )
@@ -356,7 +356,7 @@ mod tests {
             release(
                 "abc1234",
                 "abc1234567890abcdef1234567890abcdef12345",
-                &["cc-switch-server-linux-amd64"],
+                &["tokenswitch-client-linux-amd64"],
             ),
         );
         assert_eq!(

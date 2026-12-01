@@ -40,7 +40,7 @@ pub struct ServerState {
     pub resend: Option<Arc<Resend>>,
     pub resend_usage_cache: Arc<Mutex<Option<ResendUsageCache>>>,
     pub dynamic: Arc<RwLock<DynamicSettings>>,
-    /// Cached, single-flight GitHub validator for the cc-switch-server release
+    /// Cached, single-flight GitHub validator for the tokenswitch-client release
     /// selected by the dynamic Client installation setting.
     pub client_server_release_validator:
         Arc<crate::client_server_release::ClientServerReleaseValidator>,
@@ -65,7 +65,7 @@ pub struct ServerState {
     pub ip_blacklist_stats: Arc<IpBlacklistStats>,
     /// Single-flight upgrade orchestrator with SSE log fan-out.
     pub upgrade_registry: SharedUpgradeRegistry,
-    /// Fan-out control channel for online cc-switch-server clients. Events are wake-ups only;
+    /// Fan-out control channel for online tokenswitch-client clients. Events are wake-ups only;
     /// clients still pull signed pending edits before applying anything.
     pub share_edit_events: broadcast::Sender<ShareEditAvailableEvent>,
     /// Path to the live env file (also the apply target).

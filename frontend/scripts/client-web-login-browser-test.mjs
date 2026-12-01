@@ -11,7 +11,7 @@ import { chromium } from "playwright";
 // Exercises the real Router iframe component and the built Client application
 // on distinct browser origins. Only local authentication/terminal APIs are fixtures.
 const frontend = fileURLToPath(new URL("../", import.meta.url));
-const clientDist = process.env.CLIENT_WEB_DIST || resolve(frontend, "../../cc-switch-server/web-dist");
+const clientDist = process.env.CLIENT_WEB_DIST || resolve(frontend, "../../tokenswitch-client/web-dist");
 const temporary = await mkdtemp(resolve(tmpdir(), "client-web-login-"));
 const tickets = new Map();
 const tokens = new Set();
@@ -38,7 +38,7 @@ const close = (server) => new Promise((ready) => { server.closeAllConnections();
 const client = createServer(async (request, response) => {
   try {
     const path = new URL(request.url, clientOrigin).pathname;
-    const token = request.headers["x-cc-switch-client-web-session"];
+    const token = request.headers["x-tokenswitch-client-web-session"];
     calls.push({ path, token });
     if (path === "/web-api/auth/router-exchange") {
       const input = await body(request);
@@ -92,7 +92,7 @@ try {
   const parentOrigin = `http://router.test:${await listen(parent)}`;
   const entry = `import React from 'react'; import {createRoot} from 'react-dom/client';
     import {ClientConsoleIframe} from ${JSON.stringify(resolve(frontend, "components/dashboard/client-console/client-console-iframe.tsx"))};
-    localStorage.setItem('cc_switch_router_auth_v2',JSON.stringify({accessToken:'router-long-lived-token',email:'owner@example.test',expiresAt:'2100-01-01',loginEpoch:'login'}));
+    localStorage.setItem('tokenswitch_router_auth_v2',JSON.stringify({accessToken:'router-long-lived-token',email:'owner@example.test',expiresAt:'2100-01-01',loginEpoch:'login'}));
     createRoot(document.getElementById('root')).render(React.createElement(ClientConsoleIframe,{window:{id:'one',clientId:'client',kind:'terminal',url:${JSON.stringify(`${clientOrigin}/?view=terminal&embed=1`)},title:'Client',reloadKey:0}}));`;
   await build({ stdin: { contents: entry, resolveDir: frontend, loader: "tsx" }, outfile: resolve(temporary, "app.js"), bundle: true,
     define: { "process.env.NODE_ENV": '"production"' }, jsx: "automatic", plugins: [{ name: "fixture-contexts", setup(builder) {
@@ -123,7 +123,7 @@ try {
   assert.ok(!storage.includes("router-long-lived-token"));
   for (const token of tokens) assert.ok(!storage.includes(token));
   assert.ok(!frame.url().includes("router-long-lived-token"));
-  await page.evaluate(() => { localStorage.removeItem("cc_switch_router_auth_v2"); window.dispatchEvent(new Event("router-auth-changed")); });
+  await page.evaluate(() => { localStorage.removeItem("tokenswitch_router_auth_v2"); window.dispatchEvent(new Event("router-auth-changed")); });
   await page.waitForTimeout(500);
   assert.ok(calls.some((call) => call.path === "/web-api/auth/router-logout"));
   assert.deepEqual(errors, []);

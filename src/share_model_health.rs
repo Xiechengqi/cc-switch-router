@@ -173,7 +173,7 @@ pub async fn run_cycle(
 ) -> Result<()> {
     let slot_start = floor_slot(now.timestamp());
     let cycle_id = format!("utc-{slot_start}");
-    let source = format!("cc-switch-router-cycle:{cycle_id}");
+    let source = format!("tokenswitch-router-cycle:{cycle_id}");
     let active_subdomains = proxy
         .active_subdomains()
         .await
@@ -1011,7 +1011,7 @@ fn model_health_observation_id(
     health_fingerprint: &str,
 ) -> String {
     let canonical = serde_json::to_vec(&(
-        "cc-switch-model-health-observation-v2",
+        "tokenswitch-model-health-observation-v2",
         installation_id,
         cycle_id,
         app_type,

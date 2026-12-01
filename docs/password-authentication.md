@@ -25,7 +25,7 @@ Router 默认使用邮箱验证码登录，也可以选择密码登录。密码�
 
 Router 凭据表仍只保存 Argon2id hash。为支持邮件失败重试，确认邮件内容使用独立的 XChaCha20-Poly1305 密钥加密后临时排队，绑定具体改密事件和收件邮箱；发送成功、永久失败、过期或被新密码取代后清空队列载荷。日志、审计和 CLI 输出不记录密码。Router 停止期间无法执行过期清理，重新启动后会继续；数据库历史备份和收件端邮件不在此清理范围内。
 
-独立密钥位于 `<CC_SWITCH_ROUTER_DATA_DIR>/password-notice-key`，首次需要时原子创建，Unix 权限 `0600`。必须连同数据库妥善保护和备份；存在待发送密文时密钥丢失不会静默重新生成。无法安全排队时整笔改密回滚，避免已改密却无法创建所要求的通知。
+独立密钥位于 `<TOKENSWITCH_ROUTER_DATA_DIR>/password-notice-key`，首次需要时原子创建，Unix 权限 `0600`。必须连同数据库妥善保护和备份；存在待发送密文时密钥丢失不会静默重新生成。无法安全排队时整笔改密回滚，避免已改密却无法创建所要求的通知。
 
 ## 本机 CLI：所有已有用户均可设置／替换密码
 
@@ -36,8 +36,8 @@ Router 凭据表仍只保存 Argon2id hash。为支持邮件失败重试，确�
 在 Router 所在主机上，以 root 或 Router 服务进程的系统用户执行，使用部署时的同一配置文件：
 
 ```bash
-cc-switch-router user password status --email user@example.com --env-file /path/to/router.env
-cc-switch-router user password set --email user@example.com --env-file /path/to/router.env
+tokenswitch-router user password status --email user@example.com --env-file /path/to/router.env
+tokenswitch-router user password set --email user@example.com --env-file /path/to/router.env
 ```
 
 `set` 会先展示目标 Router、数据库、用户和已有密码状态，要求确认，再用无回显方式输入两次新密码。不存在的用户直接报错，不会顺便注册账号。
@@ -46,7 +46,7 @@ cc-switch-router user password set --email user@example.com --env-file /path/to/
 
 ```bash
 secret-tool lookup service router-login user user@example.com |
-  cc-switch-router user password set --email user@example.com \
+  tokenswitch-router user password set --email user@example.com \
     --env-file /path/to/router.env --password-stdin --yes
 ```
 
@@ -55,19 +55,19 @@ secret-tool lookup service router-login user user@example.com |
 命令在发送设置请求前打印操作 UUID。若超时或连接中断，不要立即再次重置，更不要自动改用离线写入；先查询操作结果：
 
 ```bash
-cc-switch-router user password result --operation-id OPERATION_UUID --env-file /path/to/router.env
+tokenswitch-router user password result --operation-id OPERATION_UUID --env-file /path/to/router.env
 ```
 
 查到结果代表该操作已提交，输出的是该用户当前凭据状态，不包含密码或 hash。其他重置可能已使当前版本高于原操作版本；原操作版本记录在 `auth_password_events`。查不到时再运行 `status`，结合审计后决定是否重试。
 
-在线通道固定为 `<CC_SWITCH_ROUTER_DATA_DIR>/admin/user-password.sock`，目录 `0700`、socket `0600`；双方检查系统 UID，服务端仅接受 root 或自身 UID。连接数、请求字节数和处理时间均有限制。不会开放 TCP 管理端口。拒绝不安全的目录权限、符号链接或同名普通文件，不会覆盖它们。
+在线通道固定为 `<TOKENSWITCH_ROUTER_DATA_DIR>/admin/user-password.sock`，目录 `0700`、socket `0600`；双方检查系统 UID，服务端仅接受 root 或自身 UID。连接数、请求字节数和处理时间均有限制。不会开放 TCP 管理端口。拒绝不安全的目录权限、符号链接或同名普通文件，不会覆盖它们。
 
 ### 离线救援（必须显式选择）
 
 Router 已停止时：
 
 ```bash
-cc-switch-router user password set --email user@example.com \
+tokenswitch-router user password set --email user@example.com \
   --env-file /path/to/router.env --offline
 ```
 

@@ -3,7 +3,7 @@
 /dist
 /data
 /CLAUDE.md
-/cc-switch-router
+/tokenswitch-router
 /frontend/.next
 /frontend/node_modules
 /frontend/out

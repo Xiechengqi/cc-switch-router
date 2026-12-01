@@ -28,7 +28,7 @@ const CLIENT_UPGRADE_START_RECOVERY_TIMEOUT_MS = 60_000;
 // Router may spend 10 seconds querying the Client before returning a status.
 const CLIENT_UPGRADE_STATUS_REQUEST_TIMEOUT_MS = 15_000;
 const CLIENT_UPGRADE_POLL_INTERVAL_MS = 2_000;
-const CLIENT_UPGRADE_STATE_EVENT = "cc-switch-router-client-upgrade-state";
+const CLIENT_UPGRADE_STATE_EVENT = "tokenswitch-router-client-upgrade-state";
 
 function upgradeFailureMessage(
   logs: ClientInstallationUpgradeLog[],

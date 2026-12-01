@@ -200,7 +200,7 @@ pub struct ClockHealthService {
 impl ClockHealthService {
     pub fn new(config: ClockHealthConfig) -> anyhow::Result<Arc<Self>> {
         let http = reqwest::Client::builder()
-            .user_agent("cc-switch-router/0.1 clock-health")
+            .user_agent("tokenswitch-router/0.1 clock-health")
             .connect_timeout(Duration::from_secs(config.probe_timeout_secs.min(3)))
             .timeout(Duration::from_secs(config.probe_timeout_secs))
             .redirect(reqwest::redirect::Policy::none())

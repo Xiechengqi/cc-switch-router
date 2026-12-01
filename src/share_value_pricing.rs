@@ -520,7 +520,7 @@ where
 mod tests {
     use super::*;
     /// Cross-repo pricing vectors: the identical digests are pinned in
-    /// cc-switch-server `domain/usage/value_pricing.rs`. A fixture change must land in both repos with both pins.
+    /// tokenswitch-client `domain/usage/value_pricing.rs`. A fixture change must land in both repos with both pins.
     #[test]
     fn shared_value_fixtures_match_the_cross_repo_pinned_digests() {
         use sha2::{Digest, Sha256};

@@ -5,11 +5,11 @@ import { isFinancialWrite, signedFinancialFetch } from "@/lib/financial-auth";
 import type { AuthResult, SessionStatus } from "@/lib/types";
 import { sameLoginContext } from "@/lib/password-auth";
 
-const AUTH_KEY = "cc_switch_router_auth_v2";
+const AUTH_KEY = "tokenswitch_router_auth_v2";
 const PROTOCOL_EPOCH = "namespace-flat-1";
 const ACCESS_TOKEN_REFRESH_SKEW_MS = 10_000;
-const AUTH_REFRESH_LOCK_NAME = "cc-switch-router-auth-refresh-v2";
-const AUTH_DEVICE_IDENTITY_LOCK_NAME = "cc-switch-router-auth-device-identity-v1";
+const AUTH_REFRESH_LOCK_NAME = "tokenswitch-router-auth-refresh-v2";
+const AUTH_DEVICE_IDENTITY_LOCK_NAME = "tokenswitch-router-auth-device-identity-v1";
 const FALLBACK_REFRESH_RECHECK_MS = 200;
 
 let accessTokenRefresh: Promise<boolean> | null = null;

@@ -85,7 +85,7 @@ function sortShares(shares: ShareView[]) {
   });
 }
 
-const CLIENT_EXPANDED_STORAGE_KEY = "cc_switch_router_client_expanded_v2";
+const CLIENT_EXPANDED_STORAGE_KEY = "tokenswitch_router_client_expanded_v2";
 
 function normalizeEmail(value?: string) {
   return value?.trim().toLowerCase() || "";
@@ -619,11 +619,11 @@ export function ClientBoard({
   const [logClientId, setLogClientId] = React.useState("");
   const [filtersOpen, setFiltersOpen] = React.useState(false);
   const [installOpen, setInstallOpen] = React.useState(false);
-  const [rentableSharesOnly, setRentableSharesOnly] = usePersistentState("cc_switch_router_client_rentable_shares_v1", false);
+  const [rentableSharesOnly, setRentableSharesOnly] = usePersistentState("tokenswitch_router_client_rentable_shares_v1", false);
   const [rentableShareIds, setRentableShareIds] = React.useState<Set<string>>(new Set());
   const filtersRef = React.useRef<HTMLDivElement>(null);
   const [query, setQuery] = React.useState("");
-  const [statusFilterRaw, setStatusFilter] = usePersistentState<ClientListTab>("cc_switch_router_client_status_v1", "all");
+  const [statusFilterRaw, setStatusFilter] = usePersistentState<ClientListTab>("tokenswitch_router_client_status_v1", "all");
   const [urlMine, setUrlMine] = React.useState(false);
   const statusFilter = clientListTabFromQuery(
     statusFilterRaw,
@@ -634,7 +634,7 @@ export function ClientBoard({
     hasViewerIdentity && statusFilter === "mine",
     hasViewerIdentity ? sessionEmail : "",
   );
-  const [sortOrder, setSortOrder] = usePersistentState("cc_switch_router_client_sort_v1", "tokens");
+  const [sortOrder, setSortOrder] = usePersistentState("tokenswitch_router_client_sort_v1", "tokens");
   const [expandedClientIds, setExpandedClientIds] = usePersistentState<string[] | null>(
     CLIENT_EXPANDED_STORAGE_KEY,
     null,

@@ -34,7 +34,7 @@ import { clientMarketShopMessagesEn, clientMarketShopMessagesZh } from "@/lib/cl
 import { agentDetectionMessagesEn, agentDetectionMessagesZh } from "@/lib/agent-detection-messages";
 import { modelHubAgentMessagesEn, modelHubAgentMessagesZh } from "@/lib/model-hub-agent-messages";
 
-export const LOCALE_STORAGE_KEY = "cc_switch_router_locale_v1";
+export const LOCALE_STORAGE_KEY = "tokenswitch_router_locale_v1";
 export const SUPPORTED_LOCALES = ["en", "zh-CN"] as const;
 
 export type AppLocale = (typeof SUPPORTED_LOCALES)[number];
@@ -335,7 +335,7 @@ export const messages = {
     "shareMarket.reopen.blocked.shareInactive": "Activate the Share before restoring this listing.",
     "shareMarket.reopen.blocked.freeAccess": "Turn off public free access before restoring this listing.",
     "shareMarket.reopen.blocked.pendingShareEdit": "Wait for the pending public-access change to finish.",
-    "shareMarket.reopen.blocked.clientUpgrade": "Upgrade cc-switch-server before restoring this listing.",
+    "shareMarket.reopen.blocked.clientUpgrade": "Upgrade tokenswitch-client before restoring this listing.",
     "shareMarket.reopen.blocked.anotherListing": "Another listing for this Share is already active.",
     "shareMarket.reopen.blocked.seatLimit": "This listing already has 20 active or pending seats.",
     "shareMarket.reopen.blocked.unknown": "This listing cannot currently be restored.",
@@ -571,7 +571,7 @@ export const messages = {
     "shareMarket.integrity.terminated": "Contract terminated",
     "shareMarket.integrity.reason.shareMissing": "The Share is no longer registered",
     "shareMarket.integrity.reason.shareInactive": "The Share is not active",
-    "shareMarket.integrity.reason.clientUpgradeRequired": "The Share owner must upgrade cc-switch-server",
+    "shareMarket.integrity.reason.clientUpgradeRequired": "The Share owner must upgrade tokenswitch-client",
     "shareMarket.integrity.reason.contractAppsMissing": "The rental contract is missing its App bundle",
     "shareMarket.integrity.reason.contractAppsChanged": "The frozen App bundle no longer matches the rental contract",
     "shareMarket.integrity.reason.requiredAppDisabled": "A contracted App API was disabled",
@@ -649,7 +649,7 @@ export const messages = {
       "This Client does not support the selected Token period.",
     "shareMarket.error.parallelExceedsShare":
       "The seat parallel limit exceeds the Share-wide limit.",
-    "shareMarket.error.clientUpgradeRequired": "The Share owner must upgrade cc-switch-server before this rental can continue.",
+    "shareMarket.error.clientUpgradeRequired": "The Share owner must upgrade tokenswitch-client before this rental can continue.",
     "shareMarket.error.shareTokensExhausted": "The Share-wide Token pool is exhausted. Try again after its usage resets.",
     "shareMarket.error.shareOffline": "The Share is offline. Try again after the owner restores its route.",
     "shareMarket.error.shareExpired": "The Share has expired and cannot provide this rental.",
@@ -701,7 +701,7 @@ export const messages = {
     "shareMarket.dialog.blocked.freeAccess": "Public free access is enabled",
     "shareMarket.dialog.blocked.inactive": "Share is not active",
     "shareMarket.dialog.blocked.pendingShareEdit": "Public-access change is pending",
-    "shareMarket.dialog.blocked.clientUpgrade": "cc-switch-server upgrade required",
+    "shareMarket.dialog.blocked.clientUpgrade": "tokenswitch-client upgrade required",
     "shareMarket.dialog.blocked.unknown": "Share is not currently eligible",
     "shareMarket.dialog.manageShare": "Manage Share",
     "shareMarket.paidReadiness.checking": "Checking paid-offer setup…",
@@ -1757,7 +1757,7 @@ export const messages = {
     "metrics.chart.samplingDetail": "Waiting for the first samples to arrive.",
     "metrics.chart.disabledTitle": "Collection is off",
     "metrics.chart.disabledDetail":
-      "Set CC_SWITCH_ROUTER_METRICS_ENABLED=true to start collecting metrics.",
+      "Set TOKENSWITCH_ROUTER_METRICS_ENABLED=true to start collecting metrics.",
     "metrics.chart.staleTitle": "Samples look stale",
     "metrics.chart.staleDetail":
       "The last persisted sample is older than expected — the collector may have stopped.",
@@ -1880,7 +1880,7 @@ export const messages = {
     "metrics.table.noData": "No data",
     "logs.title": "Router Logs",
     "logs.description":
-      "Live tail of the latest 100 lines from /var/log/cc-switch-router.log.",
+      "Live tail of the latest 100 lines from /var/log/tokenswitch-router.log.",
     "logs.download": "Download log",
     "logs.pause": "Pause",
     "logs.resume": "Resume",
@@ -1968,11 +1968,11 @@ export const messages = {
     "version.unknown": "unknown",
     "version.binaryPath": "Binary path",
     "version.adminOnly": "admin only",
-    "version.confirmRestart": "Restart cc-switch-router now?",
+    "version.confirmRestart": "Restart tokenswitch-router now?",
     "version.confirmUpgrade":
       "Download latest binary, replace current binary, and restart?",
     "version.confirmRollback":
-      "Rollback to the previous cc-switch-router binary and restart?",
+      "Rollback to the previous tokenswitch-router binary and restart?",
     "version.confirmRollbackAgain":
       "Confirm rollback? The current binary will become the new backup.",
     "version.restartScheduledHealth":
@@ -2411,7 +2411,7 @@ export const messages = {
     "dashboard.subdomain": "Subdomain",
     "dashboard.copySubdomain": "Copy subdomain",
     "dashboard.installClient": "Install client",
-    "dashboard.installClientTitle": "Install cc-switch-server",
+    "dashboard.installClientTitle": "Install tokenswitch-client",
     "dashboard.installClientDescription":
       "Run the following command on the target Linux host. Replace the owner email and web login password placeholders before executing:",
     "dashboard.installClientCommandLabel": "Install command",
@@ -2480,7 +2480,7 @@ export const messages = {
       "Router could not confirm the accepted upgrade task for 15 minutes. The task is unlocked and can be retried.",
     "dashboard.clientUpgradeConfirmTitle": "Confirm client upgrade",
     "dashboard.clientUpgradeConfirm":
-      "Force re-pull the latest cc-switch-server release for {target}. Version equality is not checked, and the service may restart after upgrade.",
+      "Force re-pull the latest tokenswitch-client release for {target}. Version equality is not checked, and the service may restart after upgrade.",
     "dashboard.clientUpgradeStarted": "Upgrade started (task {taskId}).",
     "dashboard.clientConsole.close": "Close console",
     "dashboard.clientConsole.minimize": "Minimize to dock",
@@ -2552,7 +2552,7 @@ export const messages = {
     "dashboard.connectDialog.localTest.openFailed": "Could not open the test site. Allow new tabs and try again.",
     "dashboard.connectDialog.test.running": "Testing…",
     "dashboard.connectDialog.test.refreshUsage":
-      "Refresh usage from cc-switch-server",
+      "Refresh usage from tokenswitch-client",
     "dashboard.connectDialog.test.refreshUsageShort": "Usage",
     "dashboard.connectDialog.test.refreshUsageDone": "usage refreshed",
     "dashboard.connectDialog.test.refreshUsageOk":
@@ -2567,7 +2567,7 @@ export const messages = {
     "dashboard.connectDialog.test.needPermission":
       "Your account is not authorized to call this Share",
     "dashboard.connectDialog.test.probeUnavailable":
-      "Test model unavailable; upgrade or resync cc-switch-server",
+      "Test model unavailable; upgrade or resync tokenswitch-client",
     "dashboard.connectDialog.test.modelApiCall": "Model API call",
     "dashboard.connectDialog.test.policyPassthrough":
       "Requests pass through to {provider}; use a model name supported by that Provider.",
@@ -3456,7 +3456,7 @@ export const messages = {
     "shareMarket.reopen.blocked.shareInactive": "请先启用该 Share，再恢复挂售。",
     "shareMarket.reopen.blocked.freeAccess": "请先关闭公开免费使用，再恢复挂售。",
     "shareMarket.reopen.blocked.pendingShareEdit": "请等待公开访问设置变更完成。",
-    "shareMarket.reopen.blocked.clientUpgrade": "请先升级 cc-switch-server，再恢复挂售。",
+    "shareMarket.reopen.blocked.clientUpgrade": "请先升级 tokenswitch-client，再恢复挂售。",
     "shareMarket.reopen.blocked.anotherListing": "该 Share 已有另一个生效中的挂售。",
     "shareMarket.reopen.blocked.seatLimit": "该挂售已有 20 个租用中或处理中车位。",
     "shareMarket.reopen.blocked.unknown": "该挂售当前无法恢复。",
@@ -3688,7 +3688,7 @@ export const messages = {
     "shareMarket.integrity.terminated": "合同已终止",
     "shareMarket.integrity.reason.shareMissing": "Share 已不在 Router 中",
     "shareMarket.integrity.reason.shareInactive": "Share 当前未启用",
-    "shareMarket.integrity.reason.clientUpgradeRequired": "Share 供应方需要升级 cc-switch-server",
+    "shareMarket.integrity.reason.clientUpgradeRequired": "Share 供应方需要升级 tokenswitch-client",
     "shareMarket.integrity.reason.contractAppsMissing": "租用合同缺少 App 范围快照",
     "shareMarket.integrity.reason.contractAppsChanged": "冻结的 App 范围与租用合同不再一致",
     "shareMarket.integrity.reason.requiredAppDisabled": "合同包含的某个 App API 已被停用",
@@ -3765,7 +3765,7 @@ export const messages = {
       "该 Client 不支持所选 Token 周期。",
     "shareMarket.error.parallelExceedsShare":
       "拼车位并发限制超过了 Share 总并发上限。",
-    "shareMarket.error.clientUpgradeRequired": "Share Owner 需要先升级 cc-switch-server，才能继续该租用流程。",
+    "shareMarket.error.clientUpgradeRequired": "Share Owner 需要先升级 tokenswitch-client，才能继续该租用流程。",
     "shareMarket.error.shareTokensExhausted": "Share 的共享 Token 池已耗尽，请在用量重置后重试。",
     "shareMarket.error.shareOffline": "Share 当前离线，请等待 Owner 恢复路由后重试。",
     "shareMarket.error.shareExpired": "Share 已过期，无法继续提供该租用服务。",
@@ -3817,7 +3817,7 @@ export const messages = {
     "shareMarket.dialog.blocked.freeAccess": "已开启公开免费使用",
     "shareMarket.dialog.blocked.inactive": "Share 未启用",
     "shareMarket.dialog.blocked.pendingShareEdit": "公开访问设置正在变更",
-    "shareMarket.dialog.blocked.clientUpgrade": "需要升级 cc-switch-server",
+    "shareMarket.dialog.blocked.clientUpgrade": "需要升级 tokenswitch-client",
     "shareMarket.dialog.blocked.unknown": "当前不满足挂售条件",
     "shareMarket.dialog.manageShare": "管理 Share",
     "shareMarket.paidReadiness.checking": "正在检查付费挂售配置…",
@@ -4857,7 +4857,7 @@ export const messages = {
     "metrics.chart.samplingDetail": "正在等待首批采样数据。",
     "metrics.chart.disabledTitle": "采集已关闭",
     "metrics.chart.disabledDetail":
-      "设置 CC_SWITCH_ROUTER_METRICS_ENABLED=true 以开启监控采集。",
+      "设置 TOKENSWITCH_ROUTER_METRICS_ENABLED=true 以开启监控采集。",
     "metrics.chart.staleTitle": "采样数据已陈旧",
     "metrics.chart.staleDetail":
       "最近一次持久化采样早于预期，采集器可能已停止。",
@@ -4979,7 +4979,7 @@ export const messages = {
     "metrics.table.noData": "暂无数据",
     "logs.title": "Router 日志",
     "logs.description":
-      "实时查看 /var/log/cc-switch-router.log 的最新最后 100 行。",
+      "实时查看 /var/log/tokenswitch-router.log 的最新最后 100 行。",
     "logs.download": "下载日志",
     "logs.pause": "暂停",
     "logs.resume": "继续",
@@ -5064,9 +5064,9 @@ export const messages = {
     "version.unknown": "未知",
     "version.binaryPath": "二进制路径",
     "version.adminOnly": "仅管理员可见",
-    "version.confirmRestart": "现在重启 cc-switch-router？",
+    "version.confirmRestart": "现在重启 tokenswitch-router？",
     "version.confirmUpgrade": "下载最新二进制、替换当前二进制并重启？",
-    "version.confirmRollback": "回滚到上一个 cc-switch-router 二进制并重启？",
+    "version.confirmRollback": "回滚到上一个 tokenswitch-router 二进制并重启？",
     "version.confirmRollbackAgain": "再次确认回滚？当前二进制会变成新的备份。",
     "version.restartScheduledHealth": "已安排重启，正在等待服务健康检查...",
     "version.rollbackUnavailable": "没有找到可回滚的备份。",
@@ -5494,7 +5494,7 @@ export const messages = {
     "dashboard.subdomain": "子域名",
     "dashboard.copySubdomain": "复制子域名",
     "dashboard.installClient": "安装 Client",
-    "dashboard.installClientTitle": "安装 cc-switch-server",
+    "dashboard.installClientTitle": "安装 tokenswitch-client",
     "dashboard.installClientDescription":
       "在目标 Linux 主机上执行以下命令，请将命令中的用户邮箱与 Web 登录密码替换为实际值：",
     "dashboard.installClientCommandLabel": "安装命令",
@@ -5562,7 +5562,7 @@ export const messages = {
       "Router 已连续 15 分钟无法确认此前接受的升级任务，任务锁定已解除，可以重新发起升级。",
     "dashboard.clientUpgradeConfirmTitle": "确认客户端升级",
     "dashboard.clientUpgradeConfirm":
-      "将强制为 {target} 重新拉取最新 cc-switch-server 版本，不检查是否已是最新，升级完成后可能自动重启服务。",
+      "将强制为 {target} 重新拉取最新 tokenswitch-client 版本，不检查是否已是最新，升级完成后可能自动重启服务。",
     "dashboard.clientUpgradeStarted": "升级已开始（任务 {taskId}）。",
     "dashboard.clientConsole.close": "关闭控制台",
     "dashboard.clientConsole.minimize": "最小化到任务栏",
@@ -5633,7 +5633,7 @@ export const messages = {
     "dashboard.connectDialog.localTest.apiUnavailable": "Share API 地址不可用",
     "dashboard.connectDialog.localTest.openFailed": "无法打开测试站，请允许打开新标签页后重试。",
     "dashboard.connectDialog.test.running": "测试中…",
-    "dashboard.connectDialog.test.refreshUsage": "从 cc-switch-server 刷新用量",
+    "dashboard.connectDialog.test.refreshUsage": "从 tokenswitch-client 刷新用量",
     "dashboard.connectDialog.test.refreshUsageShort": "用量",
     "dashboard.connectDialog.test.refreshUsageDone": "用量已刷新",
     "dashboard.connectDialog.test.refreshUsageOk": "已触发用量刷新：{target}",
@@ -5645,7 +5645,7 @@ export const messages = {
     "dashboard.connectDialog.test.needAuth": "登录后可测试",
     "dashboard.connectDialog.test.needPermission": "当前账号没有调用该 Share 的权限",
     "dashboard.connectDialog.test.probeUnavailable":
-      "测试模型不可用，请升级或重新同步 cc-switch-server",
+      "测试模型不可用，请升级或重新同步 tokenswitch-client",
     "dashboard.connectDialog.test.modelApiCall": "模型 API 调用",
     "dashboard.connectDialog.test.policyPassthrough":
       "当前 API 会将模型名透传给供应商 {provider}；请使用该供应商支持的模型名。",

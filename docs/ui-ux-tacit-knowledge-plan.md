@@ -5,7 +5,7 @@
 制定日期：2026-07-11
 
 理论框架：Michael Polanyi 的默会知识、`from-to` 结构、辅助意识/焦点意识与寄居（indwelling）
-适用范围：`cc-switch-router` Web 前端及为状态解释、交互联动所需的 Router Dashboard 数据
+适用范围：`tokenswitch-router` Web 前端及为状态解释、交互联动所需的 Router Dashboard 数据
 
 ## 1. 目标
 

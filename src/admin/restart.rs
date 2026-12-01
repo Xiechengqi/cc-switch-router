@@ -32,7 +32,7 @@ impl RestartStrategy {
 ///   then re-executes the unit). The current process is killed by the
 ///   service manager.
 /// - **nohup**: kill the current PID and re-exec the binary, redirecting
-///   stdout/stderr to `/var/log/cc-switch-router.log`. `setsid` detaches
+///   stdout/stderr to `/var/log/tokenswitch-router.log`. `setsid` detaches
 ///   from the controlling tty / parent stdio so the new process survives.
 ///
 /// Restart output is appended. Rotation belongs to systemd/logrotate so a
@@ -105,7 +105,7 @@ mod tests {
     #[test]
     fn systemd_script_references_unit() {
         let script = render_restart_script(RestartStrategy::Systemd);
-        assert!(script.contains("systemctl restart cc-switch-router.service"));
+        assert!(script.contains("systemctl restart tokenswitch-router.service"));
         assert!(!script.contains(": >"));
     }
 
@@ -113,8 +113,8 @@ mod tests {
     fn nohup_script_kills_and_reexecs() {
         let script = render_restart_script(RestartStrategy::Nohup);
         assert!(script.contains("kill -TERM"));
-        assert!(script.contains("/usr/local/bin/cc-switch-router"));
-        assert!(script.contains("/var/log/cc-switch-router.log"));
+        assert!(script.contains("/usr/local/bin/tokenswitch-router"));
+        assert!(script.contains("/var/log/tokenswitch-router.log"));
         assert!(script.contains("kill -KILL"));
         assert!(!script.contains(": >"));
     }

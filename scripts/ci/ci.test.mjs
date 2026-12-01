@@ -53,10 +53,10 @@ test("parallel CI retains every existing financial gate and separates profile ca
   assert.deepEqual(matrix?.[1].split(",").map(name => name.trim()).sort(), Object.keys(rules).sort());
   assert.match(job("build"), /shared-key: router-release-x86_64-unknown-linux-gnu/);
   const [beforeBuild, buildStep] = job("build").split("      - name: Build release binary\n");
-  assert.doesNotMatch(beforeBuild, /CC_SWITCH_ROUTER_BUILD_COMMIT/);
-  assert.match(buildStep, /^        env:\n          CC_SWITCH_ROUTER_BUILD_COMMIT: \$\{\{ github.sha \}\}/);
+  assert.doesNotMatch(beforeBuild, /TOKENSWITCH_ROUTER_BUILD_COMMIT/);
+  assert.match(buildStep, /^        env:\n          TOKENSWITCH_ROUTER_BUILD_COMMIT: \$\{\{ github.sha \}\}/);
   assert.match(buildStep, /run: [^\n]*cargo build --locked --release/);
-  assert.match(buildStep, /verify-release\.mjs release-files\/cc-switch-router-linux-amd64/);
+  assert.match(buildStep, /verify-release\.mjs release-files\/tokenswitch-router-linux-amd64/);
   assert.match(job("frontend"), /path: frontend\/\.next\/cache/);
   assert.match(job("frontend"), /node --test [^\n]*scripts\/audit\/share-contract-versions\.test\.mjs/);
   assert.doesNotMatch(source, /path: frontend\/\.next\s*$/m);
@@ -200,7 +200,7 @@ function publication(t, options = {}) {
   const bin = join(directory, "bin");
   mkdirSync(bin);
   mkdirSync(join(directory, "release-files"));
-  writeFileSync(join(directory, "release-files/cc-switch-router-linux-amd64"), "fixture, not executable");
+  writeFileSync(join(directory, "release-files/tokenswitch-router-linux-amd64"), "fixture, not executable");
   const log = join(directory, "calls");
   writeFileSync(join(directory, "edit-errors"), (options.editErrors ?? []).join("\n"));
   writeFileSync(join(bin, "sleep"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });

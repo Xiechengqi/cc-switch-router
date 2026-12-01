@@ -61,9 +61,9 @@ try {
   page.setDefaultTimeout(10000);
   page.on("pageerror", e => errors.push(e.message));
   await page.addInitScript(() => {
-    localStorage.setItem("cc_switch_router_locale_v1", new URL(location.href).searchParams.get("testLocale") || "en");
-    localStorage.setItem("cc_switch_router_client_market_shop_browse_v1", JSON.stringify({ scope: "all", country: "JP", rentableOnly: false }));
-    localStorage.setItem("cc_switch_router_auth_v2", JSON.stringify({ authDeviceId: "test", publicKey: "test", privateKey: "test", accessToken: "test", expiresAt: "2099-01-01T00:00:00Z" }));
+    localStorage.setItem("tokenswitch_router_locale_v1", new URL(location.href).searchParams.get("testLocale") || "en");
+    localStorage.setItem("tokenswitch_router_client_market_shop_browse_v1", JSON.stringify({ scope: "all", country: "JP", rentableOnly: false }));
+    localStorage.setItem("tokenswitch_router_auth_v2", JSON.stringify({ authDeviceId: "test", publicKey: "test", privateKey: "test", accessToken: "test", expiresAt: "2099-01-01T00:00:00Z" }));
   });
   await page.route("**/v1/**", async route => {
     const url = new URL(route.request().url()), path = url.pathname, method = route.request().method();

@@ -5,7 +5,7 @@ import { getSharePageShare, writeShareApiCredentials, clearShareApiCredentials }
 import { loginContextKey } from "./password-auth";
 import type { AuthState } from "./auth";
 
-const authKey = "cc_switch_router_auth_v2";
+const authKey = "tokenswitch_router_auth_v2";
 const initial: AuthState = { email: "owner@example.test", loginEpoch: "original-login", accessToken: "original-access", refreshToken: "original-refresh", expiresAt: "2099-01-01T00:00:00Z" };
 
 async function environment(run: (setAuth: (auth: AuthState) => void) => Promise<void>) {

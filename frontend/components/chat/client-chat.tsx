@@ -264,7 +264,7 @@ export function ClientChatProvider({ children }: { children: React.ReactNode }) 
       anonymous.map(({ installationId, lastReadSeq }) => ({ installationId, lastReadSeq })),
     )
       .then(() => {
-        localStorage.removeItem("cc_switch_router_chat_anon_visits_v1");
+        localStorage.removeItem("tokenswitch_router_chat_anon_visits_v1");
         return loadRooms();
       })
       .catch(() => {

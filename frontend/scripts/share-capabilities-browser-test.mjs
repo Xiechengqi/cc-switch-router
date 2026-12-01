@@ -113,7 +113,7 @@ try {
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.addInitScript(() =>
-    localStorage.setItem("cc_switch_router_locale_v1", "en"),
+    localStorage.setItem("tokenswitch_router_locale_v1", "en"),
   );
   await page.route("**/v1/**", (route) =>
     route.fulfill({ json: { mode: "router" } }),

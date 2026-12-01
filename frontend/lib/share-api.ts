@@ -4,8 +4,8 @@ import { parseCapabilityPreview } from "./share-capabilities";
 import { parseJson } from "@/lib/api";
 import type { ShareApiAuthResponse, ShareApiContextResponse, ShareApiShareResponse, ShareSettingsPatch, ShareEditView } from "@/lib/types";
 
-const TOKEN_KEY = "cc_switch_share_api_token_v1";
-const EMAIL_KEY = "cc_switch_share_api_email_v1";
+const TOKEN_KEY = "tokenswitch_share_api_token_v1";
+const EMAIL_KEY = "tokenswitch_share_api_email_v1";
 
 export class ShareApiError extends Error {
   status: number;

@@ -1,8 +1,8 @@
-# cc-switch-router
+# tokenswitch-router
 
-官网 **[tokenswitch.org](https://tokenswitch.org)** · 系统文档 **[docs.tokenswitch.org](https://docs.tokenswitch.org)** · Client **[cc-switch-server](https://github.com/Xiechengqi/cc-switch-server)**
+官网 **[tokenswitch.org](https://tokenswitch.org)** · 系统文档 **[docs.tokenswitch.org](https://docs.tokenswitch.org)** · Client **[tokenswitch-client](https://github.com/Xiechengqi/tokenswitch-client)**
 
-TokenSwitch 的公共汇聚层。为 `cc-switch-server` 实例提供公网子域名与反向隧道，并在 Client + Router 边界内承载 Share Market、Client Market 与多区域 Router 联邦。旧独立 Token Market 不再是运行时依赖；未来外部容量平台只能通过中性的、签名的 Gateway 入口接入。
+TokenSwitch 的公共汇聚层。为 `tokenswitch-client` 实例提供公网子域名与反向隧道，并在 Client + Router 边界内承载 Share Market、Client Market 与多区域 Router 联邦。旧独立 Token Market 不再是运行时依赖；未来外部容量平台只能通过中性的、签名的 Gateway 入口接入。
 
 | Region | 24h usage |
 | --- | --- |
@@ -23,7 +23,7 @@ TokenSwitch 的公共汇聚层。为 `cc-switch-server` 实例提供公网子域
 
 ```
                   ┌────────────────────────────────────┐
-                  │          cc-switch-router          │
+                  │          tokenswitch-router          │
   HTTPS ────────► │  HTTP API + 子域名反代 + 内嵌前端 (:80) │
   (Cloudflare)    │                                    │
   SSH   ────────► │  SSH 反向隧道服务端 (:2222)           │
@@ -33,7 +33,7 @@ TokenSwitch 的公共汇聚层。为 `cc-switch-server` 实例提供公网子域
                                   ▲
                                   │ SSH reverse tunnel
                                   │
-                         cc-switch-server 实例
+                         tokenswitch-client 实例
 ```
 
 单进程同时承载三个职责:
@@ -46,11 +46,11 @@ TokenSwitch 的公共汇聚层。为 `cc-switch-server` 实例提供公网子域
 
 ## 客户端
 
-**`cc-switch-server` 是本 Router 的唯一客户端。** 它是无桌面依赖的 Rust server,自身为 Claude Code / Codex CLI / Gemini CLI 提供本地反代,并通过本 Router 获得公网可达性。
+**`tokenswitch-client` 是本 Router 的唯一客户端。** 它是无桌面依赖的 Rust server,自身为 Claude Code / Codex CLI / Gemini CLI 提供本地反代,并通过本 Router 获得公网可达性。
 
-早期的 `cc-switch` Tauri 桌面版已不再作为客户端,相关兼容代码已移除,详见 [docs/migration-history.md](docs/migration-history.md)。
+早期的 Tauri 桌面客户端已不再受支持,相关兼容代码已移除,详见 [docs/migration-history.md](docs/migration-history.md)。
 
-远程主机上的部署由仓库内 `install-client.sh` 负责,它会下载 `cc-switch-server` 二进制并完成初始化。Router 的 `/install-client.sh` 会在请求时写入 Settings 中当前选择的 Server Release；默认值是 `latest`，也可固定为已经通过 Server 手动发布流程生成的 7 位 Commit Release。脚本严格识别 AMD64/ARM64，同时下载同一 Release、同一下载源的 binary 与 `.sha256`，在覆盖现有文件前完成 checksum；固定 Commit 时还会检查 staged binary 的 `version --json`。任一步失败都会终止，不会回退 `latest`。手动安装使用这个设置，Server 自升级使用 `latest`。
+远程主机上的部署由仓库内 `install-client.sh` 负责,它会下载 `tokenswitch-client` 二进制并完成初始化。Router 的 `/install-client.sh` 会在请求时写入 Settings 中当前选择的 Server Release；默认值是 `latest`，也可固定为已经通过 Server 手动发布流程生成的 7 位 Commit Release。脚本严格识别 AMD64/ARM64，同时下载同一 Release、同一下载源的 binary 与 `.sha256`，在覆盖现有文件前完成 checksum；固定 Commit 时还会检查 staged binary 的 `version --json`。任一步失败都会终止，不会回退 `latest`。手动安装使用这个设置，Server 自升级使用 `latest`。
 
 Client owner 可从 Client Market 的「我的挂售 → 添加」或 Clients 卡片上架已验证的在线设备。Router 检查 Share 挂售与车位占用，经签名通道确认 Client 支持独占管理，核实实际网络出口并读取规格。卖家选择免费或按月收费，提交后等待 Client 确认上架。买家在「选购客户端」可查看出口国旗、CPU、内存、架构、24 小时在线率、从首次接入起算的运行时长和租金。
 
@@ -118,7 +118,7 @@ Router 升级进度在「版本」卡片下方以固定高度的浅色面板显�
 - **市场与计费**管理市场规则、模型价格、试用与退租、Provider 平台服务费。
 - **运维 → 财务处理**按事项查看财务总览、对账与充值补单、账户与收益冻结、服务争议、卡密订单与库存、卡密卖家、Client 退租记录。发给争议处理人的订单通知可直达案件。
 
-设置字段分为常用、高级、部署和托管四层。常用字段直接显示，高级字段默认折叠，部署字段须修改 `.env` 后重启，托管字段由 Router 维护。概览列出 `.env` 中已无代码读取的 `CC_SWITCH_ROUTER_*` 遗留项，可经确认后移除。
+设置字段分为常用、高级、部署和托管四层。常用字段直接显示，高级字段默认折叠，部署字段须修改 `.env` 后重启，托管字段由 Router 维护。概览列出 `.env` 中已无代码读取的 `TOKENSWITCH_ROUTER_*` 遗留项，可经确认后移除。
 
 Settings 使用 revision 化的三段式 API：`GET /v1/admin/settings` 返回 schema、持久化值、运行时有效值和 revision；`POST /v1/admin/settings/validate` 在不写盘的情况下校验整组修改；`PATCH /v1/admin/settings` 要求相同的 `expectedRevision` 后才原子替换 `.env`；`POST /v1/admin/settings/unrecognized-keys/remove` 以同一 revision 删除遗留项，并拒绝任何仍被读取的键。并发修改返回 `SETTINGS_REVISION_CONFLICT`，前端会加载最新版本并保留待复核草稿。地图与公告也有各自的 revision，避免多个管理员互相覆盖。
 
@@ -144,159 +144,159 @@ LLM 监控页按所选时间范围显示服务失败率、可判定请求、下�
 GitHub Actions 会在 `master` 分支自动构建 Ubuntu AMD64 二进制,并更新 `latest` Release。部署时直接下载 release binary:
 
 ```bash
-wget https://github.com/xiechengqi/cc-switch-router/releases/download/latest/cc-switch-router-linux-amd64 -O /usr/local/bin/cc-switch-router && chmod +x /usr/local/bin/cc-switch-router
+wget https://github.com/xiechengqi/tokenswitch-router/releases/download/latest/tokenswitch-router-linux-amd64 -O /usr/local/bin/tokenswitch-router && chmod +x /usr/local/bin/tokenswitch-router
 ```
 
 前端资源在编译期由 `build.rs` 内嵌进二进制,`cargo build --release` 前必须先执行 `(cd frontend && npm ci && npm run build)`。
 
-CI 的并行任务、缓存边界、测试数据库模板与耗时排查见 [构建性能说明](docs/ci-build-performance.md)。`cc-switch-router build-info` 可直接输出版本、提交与构建时间，不会启动服务或初始化配置文件。
+CI 的并行任务、缓存边界、测试数据库模板与耗时排查见 [构建性能说明](docs/ci-build-performance.md)。`tokenswitch-router build-info` 可直接输出版本、提交与构建时间，不会启动服务或初始化配置文件。
 
 ### 环境变量
 
-默认配置文件路径:`$HOME/.cc-switch-router/.env`
+默认配置文件路径:`$HOME/.tokenswitch-router/.env`
 
-启动时如果这个文件不存在,`cc-switch-router` 会自动生成默认 `.env`,然后按该文件加载配置。`.env` 中的受管配置优先于进程中预先存在的同名变量，后续通过 Web Settings 统一修改。
+启动时如果这个文件不存在,`tokenswitch-router` 会自动生成默认 `.env`,然后按该文件加载配置。`.env` 中的受管配置优先于进程中预先存在的同名变量，后续通过 Web Settings 统一修改。
 
 可用环境变量:
 
 | 变量 | 默认值 | 说明 |
 |------|--------|------|
-| `CC_SWITCH_ROUTER_API_ADDR` | `0.0.0.0:80` | HTTP 监听地址 |
-| `CC_SWITCH_ROUTER_HTTP_MAX_CONNECTIONS` | `8192` | HTTP 入站 TCP 连接总上限，范围 1–65536。实际配额最多为进程 FD 软上限的一半，覆盖活跃、空闲及已升级协议的连接 |
-| `CC_SWITCH_ROUTER_SSH_ADDR` | `0.0.0.0:2222` | SSH 监听地址 |
-| `CC_SWITCH_ROUTER_TUNNEL_DOMAIN` | `0.0.0.0:8787` | 公共 tunnel 域名；统一模型入口固定使用其中的保留标签 `api` |
-| `CC_SWITCH_ROUTER_SSH_PUBLIC_ADDR` | `{TUNNEL_DOMAIN}:{SSH_PORT}` | 下发给客户端的 SSH 地址(Cloudflare 代理时填源站 IP:端口) |
-| `CC_SWITCH_ROUTER_SSH_INACTIVITY_TIMEOUT_SECS` | `300` | 入站 SSH 无流量超时，范围 30-3600 秒；必须覆盖完整 keepalive 失败窗口 |
-| `CC_SWITCH_ROUTER_SSH_KEEPALIVE_INTERVAL_SECS` | `30` | 入站 SSH 无流量时的 keepalive 周期，范围 5-300 秒 |
-| `CC_SWITCH_ROUTER_SSH_KEEPALIVE_MAX` | `3` | 未响应 keepalive 上限，范围 1-10 |
-| `CC_SWITCH_ROUTER_SSH_CHANNEL_OPEN_TIMEOUT_SECS` | `15` | 等待 client 确认 forwarded TCP 通道的超时，范围 1-120 秒 |
-| `CC_SWITCH_ROUTER_SSH_BRIDGE_WRITE_STALL_TIMEOUT_SECS` | `300` | 有待写数据但无写入进展时关闭 bridge，范围 30-3600 秒；双向纯空闲不触发 |
-| `CC_SWITCH_ROUTER_SSH_BRIDGE_HALF_CLOSE_IDLE_TIMEOUT_SECS` | `300` | 单向 EOF 后剩余方向无进展的超时，范围 30-3600 秒 |
-| `CC_SWITCH_ROUTER_SSH_MAX_FORWARD_CONNECTIONS` | `2048` | 全局等待通道建立与活动 bridge 的 forwarded TCP 连接总上限，范围 1-65536 |
-| `CC_SWITCH_ROUTER_SSH_MAX_FORWARD_CONNECTIONS_PER_TUNNEL` | `256` | 单 SSH 隧道等待通道建立与活动 bridge 的连接总上限，范围 1-4096 且不得超过全局上限 |
-| `CC_SWITCH_ROUTER_PROXY_REQUEST_BODY_TIMEOUT_SECS` | 未设置 | 已弃用的总上传时限别名，保留原语义（5-300 秒），不是空闲超时。新 `MAX_DURATION` 变量优先；显式旧值 `30` 仍限制上传总时长 30 秒，升级时需迁移 |
-| `CC_SWITCH_ROUTER_PROXY_REQUEST_BODY_MAX_DURATION_SECS` | `300` | 上传硬时限，范围 5-3600 秒；优先于旧变量，两者均未设置时为 300 秒；持续进度也不能延长 |
-| `CC_SWITCH_ROUTER_PROXY_REQUEST_BODY_FIRST_BYTE_TIMEOUT_SECS` | `30` | 等待首个非空请求体数据的超时，范围 5-300 秒 |
-| `CC_SWITCH_ROUTER_PROXY_REQUEST_BODY_IDLE_TIMEOUT_SECS` | `30` | 非空上传数据之间的空闲超时，范围 5-300 秒；持续有进度的长会话上传可超过 30 秒。空帧和 trailers 不续期 |
-| `CC_SWITCH_ROUTER_PROXY_REQUEST_MEMORY_BUDGET_MB` | `256` | 所有代理入口共享的内存准入预算，范围 16-65536 MiB，覆盖缓冲容量、扩容复制、解压和 JSON 工作区；预算不足快速返回 503，不等待内存、不切账号；不是进程 RSS 上限 |
-| `CC_SWITCH_ROUTER_PROXY_RESPONSE_HEADER_TIMEOUT_SECS` | `120` | 上游响应头等待超时，范围 5-600 秒 |
-| `CC_SWITCH_ROUTER_PROXY_STREAM_FIRST_EVENT_TIMEOUT_SECS` | `120` | Share 流首个协议业务事件超时，范围 5-600 秒；SSE 注释与 keepalive 不会续期 |
-| `CC_SWITCH_ROUTER_PROXY_STREAM_IDLE_TIMEOUT_SECS` | `900` | Share 流后续协议业务事件空闲超时，范围 30-3600 秒；SSE 注释与 keepalive 不会续期 |
-| `CC_SWITCH_ROUTER_PROXY_DOWNSTREAM_STALL_TIMEOUT_SECS` | `120` | 下游停止消费有界响应缓冲区时的终止超时，范围 5-600 秒 |
-| `CC_SWITCH_ROUTER_PROXY_MAX_REQUEST_LIFETIME_SECS` | `7200` | Share 请求绝对生存时长，范围 60-86400 秒，必须大于所有阶段超时 |
-| `CC_SWITCH_ROUTER_PROXY_REQUEST_BODY_LIMIT_MB` | `10` | 普通 API（`/v1/responses`、`/v1/messages` 等）请求体上限，范围 1-64 MB；超限在占用 Share 并发前返回 413。检查压缩体时 wire/decoded 大小均受此限制；内存还包括 JSON 工作区等，受共享预算约束。该值随转发请求声明给 Client（`x-cc-switch-ingress-body-limit`），Client 取 `min(本地上限, 声明值)` |
-| `CC_SWITCH_ROUTER_PROXY_MEDIA_REQUEST_BODY_LIMIT_MB` | `32` | `/v1/videos/generations` 请求体上限，范围 1-256 MB，且不得小于普通 API 上限。同样随请求声明给 Client，取 `min(本地上限, 声明值)`。超过约 100 MB 时通常先被边缘代理（如 Cloudflare）拦下；上传仍受空闲超时和 `MAX_DURATION` 硬时限约束 |
-| `CC_SWITCH_ROUTER_PROXY_IMAGE_REQUEST_BODY_LIMIT_MB` | `48` | `/v1/images/generations` 与 `/v1/images/edits` 请求体上限（含内联 base64 附件），范围 1-256 MB，且不得小于普通 API 上限。同样随请求声明给 Client，取 `min(本地上限, 声明值)`。注意 multipart 形式的 `/v1/images/edits` 另受 Client 内容层限制（单张 20 MiB、合计 32 MiB、最多 16 张，超限返回 400），该值调到 32 MB 以上不会放宽这条路径 |
-| `CC_SWITCH_ROUTER_OWNER_EMAIL` | `router@{TUNNEL_DOMAIN}` | Client Market 默认选中的官方 Host Provider 邮箱 |
-| `CC_SWITCH_ROUTER_USE_LOCALHOST` | `false` | 为 `false` 时 tunnel URL 使用 `https://` |
-| `CC_SWITCH_ROUTER_LEASE_TTL_SECS` | `60` | Tunnel lease 有效期(秒);已连接 client 使用签名续期 API 原连接续期,不按该周期重建 SSH |
-| `CC_SWITCH_ROUTER_DATA_DIR` | `$HOME/.cc-switch-router` | Router 自有本地文件目录,用于保存图片结果等应用文件 |
-| `CC_SWITCH_ROUTER_DB_MODE` | `local` | 业务数据库模式:`local` 或 `turso` |
-| `CC_SWITCH_ROUTER_DB_PATH` | `$HOME/.cc-switch-router/cc-switch-router.db` | local 模式的 libSQL 文件,或 turso 模式的 Embedded Replica 文件 |
-| `CC_SWITCH_ROUTER_TURSO_URL` | 空 | turso 模式必填的 `libsql://` 或 `https://` 数据库 URL;不得携带凭据、query 或 fragment |
-| `CC_SWITCH_ROUTER_TURSO_AUTH_TOKEN` | 空 | turso 模式必填的数据库 Token;Settings API 只返回是否已配置,不返回明文 |
-| `CC_SWITCH_ROUTER_DB_SYNC_INTERVAL_SECS` | `60` | Embedded Replica 拉取 Turso 已提交 frame 的周期,范围 1-3600 秒 |
-| `CC_SWITCH_ROUTER_METRICS_DB_PATH` | `$HOME/.cc-switch-router/cc-switch-router-metrics.db` | 独立本地 metrics 数据库;不会同步到 Turso |
-| `CC_SWITCH_ROUTER_METRICS_ENABLED` | `true` | 是否采集 Host、Router、Client 和 LLM metrics；修改后需重启 |
-| `CC_SWITCH_ROUTER_METRICS_RETENTION_DAYS` | `7` | metrics 采样历史保留天数；事故历史使用独立配置 |
-| `CC_SWITCH_ROUTER_METRICS_SAMPLE_INTERVAL_SECS` | `5` | metrics 采样与条件判断间隔；修改后需重启 |
-| `CC_SWITCH_ROUTER_CLOCK_MONITOR_ENABLED` | `true` | 是否用 HTTPS Date 仲裁持续观测 Router 主机时钟；只观测和告警,不会修改系统时间 |
-| `CC_SWITCH_ROUTER_CLOCK_PROBE_INTERVAL_SECS` | `60` | 时钟健康探测间隔,范围 15-3600 秒 |
-| `CC_SWITCH_ROUTER_CLOCK_PROBE_TIMEOUT_SECS` | `4` | 每个 HTTPS 时间源的完整请求超时,范围 1-15 秒 |
-| `CC_SWITCH_ROUTER_CLOCK_SOURCES` | Cloudflare、Apple、AWS 三路 HTTPS URL | 逗号分隔的 3-5 个不同 HTTPS host；至少两路相符才形成可信偏差样本 |
-| `CC_SWITCH_ROUTER_ALERTING_ENABLED` | `true` | 是否为新事故流转创建 IM 投递；事故本身始终持久化，可在 Settings 热更新 |
-| `CC_SWITCH_ROUTER_ALERT_REPEAT_INTERVAL_SECS` | `21600` | 未确认 critical 事故的首次提醒间隔；后续指数退避至最长 24 小时，范围 60 秒至 7 天。warning 只记录首次与恢复，不周期提醒 |
-| `CC_SWITCH_ROUTER_ALERT_HISTORY_RETENTION_DAYS` | `90` | 已恢复事故、流转、投递尝试、渠道测试和已完成 Client 信号的保留天数 |
-| `CC_SWITCH_ROUTER_ALERT_TELEGRAM_ENABLED` | `false` | 启用 Telegram Bot 告警；同时要求 Bot Token 和 Chat ID |
-| `CC_SWITCH_ROUTER_ALERT_TELEGRAM_BOT_TOKEN` | 空 | `@BotFather` 签发的 Token；管理员可在 Settings 中查看明文 |
-| `CC_SWITCH_ROUTER_ALERT_TELEGRAM_CHAT_ID` | 空 | Telegram 私聊、群组、超级群组或频道 ID |
-| `CC_SWITCH_ROUTER_ALERT_TELEGRAM_TOPIC_ID` | 空 | 论坛模式超级群组的可选 `message_thread_id` |
-| `CC_SWITCH_ROUTER_ALERT_TELEGRAM_MIN_SEVERITY` | `warning` | Telegram 最低投递级别：`info`、`warning` 或 `critical` |
-| `CC_SWITCH_ROUTER_ALERT_BARK_ENABLED` | `false` | 启用独立的运维 Bark 告警渠道；要求 Server URL 与 Device Key |
-| `CC_SWITCH_ROUTER_ALERT_BARK_SERVER_URL` | `https://api.day.app` | 运维告警使用的 Bark Server；远端只允许 HTTPS |
-| `CC_SWITCH_ROUTER_ALERT_BARK_DEVICE_KEY` | 空 | 运维 Bark 设备的 Device Key；管理员可在 Settings 中查看明文 |
-| `CC_SWITCH_ROUTER_ALERT_BARK_MIN_SEVERITY` | `warning` | Bark 最低投递级别：`info`、`warning` 或 `critical` |
-| `CC_SWITCH_ROUTER_CLEANUP_INTERVAL_SECS` | `300` | 清理任务执行间隔(秒) |
-| `CC_SWITCH_ROUTER_LEASE_RETENTION_SECS` | `86400` | 过期 lease 保留时长(秒) |
-| `CC_SWITCH_ROUTER_REQUEST_LOG_RETENTION_DAYS` | `30` | Share 请求记录和图片请求历史保留天数,范围 1-365;不影响累计 Token 用量 |
-| `CC_SWITCH_ROUTER_SERVER_LOG_INGEST_ENABLED` | `true` | 是否接收 Server 结构化审计日志；修改后需重启 |
-| `CC_SWITCH_ROUTER_SERVER_LOG_DATA_DIR` | `$CC_SWITCH_ROUTER_DATA_DIR/server-logs` | Server 日志 JSONL、gzip 段、cursor 与可重建 manifest 目录；修改后需重启 |
-| `CC_SWITCH_ROUTER_SERVER_LOG_RETENTION_DAYS` | `7` | Server 日志文件保留天数，范围 1-90；修改后需重启 |
-| `CC_SWITCH_ROUTER_SERVER_LOG_MAX_TOTAL_MIB` | `1024` | Server 日志文件总容量上限 MiB，至少保留逻辑上最新的已接收事件文件；修改后需重启 |
-| `CC_SWITCH_ROUTER_SERVER_LOG_PUBLIC_ENABLED` | `true` | 是否允许匿名查看最近 5 分钟的脱敏公开投影；可在 Settings 热更新 |
-| `CC_SWITCH_ROUTER_CLIENT_STALE_SECS` | `3600` | client 超过该时间未心跳时标记离线,并清理其 share、lease 与内存路由 |
-| `CC_SWITCH_ROUTER_CLIENT_INSTALLATION_RETENTION_SECS` | `21600` | 离线 client 的 installation 记录保留时长,超时后删除;必须 >= `CLIENT_STALE_SECS` |
-| `CC_SWITCH_ROUTER_CLIENT_SERVER_RELEASE` | `latest` | 新下载的 `install-client.sh` 使用的 GitHub Release；可热更新为 `latest` 或已存在且双架构 binary/checksum 完整的 7 位 Commit Release |
-| `CC_SWITCH_ROUTER_REGISTRATION_SOURCE_RATE_PER_MINUTE` | `60` | 单可信来源每分钟持续注册尝试速率 |
-| `CC_SWITCH_ROUTER_REGISTRATION_SOURCE_BURST` | `20` | 单可信来源允许的短时注册尝试突发量 |
-| `CC_SWITCH_ROUTER_REGISTRATION_GLOBAL_RATE_PER_MINUTE` | `600` | Router 全局每分钟持续注册尝试速率 |
-| `CC_SWITCH_ROUTER_REGISTRATION_GLOBAL_BURST` | `200` | Router 全局允许的短时注册尝试突发量 |
-| `CC_SWITCH_ROUTER_REGISTRATION_KEY_RATE_PER_MINUTE` | `10` | 单公钥每分钟持续注册尝试速率 |
-| `CC_SWITCH_ROUTER_REGISTRATION_KEY_BURST` | `3` | 单公钥允许的短时注册尝试突发量 |
-| `CC_SWITCH_ROUTER_REGISTRATION_BUCKET_IDLE_SECS` | `600` | 来源/公钥尝试计数器的空闲释放时间(秒) |
-| `CC_SWITCH_ROUTER_REGISTRATION_MAX_SOURCE_BUCKETS` | `8192` | 内存中同时保留的来源尝试计数器上限 |
-| `CC_SWITCH_ROUTER_REGISTRATION_MAX_KEY_BUCKETS` | `16384` | 内存中同时保留的公钥尝试计数器上限 |
-| `CC_SWITCH_ROUTER_REGISTRATION_NEW_IDENTITY_SOURCE_10M_LIMIT` | `30` | 单来源 10 分钟内持久化每类新身份的额度 |
-| `CC_SWITCH_ROUTER_REGISTRATION_NEW_IDENTITY_SOURCE_HOURLY_LIMIT` | `100` | 单来源每小时持久化每类新身份的额度 |
-| `CC_SWITCH_ROUTER_REGISTRATION_NEW_IDENTITY_SOURCE_DAILY_LIMIT` | `300` | 单来源每日持久化每类新身份的额度 |
-| `CC_SWITCH_ROUTER_REGISTRATION_NEW_IDENTITY_GLOBAL_10M_LIMIT` | `300` | Router 全局 10 分钟内持久化每类新身份的额度 |
-| `CC_SWITCH_ROUTER_REGISTRATION_NEW_IDENTITY_GLOBAL_HOURLY_LIMIT` | `1000` | Router 全局每小时持久化每类新身份的额度 |
-| `CC_SWITCH_ROUTER_REGISTRATION_NEW_IDENTITY_GLOBAL_DAILY_LIMIT` | `5000` | Router 全局每日持久化每类新身份的额度 |
-| `CC_SWITCH_ROUTER_REGISTRATION_UNOWNED_INSTALLATION_WATERMARK` | `50000` | 未绑定 Owner 的 installation 记录达到该水位后暂停新身份准入 |
-| `CC_SWITCH_ROUTER_RESEND_API_KEY` | 空 | Resend API Key,用于验证码、Client 生命周期/聊天室邮件和 dashboard 用量读取;未配置时禁止发送聊天消息 |
-| `CC_SWITCH_ROUTER_RESEND_FROM` | 空 | 邮件发件人,可填裸邮箱或 `TokenSwitch <noreply@example.com>`;裸邮箱会自动显示为 `TokenSwitch <邮箱>` |
-| `CC_SWITCH_ROUTER_RESEND_FROM_NAME` | `TokenSwitch` | `CC_SWITCH_ROUTER_RESEND_FROM` 为裸邮箱时使用的发件人显示名 |
-| `CC_SWITCH_ROUTER_RESEND_REPLY_TO` | 空 | 验证码、Client 生命周期与聊天室邮件的 Reply-To |
-| `CC_SWITCH_ROUTER_RESEND_WEBHOOK_SECRET` | 空 | Resend 为 `/v1/webhooks/resend` 生成的签名密钥，只追踪最终投递，不重发已接收邮件 |
-| `CC_SWITCH_ROUTER_SERVICE_NOTICE_COOLDOWN_SECS` | `1800` | 同一市场服务的暂停提醒冷却时间，频繁变化合并摘要 |
-| `CC_SWITCH_ROUTER_SERVICE_NOTICE_PAUSE_DAILY_LIMIT` | `3` | 每用户、服务及渠道滚动 24 小时暂停提醒上限 |
-| `CC_SWITCH_ROUTER_SERVICE_NOTICE_USER_HOURLY_LIMIT` | `10` | 每用户、渠道跨服务提醒的滚动小时上限 |
-| `CC_SWITCH_ROUTER_SERVICE_NOTICE_EMAIL_DAILY_LIMIT` | `50` | 市场服务邮件滚动每日总预算，0 仅关闭服务邮件，不影响资金回执和登录 |
-| `CC_SWITCH_ROUTER_SERVICE_NOTICE_MAX_AGE_SECS` | `3600` | 不再向网关提交过期服务提醒；已被接受的邮件无法撤回 |
-| `CC_SWITCH_ROUTER_CLIENT_EMAIL_NOTIFICATIONS_ENABLED` | `true` | Client 注册/离线邮件总开关;通知仅发送至对应 Client 当前已验证的 Owner 邮箱 |
-| `CC_SWITCH_ROUTER_CLIENT_OFFLINE_ALERT_SECS` | `180` | 连续缺少可信签名心跳多久后确认离线;安全下限为 180 秒 |
-| `CC_SWITCH_ROUTER_CLIENT_RECOVERY_STABLE_SECS` | `120` | 离线 Client 心跳持续稳定多久后才结束原离线 episode；不会启动或重启进程 |
-| `CC_SWITCH_ROUTER_CLIENT_ALERT_COOLDOWN_SECS` | `1800` | 同一 Client 两次离线通知的最短间隔 |
-| `CC_SWITCH_ROUTER_CLIENT_ALERT_BATCH_WINDOW_SECS` | `60` | 同一收件人的离线事件合并窗口;可信注册固定使用 5 秒 debounce |
-| `CC_SWITCH_ROUTER_CLIENT_ALERT_STORM_WINDOW_SECS` | `300` | 注册或离线通知风暴检测窗口 |
-| `CC_SWITCH_ROUTER_CLIENT_ALERT_STORM_MIN_CLIENTS` | `5` | 进入 incident digest 的绝对 Client 数阈值 |
-| `CC_SWITCH_ROUTER_CLIENT_ALERT_STORM_PERCENT` | `20` | 进入 incident digest 的受监控 Client 百分比阈值 |
-| `CC_SWITCH_ROUTER_CLIENT_ALERT_STORM_REMINDER_SECS` | `1800` | 同一 incident digest 的最短更新间隔 |
-| `CC_SWITCH_ROUTER_CLIENT_ALERT_RECIPIENT_HOURLY_LIMIT` | `10` | Offline lane 单收件人每小时发送硬上限 |
-| `CC_SWITCH_ROUTER_CLIENT_ALERT_GLOBAL_HOURLY_LIMIT` | `50` | Offline lane 的 Router 全局每小时发送硬上限 |
-| `CC_SWITCH_ROUTER_CLIENT_ALERT_REGISTRATION_RECIPIENT_HOURLY_LIMIT` | `3` | Registration lane 单收件人每小时发送硬上限 |
-| `CC_SWITCH_ROUTER_CLIENT_ALERT_REGISTRATION_GLOBAL_HOURLY_LIMIT` | `10` | Registration lane 的 Router 全局每小时发送硬上限 |
-| `CC_SWITCH_ROUTER_TELEGRAM_BOT_ENABLED` | `false` | 用户通知 Telegram Bot 总开关;关闭时账户页只能选择邮件 |
-| `CC_SWITCH_ROUTER_TELEGRAM_BOT_TOKEN` | 空 | 用户通知 Bot 的 `botfather` token;与运维告警渠道的 Telegram 配置相互独立 |
-| `CC_SWITCH_ROUTER_TELEGRAM_BOT_MODE` | `polling` | 接收 `/start` 的方式:`polling` 或 `webhook` |
-| `CC_SWITCH_ROUTER_TELEGRAM_WEBHOOK_SECRET` | 空 | webhook 模式下校验 `x-telegram-bot-api-secret-token` 的共享密钥;未设置时 webhook 不启用 |
-| `CC_SWITCH_ROUTER_TELEGRAM_BIND_TOKEN_TTL_SECS` | `900` | 绑定深链 token 有效期(秒) |
-| `CC_SWITCH_ROUTER_TELEGRAM_RECIPIENT_HOURLY_LIMIT` | `10` | 单用户每小时 Telegram 通知硬上限;与邮件额度互不占用 |
-| `CC_SWITCH_ROUTER_TELEGRAM_GLOBAL_HOURLY_LIMIT` | `50` | Router 全局每小时 Telegram 通知硬上限 |
-| `CC_SWITCH_ROUTER_BARK_ENABLED` | `false` | 用户 Bark 通知总开关；首次启用时 Router 自动创建凭据主密钥 |
-| `CC_SWITCH_ROUTER_BARK_SERVER_URL` | `https://api.day.app` | 用户 Push URL 必须属于此 Bark Server；远端只允许 HTTPS |
-| `CC_SWITCH_ROUTER_BARK_CREDENTIAL_MASTER_KEY` | 首次启用时自动生成 | 加密用户 Device Key 的独立 32 字节 hex/base64 密钥；由 Router 管理，修改后需重启 |
-| `CC_SWITCH_ROUTER_BARK_CREDENTIAL_KEY_VERSION` | `1` | Bark 密文密钥版本；修改后需重启并要求用户重新绑定 |
-| `CC_SWITCH_ROUTER_BARK_RECIPIENT_HOURLY_LIMIT` | `10` | 单用户每小时 Bark 通知硬上限 |
-| `CC_SWITCH_ROUTER_BARK_GLOBAL_HOURLY_LIMIT` | `50` | Router 全局每小时 Bark 通知硬上限 |
-| `CC_SWITCH_ROUTER_AUTH_CODE_TTL_SECS` | `300` | 邮件验证码有效期(秒) |
-| `CC_SWITCH_ROUTER_AUTH_CODE_COOLDOWN_SECS` | `60` | 同邮箱 / 设备发验证码冷却(秒) |
-| `CC_SWITCH_ROUTER_AUTH_SESSION_TTL_SECS` | `1800` | Access token 有效期(秒) |
-| `CC_SWITCH_ROUTER_AUTH_REFRESH_TTL_SECS` | `2592000` | Refresh token 有效期(秒) |
-| `CC_SWITCH_ROUTER_AUTH_MAX_VERIFY_ATTEMPTS` | `5` | 单挑战最大输错次数 |
-| `CC_SWITCH_ROUTER_AUTH_EMAIL_HOURLY_LIMIT` | `30` | 单邮箱每小时最大发送次数 |
-| `CC_SWITCH_ROUTER_AUTH_IP_HOURLY_LIMIT` | `20` | 单 IP 每小时最大发送次数 |
-| `CC_SWITCH_ROUTER_AUTH_SOURCE_HOURLY_LIMIT` | `10` | 单认证来源每小时最大发送次数 |
-| `CC_SWITCH_ROUTER_FREE_SHARE_IP_PARALLEL_LIMIT` | `1` | 所有 `free_access = 1` 的公开免费 Share 共用的单真实用户 IP 并发上限；v1 `forSale=Free` 只在 migration 20 的持久化迁移边界识别，不属于 active contract；设为 `0` 可关闭 |
-| `CC_SWITCH_ROUTER_MARKET_USD_CNY_RATE` | `7` | 仅作为外部汇率首次获取失败时的历史展示回退值；不用于开具新人民币账单，也不再通过 Settings 修改。Router 每 15 分钟从 `https://api.exchangerate.fun/latest` 获取 USD/CNY，验证并持久化最新可信值 |
-| `CC_SWITCH_ROUTER_MARKET_PROVIDER_RECOMMENDATION_MODE` | `shadow` | Market Provider 推荐发布开关：`off` 保留旧顺序，`shadow` 只评估位移，`on` 才将排名用于默认推荐；可在 Settings 热更新，用户主动排序不受影响 |
-| `CC_SWITCH_ROUTER_MARKET_PAYMENT_MASTER_KEYS` | 空 | 平台钱包支付渠道凭据的版本化主密钥环，格式 `2:<key>,1:<key>`；新密钥用最高版本加密，轮换后由 Owner 调用 `POST /v1/admin/market-payment-channels/rewrap` 重新加密。修改后需重启 |
-| `CC_SWITCH_ROUTER_MARKET_PAYMENT_MASTER_KEY` | 自动托管 | 未配置密钥环时作为版本 1 主密钥；两者都未配置时，仅在库中还没有支付凭据时于数据目录生成 `market-payment-master-key`。已有支付凭据而主密钥缺失时 Router 拒绝启动，不会静默生成新密钥 |
-| `CC_SWITCH_ROUTER_MARKET_SUSPENDED_TERMINATE_DAYS` | `7` | 平台钱包合同因余额不足暂停后进入清理终止的天数（1–90）；第 5 天（或终止前一天，取较早者）提醒买家。因财务冻结暂停的合同不计时 |
+| `TOKENSWITCH_ROUTER_API_ADDR` | `0.0.0.0:80` | HTTP 监听地址 |
+| `TOKENSWITCH_ROUTER_HTTP_MAX_CONNECTIONS` | `8192` | HTTP 入站 TCP 连接总上限，范围 1–65536。实际配额最多为进程 FD 软上限的一半，覆盖活跃、空闲及已升级协议的连接 |
+| `TOKENSWITCH_ROUTER_SSH_ADDR` | `0.0.0.0:2222` | SSH 监听地址 |
+| `TOKENSWITCH_ROUTER_TUNNEL_DOMAIN` | `0.0.0.0:8787` | 公共 tunnel 域名；统一模型入口固定使用其中的保留标签 `api` |
+| `TOKENSWITCH_ROUTER_SSH_PUBLIC_ADDR` | `{TUNNEL_DOMAIN}:{SSH_PORT}` | 下发给客户端的 SSH 地址(Cloudflare 代理时填源站 IP:端口) |
+| `TOKENSWITCH_ROUTER_SSH_INACTIVITY_TIMEOUT_SECS` | `300` | 入站 SSH 无流量超时，范围 30-3600 秒；必须覆盖完整 keepalive 失败窗口 |
+| `TOKENSWITCH_ROUTER_SSH_KEEPALIVE_INTERVAL_SECS` | `30` | 入站 SSH 无流量时的 keepalive 周期，范围 5-300 秒 |
+| `TOKENSWITCH_ROUTER_SSH_KEEPALIVE_MAX` | `3` | 未响应 keepalive 上限，范围 1-10 |
+| `TOKENSWITCH_ROUTER_SSH_CHANNEL_OPEN_TIMEOUT_SECS` | `15` | 等待 client 确认 forwarded TCP 通道的超时，范围 1-120 秒 |
+| `TOKENSWITCH_ROUTER_SSH_BRIDGE_WRITE_STALL_TIMEOUT_SECS` | `300` | 有待写数据但无写入进展时关闭 bridge，范围 30-3600 秒；双向纯空闲不触发 |
+| `TOKENSWITCH_ROUTER_SSH_BRIDGE_HALF_CLOSE_IDLE_TIMEOUT_SECS` | `300` | 单向 EOF 后剩余方向无进展的超时，范围 30-3600 秒 |
+| `TOKENSWITCH_ROUTER_SSH_MAX_FORWARD_CONNECTIONS` | `2048` | 全局等待通道建立与活动 bridge 的 forwarded TCP 连接总上限，范围 1-65536 |
+| `TOKENSWITCH_ROUTER_SSH_MAX_FORWARD_CONNECTIONS_PER_TUNNEL` | `256` | 单 SSH 隧道等待通道建立与活动 bridge 的连接总上限，范围 1-4096 且不得超过全局上限 |
+| `TOKENSWITCH_ROUTER_PROXY_REQUEST_BODY_TIMEOUT_SECS` | 未设置 | 已弃用的总上传时限别名，保留原语义（5-300 秒），不是空闲超时。新 `MAX_DURATION` 变量优先；显式旧值 `30` 仍限制上传总时长 30 秒，升级时需迁移 |
+| `TOKENSWITCH_ROUTER_PROXY_REQUEST_BODY_MAX_DURATION_SECS` | `300` | 上传硬时限，范围 5-3600 秒；优先于旧变量，两者均未设置时为 300 秒；持续进度也不能延长 |
+| `TOKENSWITCH_ROUTER_PROXY_REQUEST_BODY_FIRST_BYTE_TIMEOUT_SECS` | `30` | 等待首个非空请求体数据的超时，范围 5-300 秒 |
+| `TOKENSWITCH_ROUTER_PROXY_REQUEST_BODY_IDLE_TIMEOUT_SECS` | `30` | 非空上传数据之间的空闲超时，范围 5-300 秒；持续有进度的长会话上传可超过 30 秒。空帧和 trailers 不续期 |
+| `TOKENSWITCH_ROUTER_PROXY_REQUEST_MEMORY_BUDGET_MB` | `256` | 所有代理入口共享的内存准入预算，范围 16-65536 MiB，覆盖缓冲容量、扩容复制、解压和 JSON 工作区；预算不足快速返回 503，不等待内存、不切账号；不是进程 RSS 上限 |
+| `TOKENSWITCH_ROUTER_PROXY_RESPONSE_HEADER_TIMEOUT_SECS` | `120` | 上游响应头等待超时，范围 5-600 秒 |
+| `TOKENSWITCH_ROUTER_PROXY_STREAM_FIRST_EVENT_TIMEOUT_SECS` | `120` | Share 流首个协议业务事件超时，范围 5-600 秒；SSE 注释与 keepalive 不会续期 |
+| `TOKENSWITCH_ROUTER_PROXY_STREAM_IDLE_TIMEOUT_SECS` | `900` | Share 流后续协议业务事件空闲超时，范围 30-3600 秒；SSE 注释与 keepalive 不会续期 |
+| `TOKENSWITCH_ROUTER_PROXY_DOWNSTREAM_STALL_TIMEOUT_SECS` | `120` | 下游停止消费有界响应缓冲区时的终止超时，范围 5-600 秒 |
+| `TOKENSWITCH_ROUTER_PROXY_MAX_REQUEST_LIFETIME_SECS` | `7200` | Share 请求绝对生存时长，范围 60-86400 秒，必须大于所有阶段超时 |
+| `TOKENSWITCH_ROUTER_PROXY_REQUEST_BODY_LIMIT_MB` | `10` | 普通 API（`/v1/responses`、`/v1/messages` 等）请求体上限，范围 1-64 MB；超限在占用 Share 并发前返回 413。检查压缩体时 wire/decoded 大小均受此限制；内存还包括 JSON 工作区等，受共享预算约束。该值随转发请求声明给 Client（`x-tokenswitch-ingress-body-limit`），Client 取 `min(本地上限, 声明值)` |
+| `TOKENSWITCH_ROUTER_PROXY_MEDIA_REQUEST_BODY_LIMIT_MB` | `32` | `/v1/videos/generations` 请求体上限，范围 1-256 MB，且不得小于普通 API 上限。同样随请求声明给 Client，取 `min(本地上限, 声明值)`。超过约 100 MB 时通常先被边缘代理（如 Cloudflare）拦下；上传仍受空闲超时和 `MAX_DURATION` 硬时限约束 |
+| `TOKENSWITCH_ROUTER_PROXY_IMAGE_REQUEST_BODY_LIMIT_MB` | `48` | `/v1/images/generations` 与 `/v1/images/edits` 请求体上限（含内联 base64 附件），范围 1-256 MB，且不得小于普通 API 上限。同样随请求声明给 Client，取 `min(本地上限, 声明值)`。注意 multipart 形式的 `/v1/images/edits` 另受 Client 内容层限制（单张 20 MiB、合计 32 MiB、最多 16 张，超限返回 400），该值调到 32 MB 以上不会放宽这条路径 |
+| `TOKENSWITCH_ROUTER_OWNER_EMAIL` | `router@{TUNNEL_DOMAIN}` | Client Market 默认选中的官方 Host Provider 邮箱 |
+| `TOKENSWITCH_ROUTER_USE_LOCALHOST` | `false` | 为 `false` 时 tunnel URL 使用 `https://` |
+| `TOKENSWITCH_ROUTER_LEASE_TTL_SECS` | `60` | Tunnel lease 有效期(秒);已连接 client 使用签名续期 API 原连接续期,不按该周期重建 SSH |
+| `TOKENSWITCH_ROUTER_DATA_DIR` | `$HOME/.tokenswitch-router` | Router 自有本地文件目录,用于保存图片结果等应用文件 |
+| `TOKENSWITCH_ROUTER_DB_MODE` | `local` | 业务数据库模式:`local` 或 `turso` |
+| `TOKENSWITCH_ROUTER_DB_PATH` | `$HOME/.tokenswitch-router/tokenswitch-router.db` | local 模式的 libSQL 文件,或 turso 模式的 Embedded Replica 文件 |
+| `TOKENSWITCH_ROUTER_TURSO_URL` | 空 | turso 模式必填的 `libsql://` 或 `https://` 数据库 URL;不得携带凭据、query 或 fragment |
+| `TOKENSWITCH_ROUTER_TURSO_AUTH_TOKEN` | 空 | turso 模式必填的数据库 Token;Settings API 只返回是否已配置,不返回明文 |
+| `TOKENSWITCH_ROUTER_DB_SYNC_INTERVAL_SECS` | `60` | Embedded Replica 拉取 Turso 已提交 frame 的周期,范围 1-3600 秒 |
+| `TOKENSWITCH_ROUTER_METRICS_DB_PATH` | `$HOME/.tokenswitch-router/tokenswitch-router-metrics.db` | 独立本地 metrics 数据库;不会同步到 Turso |
+| `TOKENSWITCH_ROUTER_METRICS_ENABLED` | `true` | 是否采集 Host、Router、Client 和 LLM metrics；修改后需重启 |
+| `TOKENSWITCH_ROUTER_METRICS_RETENTION_DAYS` | `7` | metrics 采样历史保留天数；事故历史使用独立配置 |
+| `TOKENSWITCH_ROUTER_METRICS_SAMPLE_INTERVAL_SECS` | `5` | metrics 采样与条件判断间隔；修改后需重启 |
+| `TOKENSWITCH_ROUTER_CLOCK_MONITOR_ENABLED` | `true` | 是否用 HTTPS Date 仲裁持续观测 Router 主机时钟；只观测和告警,不会修改系统时间 |
+| `TOKENSWITCH_ROUTER_CLOCK_PROBE_INTERVAL_SECS` | `60` | 时钟健康探测间隔,范围 15-3600 秒 |
+| `TOKENSWITCH_ROUTER_CLOCK_PROBE_TIMEOUT_SECS` | `4` | 每个 HTTPS 时间源的完整请求超时,范围 1-15 秒 |
+| `TOKENSWITCH_ROUTER_CLOCK_SOURCES` | Cloudflare、Apple、AWS 三路 HTTPS URL | 逗号分隔的 3-5 个不同 HTTPS host；至少两路相符才形成可信偏差样本 |
+| `TOKENSWITCH_ROUTER_ALERTING_ENABLED` | `true` | 是否为新事故流转创建 IM 投递；事故本身始终持久化，可在 Settings 热更新 |
+| `TOKENSWITCH_ROUTER_ALERT_REPEAT_INTERVAL_SECS` | `21600` | 未确认 critical 事故的首次提醒间隔；后续指数退避至最长 24 小时，范围 60 秒至 7 天。warning 只记录首次与恢复，不周期提醒 |
+| `TOKENSWITCH_ROUTER_ALERT_HISTORY_RETENTION_DAYS` | `90` | 已恢复事故、流转、投递尝试、渠道测试和已完成 Client 信号的保留天数 |
+| `TOKENSWITCH_ROUTER_ALERT_TELEGRAM_ENABLED` | `false` | 启用 Telegram Bot 告警；同时要求 Bot Token 和 Chat ID |
+| `TOKENSWITCH_ROUTER_ALERT_TELEGRAM_BOT_TOKEN` | 空 | `@BotFather` 签发的 Token；管理员可在 Settings 中查看明文 |
+| `TOKENSWITCH_ROUTER_ALERT_TELEGRAM_CHAT_ID` | 空 | Telegram 私聊、群组、超级群组或频道 ID |
+| `TOKENSWITCH_ROUTER_ALERT_TELEGRAM_TOPIC_ID` | 空 | 论坛模式超级群组的可选 `message_thread_id` |
+| `TOKENSWITCH_ROUTER_ALERT_TELEGRAM_MIN_SEVERITY` | `warning` | Telegram 最低投递级别：`info`、`warning` 或 `critical` |
+| `TOKENSWITCH_ROUTER_ALERT_BARK_ENABLED` | `false` | 启用独立的运维 Bark 告警渠道；要求 Server URL 与 Device Key |
+| `TOKENSWITCH_ROUTER_ALERT_BARK_SERVER_URL` | `https://api.day.app` | 运维告警使用的 Bark Server；远端只允许 HTTPS |
+| `TOKENSWITCH_ROUTER_ALERT_BARK_DEVICE_KEY` | 空 | 运维 Bark 设备的 Device Key；管理员可在 Settings 中查看明文 |
+| `TOKENSWITCH_ROUTER_ALERT_BARK_MIN_SEVERITY` | `warning` | Bark 最低投递级别：`info`、`warning` 或 `critical` |
+| `TOKENSWITCH_ROUTER_CLEANUP_INTERVAL_SECS` | `300` | 清理任务执行间隔(秒) |
+| `TOKENSWITCH_ROUTER_LEASE_RETENTION_SECS` | `86400` | 过期 lease 保留时长(秒) |
+| `TOKENSWITCH_ROUTER_REQUEST_LOG_RETENTION_DAYS` | `30` | Share 请求记录和图片请求历史保留天数,范围 1-365;不影响累计 Token 用量 |
+| `TOKENSWITCH_ROUTER_SERVER_LOG_INGEST_ENABLED` | `true` | 是否接收 Server 结构化审计日志；修改后需重启 |
+| `TOKENSWITCH_ROUTER_SERVER_LOG_DATA_DIR` | `$TOKENSWITCH_ROUTER_DATA_DIR/server-logs` | Server 日志 JSONL、gzip 段、cursor 与可重建 manifest 目录；修改后需重启 |
+| `TOKENSWITCH_ROUTER_SERVER_LOG_RETENTION_DAYS` | `7` | Server 日志文件保留天数，范围 1-90；修改后需重启 |
+| `TOKENSWITCH_ROUTER_SERVER_LOG_MAX_TOTAL_MIB` | `1024` | Server 日志文件总容量上限 MiB，至少保留逻辑上最新的已接收事件文件；修改后需重启 |
+| `TOKENSWITCH_ROUTER_SERVER_LOG_PUBLIC_ENABLED` | `true` | 是否允许匿名查看最近 5 分钟的脱敏公开投影；可在 Settings 热更新 |
+| `TOKENSWITCH_ROUTER_CLIENT_STALE_SECS` | `3600` | client 超过该时间未心跳时标记离线,并清理其 share、lease 与内存路由 |
+| `TOKENSWITCH_ROUTER_CLIENT_INSTALLATION_RETENTION_SECS` | `21600` | 离线 client 的 installation 记录保留时长,超时后删除;必须 >= `CLIENT_STALE_SECS` |
+| `TOKENSWITCH_ROUTER_CLIENT_SERVER_RELEASE` | `latest` | 新下载的 `install-client.sh` 使用的 GitHub Release；可热更新为 `latest` 或已存在且双架构 binary/checksum 完整的 7 位 Commit Release |
+| `TOKENSWITCH_ROUTER_REGISTRATION_SOURCE_RATE_PER_MINUTE` | `60` | 单可信来源每分钟持续注册尝试速率 |
+| `TOKENSWITCH_ROUTER_REGISTRATION_SOURCE_BURST` | `20` | 单可信来源允许的短时注册尝试突发量 |
+| `TOKENSWITCH_ROUTER_REGISTRATION_GLOBAL_RATE_PER_MINUTE` | `600` | Router 全局每分钟持续注册尝试速率 |
+| `TOKENSWITCH_ROUTER_REGISTRATION_GLOBAL_BURST` | `200` | Router 全局允许的短时注册尝试突发量 |
+| `TOKENSWITCH_ROUTER_REGISTRATION_KEY_RATE_PER_MINUTE` | `10` | 单公钥每分钟持续注册尝试速率 |
+| `TOKENSWITCH_ROUTER_REGISTRATION_KEY_BURST` | `3` | 单公钥允许的短时注册尝试突发量 |
+| `TOKENSWITCH_ROUTER_REGISTRATION_BUCKET_IDLE_SECS` | `600` | 来源/公钥尝试计数器的空闲释放时间(秒) |
+| `TOKENSWITCH_ROUTER_REGISTRATION_MAX_SOURCE_BUCKETS` | `8192` | 内存中同时保留的来源尝试计数器上限 |
+| `TOKENSWITCH_ROUTER_REGISTRATION_MAX_KEY_BUCKETS` | `16384` | 内存中同时保留的公钥尝试计数器上限 |
+| `TOKENSWITCH_ROUTER_REGISTRATION_NEW_IDENTITY_SOURCE_10M_LIMIT` | `30` | 单来源 10 分钟内持久化每类新身份的额度 |
+| `TOKENSWITCH_ROUTER_REGISTRATION_NEW_IDENTITY_SOURCE_HOURLY_LIMIT` | `100` | 单来源每小时持久化每类新身份的额度 |
+| `TOKENSWITCH_ROUTER_REGISTRATION_NEW_IDENTITY_SOURCE_DAILY_LIMIT` | `300` | 单来源每日持久化每类新身份的额度 |
+| `TOKENSWITCH_ROUTER_REGISTRATION_NEW_IDENTITY_GLOBAL_10M_LIMIT` | `300` | Router 全局 10 分钟内持久化每类新身份的额度 |
+| `TOKENSWITCH_ROUTER_REGISTRATION_NEW_IDENTITY_GLOBAL_HOURLY_LIMIT` | `1000` | Router 全局每小时持久化每类新身份的额度 |
+| `TOKENSWITCH_ROUTER_REGISTRATION_NEW_IDENTITY_GLOBAL_DAILY_LIMIT` | `5000` | Router 全局每日持久化每类新身份的额度 |
+| `TOKENSWITCH_ROUTER_REGISTRATION_UNOWNED_INSTALLATION_WATERMARK` | `50000` | 未绑定 Owner 的 installation 记录达到该水位后暂停新身份准入 |
+| `TOKENSWITCH_ROUTER_RESEND_API_KEY` | 空 | Resend API Key,用于验证码、Client 生命周期/聊天室邮件和 dashboard 用量读取;未配置时禁止发送聊天消息 |
+| `TOKENSWITCH_ROUTER_RESEND_FROM` | 空 | 邮件发件人,可填裸邮箱或 `TokenSwitch <noreply@example.com>`;裸邮箱会自动显示为 `TokenSwitch <邮箱>` |
+| `TOKENSWITCH_ROUTER_RESEND_FROM_NAME` | `TokenSwitch` | `TOKENSWITCH_ROUTER_RESEND_FROM` 为裸邮箱时使用的发件人显示名 |
+| `TOKENSWITCH_ROUTER_RESEND_REPLY_TO` | 空 | 验证码、Client 生命周期与聊天室邮件的 Reply-To |
+| `TOKENSWITCH_ROUTER_RESEND_WEBHOOK_SECRET` | 空 | Resend 为 `/v1/webhooks/resend` 生成的签名密钥，只追踪最终投递，不重发已接收邮件 |
+| `TOKENSWITCH_ROUTER_SERVICE_NOTICE_COOLDOWN_SECS` | `1800` | 同一市场服务的暂停提醒冷却时间，频繁变化合并摘要 |
+| `TOKENSWITCH_ROUTER_SERVICE_NOTICE_PAUSE_DAILY_LIMIT` | `3` | 每用户、服务及渠道滚动 24 小时暂停提醒上限 |
+| `TOKENSWITCH_ROUTER_SERVICE_NOTICE_USER_HOURLY_LIMIT` | `10` | 每用户、渠道跨服务提醒的滚动小时上限 |
+| `TOKENSWITCH_ROUTER_SERVICE_NOTICE_EMAIL_DAILY_LIMIT` | `50` | 市场服务邮件滚动每日总预算，0 仅关闭服务邮件，不影响资金回执和登录 |
+| `TOKENSWITCH_ROUTER_SERVICE_NOTICE_MAX_AGE_SECS` | `3600` | 不再向网关提交过期服务提醒；已被接受的邮件无法撤回 |
+| `TOKENSWITCH_ROUTER_CLIENT_EMAIL_NOTIFICATIONS_ENABLED` | `true` | Client 注册/离线邮件总开关;通知仅发送至对应 Client 当前已验证的 Owner 邮箱 |
+| `TOKENSWITCH_ROUTER_CLIENT_OFFLINE_ALERT_SECS` | `180` | 连续缺少可信签名心跳多久后确认离线;安全下限为 180 秒 |
+| `TOKENSWITCH_ROUTER_CLIENT_RECOVERY_STABLE_SECS` | `120` | 离线 Client 心跳持续稳定多久后才结束原离线 episode；不会启动或重启进程 |
+| `TOKENSWITCH_ROUTER_CLIENT_ALERT_COOLDOWN_SECS` | `1800` | 同一 Client 两次离线通知的最短间隔 |
+| `TOKENSWITCH_ROUTER_CLIENT_ALERT_BATCH_WINDOW_SECS` | `60` | 同一收件人的离线事件合并窗口;可信注册固定使用 5 秒 debounce |
+| `TOKENSWITCH_ROUTER_CLIENT_ALERT_STORM_WINDOW_SECS` | `300` | 注册或离线通知风暴检测窗口 |
+| `TOKENSWITCH_ROUTER_CLIENT_ALERT_STORM_MIN_CLIENTS` | `5` | 进入 incident digest 的绝对 Client 数阈值 |
+| `TOKENSWITCH_ROUTER_CLIENT_ALERT_STORM_PERCENT` | `20` | 进入 incident digest 的受监控 Client 百分比阈值 |
+| `TOKENSWITCH_ROUTER_CLIENT_ALERT_STORM_REMINDER_SECS` | `1800` | 同一 incident digest 的最短更新间隔 |
+| `TOKENSWITCH_ROUTER_CLIENT_ALERT_RECIPIENT_HOURLY_LIMIT` | `10` | Offline lane 单收件人每小时发送硬上限 |
+| `TOKENSWITCH_ROUTER_CLIENT_ALERT_GLOBAL_HOURLY_LIMIT` | `50` | Offline lane 的 Router 全局每小时发送硬上限 |
+| `TOKENSWITCH_ROUTER_CLIENT_ALERT_REGISTRATION_RECIPIENT_HOURLY_LIMIT` | `3` | Registration lane 单收件人每小时发送硬上限 |
+| `TOKENSWITCH_ROUTER_CLIENT_ALERT_REGISTRATION_GLOBAL_HOURLY_LIMIT` | `10` | Registration lane 的 Router 全局每小时发送硬上限 |
+| `TOKENSWITCH_ROUTER_TELEGRAM_BOT_ENABLED` | `false` | 用户通知 Telegram Bot 总开关;关闭时账户页只能选择邮件 |
+| `TOKENSWITCH_ROUTER_TELEGRAM_BOT_TOKEN` | 空 | 用户通知 Bot 的 `botfather` token;与运维告警渠道的 Telegram 配置相互独立 |
+| `TOKENSWITCH_ROUTER_TELEGRAM_BOT_MODE` | `polling` | 接收 `/start` 的方式:`polling` 或 `webhook` |
+| `TOKENSWITCH_ROUTER_TELEGRAM_WEBHOOK_SECRET` | 空 | webhook 模式下校验 `x-telegram-bot-api-secret-token` 的共享密钥;未设置时 webhook 不启用 |
+| `TOKENSWITCH_ROUTER_TELEGRAM_BIND_TOKEN_TTL_SECS` | `900` | 绑定深链 token 有效期(秒) |
+| `TOKENSWITCH_ROUTER_TELEGRAM_RECIPIENT_HOURLY_LIMIT` | `10` | 单用户每小时 Telegram 通知硬上限;与邮件额度互不占用 |
+| `TOKENSWITCH_ROUTER_TELEGRAM_GLOBAL_HOURLY_LIMIT` | `50` | Router 全局每小时 Telegram 通知硬上限 |
+| `TOKENSWITCH_ROUTER_BARK_ENABLED` | `false` | 用户 Bark 通知总开关；首次启用时 Router 自动创建凭据主密钥 |
+| `TOKENSWITCH_ROUTER_BARK_SERVER_URL` | `https://api.day.app` | 用户 Push URL 必须属于此 Bark Server；远端只允许 HTTPS |
+| `TOKENSWITCH_ROUTER_BARK_CREDENTIAL_MASTER_KEY` | 首次启用时自动生成 | 加密用户 Device Key 的独立 32 字节 hex/base64 密钥；由 Router 管理，修改后需重启 |
+| `TOKENSWITCH_ROUTER_BARK_CREDENTIAL_KEY_VERSION` | `1` | Bark 密文密钥版本；修改后需重启并要求用户重新绑定 |
+| `TOKENSWITCH_ROUTER_BARK_RECIPIENT_HOURLY_LIMIT` | `10` | 单用户每小时 Bark 通知硬上限 |
+| `TOKENSWITCH_ROUTER_BARK_GLOBAL_HOURLY_LIMIT` | `50` | Router 全局每小时 Bark 通知硬上限 |
+| `TOKENSWITCH_ROUTER_AUTH_CODE_TTL_SECS` | `300` | 邮件验证码有效期(秒) |
+| `TOKENSWITCH_ROUTER_AUTH_CODE_COOLDOWN_SECS` | `60` | 同邮箱 / 设备发验证码冷却(秒) |
+| `TOKENSWITCH_ROUTER_AUTH_SESSION_TTL_SECS` | `1800` | Access token 有效期(秒) |
+| `TOKENSWITCH_ROUTER_AUTH_REFRESH_TTL_SECS` | `2592000` | Refresh token 有效期(秒) |
+| `TOKENSWITCH_ROUTER_AUTH_MAX_VERIFY_ATTEMPTS` | `5` | 单挑战最大输错次数 |
+| `TOKENSWITCH_ROUTER_AUTH_EMAIL_HOURLY_LIMIT` | `30` | 单邮箱每小时最大发送次数 |
+| `TOKENSWITCH_ROUTER_AUTH_IP_HOURLY_LIMIT` | `20` | 单 IP 每小时最大发送次数 |
+| `TOKENSWITCH_ROUTER_AUTH_SOURCE_HOURLY_LIMIT` | `10` | 单认证来源每小时最大发送次数 |
+| `TOKENSWITCH_ROUTER_FREE_SHARE_IP_PARALLEL_LIMIT` | `1` | 所有 `free_access = 1` 的公开免费 Share 共用的单真实用户 IP 并发上限；v1 `forSale=Free` 只在 migration 20 的持久化迁移边界识别，不属于 active contract；设为 `0` 可关闭 |
+| `TOKENSWITCH_ROUTER_MARKET_USD_CNY_RATE` | `7` | 仅作为外部汇率首次获取失败时的历史展示回退值；不用于开具新人民币账单，也不再通过 Settings 修改。Router 每 15 分钟从 `https://api.exchangerate.fun/latest` 获取 USD/CNY，验证并持久化最新可信值 |
+| `TOKENSWITCH_ROUTER_MARKET_PROVIDER_RECOMMENDATION_MODE` | `shadow` | Market Provider 推荐发布开关：`off` 保留旧顺序，`shadow` 只评估位移，`on` 才将排名用于默认推荐；可在 Settings 热更新，用户主动排序不受影响 |
+| `TOKENSWITCH_ROUTER_MARKET_PAYMENT_MASTER_KEYS` | 空 | 平台钱包支付渠道凭据的版本化主密钥环，格式 `2:<key>,1:<key>`；新密钥用最高版本加密，轮换后由 Owner 调用 `POST /v1/admin/market-payment-channels/rewrap` 重新加密。修改后需重启 |
+| `TOKENSWITCH_ROUTER_MARKET_PAYMENT_MASTER_KEY` | 自动托管 | 未配置密钥环时作为版本 1 主密钥；两者都未配置时，仅在库中还没有支付凭据时于数据目录生成 `market-payment-master-key`。已有支付凭据而主密钥缺失时 Router 拒绝启动，不会静默生成新密钥 |
+| `TOKENSWITCH_ROUTER_MARKET_SUSPENDED_TERMINATE_DAYS` | `7` | 平台钱包合同因余额不足暂停后进入清理终止的天数（1–90）；第 5 天（或终止前一天，取较早者）提醒买家。因财务冻结暂停的合同不计时 |
 
 ### 统一入口 DNS 与 TLS
 
-生产环境必须让 `api.<CC_SWITCH_ROUTER_TUNNEL_DOMAIN>` 与 Share 子域名一样解析到当前 Router HTTP 入口，并由边缘代理或源站证书覆盖该主机名。已有 `*.<TUNNEL_DOMAIN>` DNS 和通配符证书的部署通常无需新增规则；只逐条登记 Share 域名的部署必须额外添加 `api` 记录和证书 SAN。`api` 是 Router 保留标签，不能分配给 Client 或 Share。
+生产环境必须让 `api.<TOKENSWITCH_ROUTER_TUNNEL_DOMAIN>` 与 Share 子域名一样解析到当前 Router HTTP 入口，并由边缘代理或源站证书覆盖该主机名。已有 `*.<TUNNEL_DOMAIN>` DNS 和通配符证书的部署通常无需新增规则；只逐条登记 Share 域名的部署必须额外添加 `api` 记录和证书 SAN。`api` 是 Router 保留标签，不能分配给 Client 或 Share。
 
 部署后至少验证：
 
@@ -327,20 +327,20 @@ Turso 模式使用 Embedded Replica:读请求访问本地副本,所有写事务�
 先创建一个全新的空 Turso 数据库及可写 Token:
 
 ```bash
-turso db create cc-switch-router
-turso db show cc-switch-router --url
-turso db tokens create cc-switch-router
+turso db create tokenswitch-router
+turso db show tokenswitch-router --url
+turso db tokens create tokenswitch-router
 ```
 
 将 URL 和 Token 写入 Router 配置:
 
 ```dotenv
-CC_SWITCH_ROUTER_DB_MODE=turso
-CC_SWITCH_ROUTER_DB_PATH=/var/lib/cc-switch-router/router-replica.db
-CC_SWITCH_ROUTER_TURSO_URL=libsql://cc-switch-router-organization.turso.io
-CC_SWITCH_ROUTER_TURSO_AUTH_TOKEN=replace-with-database-token
-CC_SWITCH_ROUTER_DB_SYNC_INTERVAL_SECS=60
-CC_SWITCH_ROUTER_METRICS_DB_PATH=/var/lib/cc-switch-router/router-metrics.db
+TOKENSWITCH_ROUTER_DB_MODE=turso
+TOKENSWITCH_ROUTER_DB_PATH=/var/lib/tokenswitch-router/router-replica.db
+TOKENSWITCH_ROUTER_TURSO_URL=libsql://tokenswitch-router-organization.turso.io
+TOKENSWITCH_ROUTER_TURSO_AUTH_TOKEN=replace-with-database-token
+TOKENSWITCH_ROUTER_DB_SYNC_INTERVAL_SECS=60
+TOKENSWITCH_ROUTER_METRICS_DB_PATH=/var/lib/tokenswitch-router/router-metrics.db
 ```
 
 部署约束:
@@ -348,20 +348,20 @@ CC_SWITCH_ROUTER_METRICS_DB_PATH=/var/lib/cc-switch-router/router-metrics.db
 - 只运行一个可写 Router 实例。当前没有多 Router leader election,同时写同一 Turso 数据库不在支持范围内。
 - 只支持全新空业务库。首次启动原子安装 `schema/0001_baseline.sql` 并登记 checksum;非空且没有 `schema_migrations` 的数据库、未知版本或 checksum 不匹配都会拒绝启动。
 - 不迁移本地旧库,也不提供 SQLite/Turso 双写。切换模式等价于为新环境选择另一套业务库。
-- `CC_SWITCH_ROUTER_DB_PATH` 是当前实例独占的副本文件,不能由多个进程或节点共享。Turso 是业务数据源,metrics 数据库与 Router 本地文件仍需按普通本地状态管理。
-- Token 只放在 `CC_SWITCH_ROUTER_TURSO_AUTH_TOKEN`;不要放进 URL、命令行参数或日志。Settings 中修改数据库配置后必须重启。
+- `TOKENSWITCH_ROUTER_DB_PATH` 是当前实例独占的副本文件,不能由多个进程或节点共享。Turso 是业务数据源,metrics 数据库与 Router 本地文件仍需按普通本地状态管理。
+- Token 只放在 `TOKENSWITCH_ROUTER_TURSO_AUTH_TOKEN`;不要放进 URL、命令行参数或日志。Settings 中修改数据库配置后必须重启。
 
 最小生产示例:
 
 ```bash
-cat > "$HOME/.cc-switch-router/.env" <<'EOF'
-CC_SWITCH_ROUTER_API_ADDR=0.0.0.0:80
-CC_SWITCH_ROUTER_SSH_ADDR=0.0.0.0:2222
-CC_SWITCH_ROUTER_TUNNEL_DOMAIN=example.com
-CC_SWITCH_ROUTER_OWNER_EMAIL=router@example.com
-CC_SWITCH_ROUTER_USE_LOCALHOST=false
-CC_SWITCH_ROUTER_RESEND_API_KEY=re_xxx
-CC_SWITCH_ROUTER_RESEND_FROM=noreply@example.com
+cat > "$HOME/.tokenswitch-router/.env" <<'EOF'
+TOKENSWITCH_ROUTER_API_ADDR=0.0.0.0:80
+TOKENSWITCH_ROUTER_SSH_ADDR=0.0.0.0:2222
+TOKENSWITCH_ROUTER_TUNNEL_DOMAIN=example.com
+TOKENSWITCH_ROUTER_OWNER_EMAIL=router@example.com
+TOKENSWITCH_ROUTER_USE_LOCALHOST=false
+TOKENSWITCH_ROUTER_RESEND_API_KEY=re_xxx
+TOKENSWITCH_ROUTER_RESEND_FROM=noreply@example.com
 EOF
 ```
 
@@ -375,7 +375,7 @@ Bark 绑定只接受管理员指定 Server 下的完整 Push URL，拒绝跨 Hos
 
 绑定流程：点击「绑定 Telegram」时 Router 生成 128 位一次性 token（只存 SHA-256），并使用已经由 Telegram `getMe` 验证的 Bot username 在新标签页打开 `https://t.me/<username>?start=<token>`。用户点 Start 后，polling 或 webhook 会先把 update 持久化到 `telegram_inbound_updates`，后台处理器再消费 `/start <token>` 并写入 Telegram 渠道行。前端轮询 `GET /v1/me/notifications`，直到 `verifiedAt` 变化；弹窗被拦截时会展示可复制的深链与 `/start <token>` 命令。token 默认 900 秒过期且一次性消费，已使用或撤销记录保留 7 天，以防反复换链接绕过签发限额；Bark 的脱敏绑定尝试审计也保留 7 天。同一个 Bot 下一个 chat 最多绑定一个账号。绑定成功会把投递渠道自动切到 Telegram，用户随后可随时切回邮件。解绑会切回邮件，取消尚未开始的 Telegram 投递；已经进入外部 provider 调用的发送可能完成。切换渠道不会丢消息：旧渠道尚未发出的投递被取消后，其事件会重新排队到新选中的渠道。
 
-Router owner 的配置只有三步：向 `@BotFather` 申请一个 Bot、把 token 填入 `CC_SWITCH_ROUTER_TELEGRAM_BOT_TOKEN`、打开 `CC_SWITCH_ROUTER_TELEGRAM_BOT_ENABLED`。Settings 只校验 BotFather token 的本地结构并立即持久化，不依赖 Telegram 当时是否可达；后台服务随后调用 `getMe` 验证身份、写入 runtime 状态并在网络故障时自动重试。Bot ID 与 username 不接受人工配置。相同 Bot ID 的 token 轮换保留现有绑定，不同 Bot ID 会使旧绑定失效并启用邮件回落。以上键可在 Settings 热更新。默认 polling 不要求入站可达性；webhook 需要公网域名和 `CC_SWITCH_ROUTER_TELEGRAM_WEBHOOK_SECRET`，回调路径 `POST /v1/integrations/telegram/webhook` 已从 IP 黑名单中豁免。两种模式使用相同的持久化 inbox 和幂等 update key，poll cursor 与一批 updates 在同一事务提交，处理失败不会跳过 update。该 Bot 与运维告警 Telegram 渠道相互独立：前者面向终端用户并按账号扇出，后者是面向单一运维会话的告警 adapter；两者可以复用 token，但配置项和状态不共享。
+Router owner 的配置只有三步：向 `@BotFather` 申请一个 Bot、把 token 填入 `TOKENSWITCH_ROUTER_TELEGRAM_BOT_TOKEN`、打开 `TOKENSWITCH_ROUTER_TELEGRAM_BOT_ENABLED`。Settings 只校验 BotFather token 的本地结构并立即持久化，不依赖 Telegram 当时是否可达；后台服务随后调用 `getMe` 验证身份、写入 runtime 状态并在网络故障时自动重试。Bot ID 与 username 不接受人工配置。相同 Bot ID 的 token 轮换保留现有绑定，不同 Bot ID 会使旧绑定失效并启用邮件回落。以上键可在 Settings 热更新。默认 polling 不要求入站可达性；webhook 需要公网域名和 `TOKENSWITCH_ROUTER_TELEGRAM_WEBHOOK_SECRET`，回调路径 `POST /v1/integrations/telegram/webhook` 已从 IP 黑名单中豁免。两种模式使用相同的持久化 inbox 和幂等 update key，poll cursor 与一批 updates 在同一事务提交，处理失败不会跳过 update。该 Bot 与运维告警 Telegram 渠道相互独立：前者面向终端用户并按账号扇出，后者是面向单一运维会话的告警 adapter；两者可以复用 token，但配置项和状态不共享。
 
 投递语义：同一事件只在当前选中的渠道上生成一条 `notification_deliveries`，冻结载荷、重试和结束状态。Bark 的标题、正文、Dashboard URL、幂等 ID 和目标凭据快照也在 outbox 创建时冻结，重启和重试不会按当前配置重新生成。小时额度统计真实 started attempt 与仍有效的 reservation，不在 outbox 生成时预占；因此 Telegram 不会消耗或阻塞 Resend 额度。Telegram 暂时不可用时自动回落邮件；注册通知固定只走邮件，因为其正文包含首次登录口令提示。Bot 明确报告 chat 不可达时，当前 attempt 失败、仅匹配当前 Bot/目标的绑定被置为 invalid，并且原事件只重新排队一次邮件回落。普通用户可在「账户 → 通知设置 → 通知记录」查看最近 30 天属于自己的冻结正文、渠道和投递状态；用户接口优先按稳定 user ID 隔离，仅为没有 user ID 的旧记录回退匹配当前验证邮箱，并使用游标分页。Operations 中的管理员投递历史只展示渠道、脱敏目标、结构化失败类型和阻断原因，不返回 Bot token、原始 chat id 或 Bark Device Key。
 
@@ -417,24 +417,24 @@ Share Market 与 Client Market 的租用生命周期事件通过持久化 outbox
 
 Setup 完成通知采用 Router-first 发布顺序:先部署支持 `POST /v1/installations/setup-completed` 的 Router,再升级 Server。新 Server 在 setup 成功后显式提交签名完成事件;尚未升级的旧 Server 首次 claim Client tunnel 时,Router 会创建临时 fallback 并等待固定 30 分钟,宽限期内若收到显式事件就由显式事件接管,否则才发送 legacy 注册通知。fallback 仅覆盖刚注册并很快 claim tunnel 的 Client,旧 installation 重连不会触发。所有受支持 Server 版本都已实现显式上报且最旧版本退出后,应删除该兼容桥。
 
-升级兼容:`CC_SWITCH_ROUTER_CLIENT_ALERT_EMAILS` 与 `CC_SWITCH_ROUTER_CLIENT_OFFLINE_NOTIFY_OWNER` 已废弃并被忽略,即使旧 `.env` 仍保留这些键也不会生效。Owner-only 通知仅由 `CC_SWITCH_ROUTER_CLIENT_EMAIL_NOTIFICATIONS_ENABLED` 总开关控制;旧部署若保持该开关为 `true`,升级后收件人会切换为对应 Client 当前已验证的 Owner。
+升级兼容:`TOKENSWITCH_ROUTER_CLIENT_ALERT_EMAILS` 与 `TOKENSWITCH_ROUTER_CLIENT_OFFLINE_NOTIFY_OWNER` 已废弃并被忽略,即使旧 `.env` 仍保留这些键也不会生效。Owner-only 通知仅由 `TOKENSWITCH_ROUTER_CLIENT_EMAIL_NOTIFICATIONS_ENABLED` 总开关控制;旧部署若保持该开关为 `true`,升级后收件人会切换为对应 Client 当前已验证的 Owner。
 
 ### 启动
 
 ```bash
-cc-switch-router
+tokenswitch-router
 ```
 
 查看帮助:
 
 ```bash
-cc-switch-router help
+tokenswitch-router help
 ```
 
 调整日志级别:
 
 ```bash
-RUST_LOG=debug cc-switch-router
+RUST_LOG=debug tokenswitch-router
 ```
 
 ### 验证部署
@@ -467,7 +467,7 @@ dashboard 当前行为:
 默认仍为验证码登录。未设置密码的用户每次真实完成验证码登录后会出现一次可关闭的设置弹窗，右上角用户菜单也可设置／修改密码。忘记密码时使用验证码登录再重置。部署管理员可以在本机为任意已有用户设置密码：
 
 ```bash
-cc-switch-router user password set --email user@example.com --env-file /path/to/router.env
+tokenswitch-router user password set --email user@example.com --env-file /path/to/router.env
 ```
 
 默认通过受限 Unix socket 在线操作；停服救援需显式加 `--offline` 并取得进程锁。密码不接受明文命令行参数，不依赖发信服务。规则、权限、标准输入和超时恢复见 [密码登录与 CLI 管理](docs/password-authentication.md)。
@@ -482,13 +482,13 @@ Router 二进制启动时将文件描述符软上限提高到 65536，硬上限�
 
 ### systemd 部署示例
 
-生产 unit 位于 `deploy/systemd/cc-switch-router.service`,时钟兜底 unit/timer 位于同一目录,NTP 源配置位于 `deploy/timesyncd/60-cc-switch-router.conf`。Router unit 明确排除改系统时间能力；只有短生命周期的 HTTPS 校时 oneshot 具有 `CAP_SYS_TIME`。安装命令和验收步骤见 `docs/runbook-clock-skew-401.md`。
+生产 unit 位于 `deploy/systemd/tokenswitch-router.service`,时钟兜底 unit/timer 位于同一目录,NTP 源配置位于 `deploy/timesyncd/60-tokenswitch-router.conf`。Router unit 明确排除改系统时间能力；只有短生命周期的 HTTPS 校时 oneshot 具有 `CAP_SYS_TIME`。安装命令和验收步骤见 `docs/runbook-clock-skew-401.md`。
 
 ```bash
 sudo systemctl daemon-reload
-sudo systemctl enable cc-switch-router
-sudo systemctl start cc-switch-router
-sudo systemctl status cc-switch-router
+sudo systemctl enable tokenswitch-router
+sudo systemctl start tokenswitch-router
+sudo systemctl status tokenswitch-router
 ```
 
 Router 收到 `SIGTERM` 后先停止 HTTP 接入并最多排空 30 秒,再关闭 SSH
@@ -504,14 +504,14 @@ listener。示例 unit 将 stdout/stderr 交给 journald,由系统日志策略�
 
 **Share 数据一致性**
 
-- 设备私钥由 `cc-switch-server` 以本地文件方式保存(`server.json` 内的 `router.identity`),未接入系统安全存储
-- share 用量同步为「事件驱动最终一致」,由 `cc-switch-server` 在创建、状态变更、用量变更、删除时异步上报
-- `cc-switch-server` 端 share 同步已做短延迟批量聚合,降低高频请求噪音
-- Share owner / `userGrants` 以 `cc-switch-server` 写出的 Share descriptor 为准（当前 Contract v7，访问模型自 v2 起不变），`cc-switch-router` 负责持久化、鉴权和 dashboard 脱敏控制；frozen schema 中的旧 ACL 列只写空值且不参与读取
+- 设备私钥由 `tokenswitch-client` 以本地文件方式保存(`server.json` 内的 `router.identity`),未接入系统安全存储
+- share 用量同步为「事件驱动最终一致」,由 `tokenswitch-client` 在创建、状态变更、用量变更、删除时异步上报
+- `tokenswitch-client` 端 share 同步已做短延迟批量聚合,降低高频请求噪音
+- Share owner / `userGrants` 以 `tokenswitch-client` 写出的 Share descriptor 为准（当前 Contract v7，访问模型自 v2 起不变），`tokenswitch-router` 负责持久化、鉴权和 dashboard 脱敏控制；frozen schema 中的旧 ACL 列只写空值且不参与读取
 
 **运行与清理**
 
-- `cc-switch-router` 会定时清理超过保留期的历史 lease,以及状态为 `expired` / `deleted` 的陈旧 share 记录
+- `tokenswitch-router` 会定时清理超过保留期的历史 lease,以及状态为 `expired` / `deleted` 的陈旧 share 记录
 - 当请求经 Cloudflare 代理进入时,free share 限流会基于可信的 `CF-Connecting-IP` 识别真实用户 IP;直连源站时会回退到 socket peer IP,防止伪造头绕过限制
 - 关停时先向后台任务广播停止信号，共用 15 秒期限，只有超时的任务才会被 abort；跨多步骤的工作流可能在步骤之间中断，由各自的幂等对账在重启后补齐
 

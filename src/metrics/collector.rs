@@ -299,7 +299,7 @@ fn read_disk_usage(config: &Config, metrics_db_path: &Path) -> Vec<DiskUsage> {
         ("metrics db".to_string(), metrics_db_path.to_path_buf()),
         (
             "logs".to_string(),
-            PathBuf::from("/tmp/cc-switch-router.log"),
+            PathBuf::from("/tmp/tokenswitch-router.log"),
         ),
     ];
     for (_, path) in &mut paths {

@@ -88,8 +88,8 @@ export function auditSourceProvenance(root = repoRoot) {
   const provenancePath = path.join(root, "SOURCE_PROVENANCE.json");
   if (!fs.existsSync(provenancePath)) return violations;
   const provenance = JSON.parse(fs.readFileSync(provenancePath, "utf8"));
-  if (provenance.project !== "cc-switch-router") {
-    violations.push("SOURCE_PROVENANCE.json: project must be cc-switch-router");
+  if (provenance.project !== "tokenswitch-router") {
+    violations.push("SOURCE_PROVENANCE.json: project must be tokenswitch-router");
   }
   if (provenance.projectLicense !== "MIT") {
     violations.push("SOURCE_PROVENANCE.json: projectLicense must be MIT");

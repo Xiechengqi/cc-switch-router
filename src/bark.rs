@@ -177,7 +177,7 @@ pub fn credential_aad(user_id: &str, revision: i64, provider_identity: &str) -> 
 
 fn credential_key_fingerprint(key: &[u8], version: i64) -> String {
     let mut digest = Sha256::new();
-    digest.update(b"cc-switch-router-bark-credential-key-v1\0");
+    digest.update(b"tokenswitch-router-bark-credential-key-v1\0");
     digest.update(version.to_be_bytes());
     digest.update(key);
     hex::encode(digest.finalize())
@@ -188,7 +188,7 @@ pub fn binding_config_fingerprint(
     credential_key_fingerprint: &str,
 ) -> String {
     let mut digest = Sha256::new();
-    digest.update(b"cc-switch-router-bark-binding-config-v1\0");
+    digest.update(b"tokenswitch-router-bark-binding-config-v1\0");
     digest.update(provider_identity.as_bytes());
     digest.update(b"\0");
     digest.update(credential_key_fingerprint.as_bytes());

@@ -257,14 +257,14 @@ fn terminal_status(declared: Option<&str>, payload: Option<&str>) -> &'static st
                         | "invalid_prompt"
                         | "content_policy_violation"
                         | "safety_violation"
-                        | "cc_switch_invalid_request"
+                        | "tokenswitch_invalid_request"
                         | "value_quota_exhausted"
                         | "value_quota_busy"
-                        | "cc_switch_user_concurrency_limit_exceeded"
-                        | "cc_switch_share_concurrency_limit_exceeded"
-                        | "cc_switch_provider_account_concurrency_limit_exceeded"
-                        | "cc_switch_free_share_ip_concurrency_limit_exceeded"
-                        | "cc_switch_image_concurrency_limit_exceeded"
+                        | "tokenswitch_user_concurrency_limit_exceeded"
+                        | "tokenswitch_share_concurrency_limit_exceeded"
+                        | "tokenswitch_provider_account_concurrency_limit_exceeded"
+                        | "tokenswitch_free_share_ip_concurrency_limit_exceeded"
+                        | "tokenswitch_image_concurrency_limit_exceeded"
                 )
             });
         if input_rejected {

@@ -945,7 +945,7 @@ fn legacy_token_market_archive_fingerprint(
     let mut rows = rows;
     rows.sort();
     let mut hasher = Sha256::new();
-    hasher.update(b"cc-switch-router:legacy-token-market-archive:v1\0");
+    hasher.update(b"tokenswitch-router:legacy-token-market-archive:v1\0");
     hasher.update(archive_table.as_bytes());
     hasher.update([0]);
     for encoded in rows {
@@ -1219,7 +1219,7 @@ mod tests {
              INSERT INTO share_model_health_slots (share_id,slot_start,claim_token,claimed_at,
                  app_type,api_type,requested_model,status,checked_at,source,updated_at)
              VALUES ('health-share',1800,'claim',1800,'codex','openai','model',
-                 'failed',1810,'cc-switch-router-cycle:utc-1800',1810);",
+                 'failed',1810,'tokenswitch-router-cycle:utc-1800',1810);",
         )
         .unwrap();
         crate::market_wallet::credit_verified_topup_tx(
@@ -1244,7 +1244,7 @@ mod tests {
         assert_eq!(
             conn.query_row("SELECT status,checked_at,source FROM share_model_health_slots WHERE share_id='health-share'", [],
                 |r| Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?))).unwrap(),
-            ("failed".into(),1810,"cc-switch-router-cycle:utc-1800".into())
+            ("failed".into(),1810,"tokenswitch-router-cycle:utc-1800".into())
         );
         assert_eq!(
             conn.query_row(

@@ -19,9 +19,9 @@ timedatectl status
 timedatectl show -p NTPSynchronized --value
 date --utc --iso-8601=ns
 curl --silent --show-error --head https://www.cloudflare.com/cdn-cgi/trace | sed -n '/^[Dd]ate:/p'
-journalctl -u cc-switch-router --since '-15 minutes' | grep -E 'clock|ingress'
-journalctl -u cc-switch-http-timesync --since '-15 minutes'
-sudo env CC_SWITCH_HTTP_TIMESYNC_DRY_RUN=1 /opt/cc-switch-router/scripts/ops/http-timesync.sh
+journalctl -u tokenswitch-router --since '-15 minutes' | grep -E 'clock|ingress'
+journalctl -u tokenswitch-http-timesync --since '-15 minutes'
+sudo env TOKENSWITCH_HTTP_TIMESYNC_DRY_RUN=1 /opt/tokenswitch-router/scripts/ops/http-timesync.sh
 ```
 
 Metrics 的 Host 页同时显示 Router 时钟偏差、NTP 状态、HTTPS 时间源仲裁和三类 ingress 拒绝计数。告警阈值按协议窗口非对称设置:
@@ -41,13 +41,13 @@ Metrics 的 Host 页同时显示 Router 时钟偏差、NTP 状态、HTTPS 时间
 | 普通 JSON/文本 `401` | Server 或上游的业务认证失败；不会被推断为时钟故障 |
 | `503 tunnel-reconnecting` | Client tunnel/lease 独立故障；校时后仍需单独恢复隧道 |
 
-Server 的 `x-cc-switch-internal-*` 诊断头仅供 Router 读取。Router 必须剥离这些头后才响应公网请求；不得用“空正文 401”猜测时钟故障。
+Server 的 `x-tokenswitch-internal-*` 诊断头仅供 Router 读取。Router 必须剥离这些头后才响应公网请求；不得用“空正文 401”猜测时钟故障。
 
 ## 恢复
 
 1. 确认 UDP/123 出站和 DNS 可用,优先恢复 `systemd-timesyncd`。
-2. 安装本仓库 `deploy/timesyncd/60-cc-switch-router.conf`,重启 `systemd-timesyncd`,直到 `NTPSynchronized=yes`。
-3. NTP 明确未同步时,手动运行 `systemctl start cc-switch-http-timesync.service`。该服务只有在三路 HTTPS Date 至少两路仲裁成功且偏差大于 2 秒时才校正。
+2. 安装本仓库 `deploy/timesyncd/60-tokenswitch-router.conf`,重启 `systemd-timesyncd`,直到 `NTPSynchronized=yes`。
+3. NTP 明确未同步时,手动运行 `systemctl start tokenswitch-http-timesync.service`。该服务只有在三路 HTTPS Date 至少两路仲裁成功且偏差大于 2 秒时才校正。
 4. 验证 Metrics 时钟偏差回到 2 秒以内,然后验证 `/web-api/auth/methods` 恢复 `200`。
 5. 对仍返回 `tunnel-reconnecting` 的 Client 单独检查 lease 和 Client 重连。
 
@@ -56,18 +56,18 @@ Server 的 `x-cc-switch-internal-*` 诊断头仅供 Router 读取。Router 必�
 ## 部署
 
 ```bash
-sudo install -D -m 0644 deploy/timesyncd/60-cc-switch-router.conf /etc/systemd/timesyncd.conf.d/60-cc-switch-router.conf
-sudo install -D -m 0755 scripts/ops/http-timesync.sh /opt/cc-switch-router/scripts/ops/http-timesync.sh
-sudo install -D -m 0644 deploy/systemd/cc-switch-http-timesync.service /etc/systemd/system/cc-switch-http-timesync.service
-sudo install -D -m 0644 deploy/systemd/cc-switch-http-timesync.timer /etc/systemd/system/cc-switch-http-timesync.timer
-sudo install -D -m 0644 deploy/systemd/cc-switch-router.service /etc/systemd/system/cc-switch-router.service
+sudo install -D -m 0644 deploy/timesyncd/60-tokenswitch-router.conf /etc/systemd/timesyncd.conf.d/60-tokenswitch-router.conf
+sudo install -D -m 0755 scripts/ops/http-timesync.sh /opt/tokenswitch-router/scripts/ops/http-timesync.sh
+sudo install -D -m 0644 deploy/systemd/tokenswitch-http-timesync.service /etc/systemd/system/tokenswitch-http-timesync.service
+sudo install -D -m 0644 deploy/systemd/tokenswitch-http-timesync.timer /etc/systemd/system/tokenswitch-http-timesync.timer
+sudo install -D -m 0644 deploy/systemd/tokenswitch-router.service /etc/systemd/system/tokenswitch-router.service
 sudo systemctl daemon-reload
 sudo systemctl restart systemd-timesyncd
-sudo systemctl enable --now cc-switch-http-timesync.timer
-sudo systemctl enable --now cc-switch-router
+sudo systemctl enable --now tokenswitch-http-timesync.timer
+sudo systemctl enable --now tokenswitch-router
 ```
 
-`cc-switch-router.service` 只有 `CAP_NET_BIND_SERVICE`,不具备 `CAP_SYS_TIME`。只有短生命周期的 `cc-switch-http-timesync.service` 可以改系统时间。校正成功后,脚本仅在非容器且存在 RTC 设备时执行 `hwclock --systohc`。
+`tokenswitch-router.service` 只有 `CAP_NET_BIND_SERVICE`,不具备 `CAP_SYS_TIME`。只有短生命周期的 `tokenswitch-http-timesync.service` 可以改系统时间。校正成功后,脚本仅在非容器且存在 RTC 设备时执行 `hwclock --systohc`。
 
 发布顺序固定为:
 

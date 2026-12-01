@@ -9,4 +9,4 @@ fi
 
 cargo build --release
 
-cp -f -v target/release/cc-switch-router .
+cp -f -v target/release/tokenswitch-router .

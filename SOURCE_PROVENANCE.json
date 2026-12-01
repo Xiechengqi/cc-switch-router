@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "project": "cc-switch-router",
+  "project": "tokenswitch-router",
   "projectLicense": "MIT",
   "policy": {
     "runtimeAndBuildInputsMustBeRepositoryOwned": true,
@@ -19,7 +19,7 @@
   "vendoredSources": [
     {
       "id": "tokenswitch-provider-presentation-v1",
-      "repository": "cc-switch-server (reviewed, explicit frozen release export)",
+      "repository": "tokenswitch-client (reviewed, explicit frozen release export)",
       "license": "MIT",
       "copyright": "Copyright LobeHub; Copyright (c) 2025 Jason Young (historical collection adaptations); repository-owned Custom Provider icon",
       "scope": ["assets/provider-presentation.json", "frontend/lib/generated/provider-presentation.json"],

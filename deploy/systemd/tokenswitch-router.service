@@ -1,15 +1,15 @@
 [Unit]
-Description=cc-switch-router
-Documentation=file:///opt/cc-switch-router/README.md
-Wants=network-online.target cc-switch-http-timesync.service
-After=network-online.target cc-switch-http-timesync.service
+Description=tokenswitch-router
+Documentation=file:///opt/tokenswitch-router/README.md
+Wants=network-online.target tokenswitch-http-timesync.service
+After=network-online.target tokenswitch-http-timesync.service
 
 [Service]
 Type=simple
-WorkingDirectory=/opt/cc-switch-router
+WorkingDirectory=/opt/tokenswitch-router
 Environment=HOME=/root
-EnvironmentFile=-%h/.cc-switch-router/.env
-ExecStart=/opt/cc-switch-router/cc-switch-router
+EnvironmentFile=-%h/.tokenswitch-router/.env
+ExecStart=/opt/tokenswitch-router/tokenswitch-router
 Restart=always
 RestartSec=3
 KillSignal=SIGTERM

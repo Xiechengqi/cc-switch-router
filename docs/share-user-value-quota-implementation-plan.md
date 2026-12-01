@@ -334,7 +334,7 @@ Router 的 schema 使用**新递增迁移**追加价格快照元数据、金额�
 - 预览／校准控制错误：Server 4xx 原状态透传白名单 `code`（`invalid_policy|quota_target_invalid|quota_revision_conflict|value_quota_not_active|value_quota_busy|quota_target_not_found`）及 `details.reasonCode`（Server 未给时无码 400 为 `invalid_policy`）；带 JSON 错误体的 404 为未知 Share／用户，只有空体路由 404/405 才判为 `quota_server_upgrade_required`；5xx 仍为 `quota_unavailable`（`price_unavailable` 保留为 `readinessCode`）。校准成功响应中行级 `error:{code}` 原样转发。
 - 清理：删除 watermark 中与 `current_projection` 重复的校验、未使用的 `is_metered_text_payload`／`usd_to_micros`；价目快照只序列化一次；就绪、健康和 `knownRevision` 判断只读元数据，不再解析和散列 4 MiB 快照（因此没有另加按版本缓存）。
 
-**Server 修订（cc-switch-server，并行完成，此处只记契约）**
+**Server 修订（tokenswitch-client，并行完成，此处只记契约）**
 
 - 签名 payload 按规范 JSON 生成；fetch 携带 `knownRevision`，处理 `unchanged`，旧 Router 返回 400 时回退为 `{}`；收到 `value_pricing_ack_missing` 后对 `details.revisions` 重新 ACK 并重试一次。未来生效的价目收到即安装并 ACK，到 `effectiveFrom` 时由 Server 激活。水位保活 45 秒，心跳 60±6 秒。
 - 取消 shadow 计量：Token 授权不再有 `valueMetering`。启用规则：自然周期从下一窗口开始，除非当前窗口已是金额计量，或该用户在当前窗口内无任何已记录请求（全新用户，立即启用并从窗口起点计量）；lifetime／accountReset 立即开始，`meteredFrom=now`。`scheduled` 仅在当前策略非金额且有待生效金额策略时上报。
@@ -365,7 +365,7 @@ sgptokenswitch 的只读排查确认三个独立阻塞：Server marker 是 `shad
 
 1. 先部署支持诊断的 Router，再部署 Server。检查实际服务的可执行文件、配置目录和运行用户，不能只看 PATH 中 CLI。
 2. 安排 Server 维护窗口，停止该配置目录的所有写进程，按官方迁移指南备份整个配置目录、数据库 WAL／SHM 和密钥；备份含凭据，应仅管理员可读。
-3. 用同一运行用户、环境密钥和配置目录执行 `cc-switch-server --config-dir <目录> config migrate-server-store` 只读预检。Provider S1→S2 前提未满足时，先按官方流程处理，不强行改 marker。
+3. 用同一运行用户、环境密钥和配置目录执行 `tokenswitch-client --config-dir <目录> config migrate-server-store` 只读预检。Provider S1→S2 前提未满足时，先按官方流程处理，不强行改 marker。
 4. 预检通过后显式执行同命令加 `--apply`；官方状态机推进到 `committed`，保留迁移备份。重新启动，确认 Provider／Share／授权／Token 用量及服务健康正常。详细权威说明见 Server `docs/guide/data-migration.md`；不提供直接编辑 marker 的快捷方式。
 5. 执行价目由「设置 → 市场与计费 → 模型价格」自动派生并发布（见 §12.5），无需单独操作；实际使用但未定价的模型在该表中定价。
 6. 等待生效时间、Server 拉取／安装／ACK／激活，在对应 Share 弹窗重新检查。须看到全部基础检查通过；再对目标用户预览，核对计量起点／排期后保存。已有有效快照可继续执行，不等待未来修订。

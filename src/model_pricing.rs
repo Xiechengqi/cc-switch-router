@@ -54,7 +54,7 @@ impl ServiceTier {
     pub fn parse(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
             "standard" | "default" | "auto" => Some(Self::Standard),
-            // `cc-switch-server/src/proxy/codex_request_policy.rs:97` writes
+            // `tokenswitch-client/src/proxy/codex_request_policy.rs:97` writes
             // `priority` for fast mode; `fast` is the client-facing spelling.
             "priority" | "fast" => Some(Self::Priority),
             "flex" | "batch" => Some(Self::Flex),

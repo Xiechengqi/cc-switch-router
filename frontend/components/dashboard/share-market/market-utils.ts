@@ -440,11 +440,11 @@ export function integrityReasonText(reason: string | undefined, t: MarketTransla
 
 export function grantFailureMessageKey(code?: string): MessageKey {
   switch (code) {
-    case "cc_switch_share_revision_conflict":
+    case "tokenswitch_share_revision_conflict":
       return "shareMarket.authorizationFailure.revisionConflict";
-    case "cc_switch_share_policy_divergent":
+    case "tokenswitch_share_policy_divergent":
       return "shareMarket.authorizationFailure.policyDivergent";
-    case "cc_switch_share_binding_immutable":
+    case "tokenswitch_share_binding_immutable":
       return "shareMarket.authorizationFailure.bindingImmutable";
     case "control_ack_timeout":
       return "shareMarket.authorizationFailure.controlTimeout";

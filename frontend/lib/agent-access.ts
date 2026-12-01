@@ -2,7 +2,7 @@
 //
 // Every snippet is built from the Router's `apiBaseUrl` and uses placeholders
 // for the API key and model, never the user's real key. The recommended form
-// is the `/agent/<key>` path prefix; the `x-cc-switch-agent` header form is
+// is the `/agent/<key>` path prefix; the `x-tokenswitch-agent` header form is
 // offered only where the CLI can send custom headers on every request.
 //
 // The version segment is where these configs most often go wrong, so every
@@ -16,12 +16,12 @@ import type { ModelRoutingProtocol } from "@/lib/model-routing";
  * version segment. Adding `/v1` here would also break the `genai` mode.
  */
 export const AGY_OPENAI_GATEWAY_BASE_SUFFIX = "" as "" | "/v1";
-export const AGENT_DECLARATION_HEADER = "x-cc-switch-agent";
+export const AGENT_DECLARATION_HEADER = "x-tokenswitch-agent";
 /** Placeholders shown in snippets; the user substitutes their own values. */
-export const AGENT_ACCESS_API_KEY_ENV = "CC_SWITCH_API_KEY";
+export const AGENT_ACCESS_API_KEY_ENV = "TOKENSWITCH_API_KEY";
 export const AGENT_ACCESS_API_KEY_PLACEHOLDER = "<YOUR_API_KEY>";
 export const AGENT_ACCESS_MODEL_PLACEHOLDER = "<MODEL>";
-export const AGENT_ACCESS_PROVIDER_ID = "cc-switch";
+export const AGENT_ACCESS_PROVIDER_ID = "tokenswitch";
 
 export type AgentAccessForm = "path" | "header";
 export type AgentAccessVersionSegment = "none" | "v1" | "v1beta";
@@ -92,7 +92,7 @@ function codexSpecs(): Spec[] {
     `model = ${tomlString(AGENT_ACCESS_MODEL_PLACEHOLDER)}`,
     "",
     `[model_providers.${AGENT_ACCESS_PROVIDER_ID}]`,
-    `name = "CC Switch Router"`,
+    `name = "TokenSwitch Router"`,
     `base_url = ${tomlString(baseUrl)}`,
     `wire_api = "responses"`,
     `env_key = ${tomlString(AGENT_ACCESS_API_KEY_ENV)}`,
@@ -172,7 +172,7 @@ function openCodeSpecs(): Spec[] {
     provider: {
       [AGENT_ACCESS_PROVIDER_ID]: {
         npm,
-        name: "CC Switch Router",
+        name: "TokenSwitch Router",
         options: {
           baseURL: baseUrl,
           apiKey: `{env:${AGENT_ACCESS_API_KEY_ENV}}`,

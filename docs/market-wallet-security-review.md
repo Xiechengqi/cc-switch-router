@@ -27,8 +27,8 @@
 
 ## 验证
 
-- 最终市场回归：`cargo test --locked --bin cc-switch-router market_ -- --test-threads=4`，578 项通过。
-- 最终数据库迁移回归：`cargo test --locked --bin cc-switch-router schema::tests -- --test-threads=4`，82 项通过，覆盖新库、旧库升级和迁移重放。
+- 最终市场回归：`cargo test --locked --bin tokenswitch-router market_ -- --test-threads=4`，578 项通过。
+- 最终数据库迁移回归：`cargo test --locked --bin tokenswitch-router schema::tests -- --test-threads=4`，82 项通过，覆盖新库、旧库升级和迁移重放。
 - 生产代码：`CARGO_INCREMENTAL=0 cargo check --locked -j 2` 通过；保留仓库原有未使用代码告警。
 - 前端：类型检查、构建、钱包单测 60 项、密码认证单测 10 项、设置 i18n/账务契约审计通过。
 - 浏览器：真实 WebCrypto/虚拟 Passkey 验证签名字节、UV、原始正文/幂等键及新 nonce；钱包页面覆盖风控 CAS 冲突恢复、Passkey 撤销、转账申请和收款人确认；C2C、Client checkout/termination/rental audit、导航余额、密码及通知回归通过。

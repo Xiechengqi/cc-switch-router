@@ -30,7 +30,7 @@ if ! git diff --quiet -- "$PRICE_CATALOG" || ! git diff --cached --quiet -- "$PR
   fail "$PRICE_CATALOG has uncommitted changes; commit or restore them before pushing"
 fi
 
-temporary_directory=$(mktemp -d "${TMPDIR:-/tmp}/cc-switch-router-pricing.XXXXXX")
+temporary_directory=$(mktemp -d "${TMPDIR:-/tmp}/tokenswitch-router-pricing.XXXXXX")
 cleanup() {
   [[ -n "${temporary_directory:-}" && -d "$temporary_directory" ]] && rm -rf -- "$temporary_directory"
 }

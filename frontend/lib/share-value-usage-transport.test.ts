@@ -3,7 +3,7 @@ import test from "node:test";
 import { AuthError, readAuthState, type AuthState } from "./auth";
 import { editValueUsage, type ValueUsageEdit } from "./share-value-quota";
 
-const authKey = "cc_switch_router_auth_v2";
+const authKey = "tokenswitch_router_auth_v2";
 const initial: AuthState = {
   loginEpoch: "usage-editor-login",
   email: "owner@example.test",

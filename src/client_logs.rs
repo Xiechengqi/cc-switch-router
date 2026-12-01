@@ -244,9 +244,9 @@ mod tests {
     #[test]
     fn response_preserves_server_process_log_content() {
         let content = concat!(
-            "2026-08-10T10:36:57.612Z  INFO cc_switch_server::state: server process log started ",
+            "2026-08-10T10:36:57.612Z  INFO tokenswitch_client::state: server process log started ",
             "process_id=42 provider=\"openai official\"\n",
-            "2026-08-10T10:36:58.612Z  WARN cc_switch_server::clients::router: retry  ",
+            "2026-08-10T10:36:58.612Z  WARN tokenswitch_client::clients::router: retry  ",
             "attempt=2"
         );
         let response = client_logs_response(

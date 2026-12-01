@@ -1,5 +1,5 @@
 [Unit]
-Description=Periodically verify the cc-switch Router host clock
+Description=Periodically verify the tokenswitch Router host clock
 
 [Timer]
 OnBootSec=2min
@@ -7,7 +7,7 @@ OnUnitActiveSec=5min
 AccuracySec=15s
 RandomizedDelaySec=30s
 Persistent=true
-Unit=cc-switch-http-timesync.service
+Unit=tokenswitch-http-timesync.service
 
 [Install]
 WantedBy=timers.target

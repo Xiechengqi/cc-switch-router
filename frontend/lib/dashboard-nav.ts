@@ -171,7 +171,7 @@ export function isProvidersRoute(pathname: string) {
   return pathname.startsWith("/providers");
 }
 
-export const ACCOUNT_NAV_STORAGE_KEY = "cc_switch_router_account_nav_v1";
+export const ACCOUNT_NAV_STORAGE_KEY = "tokenswitch_router_account_nav_v1";
 
 const ACCOUNT_NAV_HREFS = [
   DASHBOARD_ACCOUNT_WALLET_PATH,

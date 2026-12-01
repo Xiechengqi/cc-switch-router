@@ -80,7 +80,7 @@ import { useShareSeatCheckout } from "./share-seat-checkout";
 import { AccountShareRentals } from "@/components/dashboard/account-share-rentals";
 import { needsRentalAttention, partitionShareMarketSubscriptions } from "@/components/dashboard/share-market/subscription-utils";
 
-const SHARE_CATALOG_MINE_KEY = "cc_switch_router_share_market_catalog_mine_v1";
+const SHARE_CATALOG_MINE_KEY = "tokenswitch_router_share_market_catalog_mine_v1";
 
 type SeatCard = { listing: ShareMarketListing; seat: ShareMarketSeat };
 type SelectedListing = { listing: ShareMarketListing; seat?: ShareMarketSeat };

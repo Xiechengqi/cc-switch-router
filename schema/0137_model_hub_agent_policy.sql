@@ -2,7 +2,7 @@
 --
 -- 单行表，与 market_trial_policy 相同的 `id = 1` 加 `version` 乐观锁写法。
 -- off：不运行指纹识别；observe：运行并记录，不参与选路；route：指纹结果参与选路。
--- 显式声明（路径前缀、x-cc-switch-agent）在三种模式下都参与选路。
+-- 显式声明（路径前缀、x-tokenswitch-agent）在三种模式下都参与选路。
 -- 修改历史写入 admin_audit_log，与模式更新在同一事务内，不另建事件表。
 
 CREATE TABLE model_hub_agent_policy (

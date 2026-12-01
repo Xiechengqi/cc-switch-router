@@ -17,15 +17,15 @@ function difference(left, right) {
 
 const settingsBlock = settingsSource.match(/pub const SETTINGS_FIELDS: &\[SettingsField\] = &\[([\s\S]*?)\n\];\n\npub fn schema_response/);
 if (!settingsBlock) throw new Error("SETTINGS_FIELDS block not found");
-const schemaKeyOccurrences = [...settingsBlock[1].matchAll(/key: "(CC_SWITCH_ROUTER_[A-Z0-9_]+)"/g)].map((match) => match[1]);
+const schemaKeyOccurrences = [...settingsBlock[1].matchAll(/key: "(TOKENSWITCH_ROUTER_[A-Z0-9_]+)"/g)].map((match) => match[1]);
 const schemaKeys = [...new Set(schemaKeyOccurrences)].sort();
 const envFunction = configSource.match(/fn default_env_contents\(\) -> String \{([\s\S]*?)\n\}\n\nfn env_var/);
 if (!envFunction) throw new Error("default_env_contents function not found");
-const defaultEnvOccurrences = [...envFunction[1].matchAll(/^(CC_SWITCH_ROUTER_[A-Z0-9_]+)=/gm)].map((match) => match[1]);
+const defaultEnvOccurrences = [...envFunction[1].matchAll(/^(TOKENSWITCH_ROUTER_[A-Z0-9_]+)=/gm)].map((match) => match[1]);
 const defaultEnvKeys = [...new Set(defaultEnvOccurrences)].sort();
 const frontendBlock = frontendSource.match(/export const SETTINGS_FIELD_KEYS = \[([\s\S]*?)\] as const;/);
 if (!frontendBlock) throw new Error("SETTINGS_FIELD_KEYS block not found");
-const frontendOccurrences = [...frontendBlock[1].matchAll(/"(CC_SWITCH_ROUTER_[A-Z0-9_]+)"/g)].map((match) => match[1]);
+const frontendOccurrences = [...frontendBlock[1].matchAll(/"(TOKENSWITCH_ROUTER_[A-Z0-9_]+)"/g)].map((match) => match[1]);
 const frontendKeys = [...new Set(frontendOccurrences)].sort();
 
 const errors = [];
@@ -61,18 +61,18 @@ for (const category of [
 // else must be registered, or cleanup could delete a live setting.
 const unlistedBlock = settingsSource.match(/pub const UNLISTED_ENV_KEYS: &\[&str\] = &\[([\s\S]*?)\n\];/);
 if (!unlistedBlock) throw new Error("UNLISTED_ENV_KEYS block not found");
-const unlistedKeys = new Set([...unlistedBlock[1].matchAll(/"(CC_SWITCH_ROUTER_[A-Z0-9_]+)"/g)].map((match) => match[1]));
+const unlistedKeys = new Set([...unlistedBlock[1].matchAll(/"(TOKENSWITCH_ROUTER_[A-Z0-9_]+)"/g)].map((match) => match[1]));
 // Retired keys the code mentions only to prove they stay ignored, and
 // test-only scratch keys. Both are fine to clean up.
 const ignoredKeys = new Set([
-  "CC_SWITCH_ROUTER_CLIENT_ALERT_EMAILS",
-  "CC_SWITCH_ROUTER_CLIENT_OFFLINE_NOTIFY_OWNER",
-  "CC_SWITCH_ROUTER_MANAGED_ENV_CLEAR_TEST",
-  "CC_SWITCH_ROUTER_MANAGED_ENV_PRECEDENCE_TEST",
-  "CC_SWITCH_ROUTER_TEST_BOOL_GARBAGE",
-  "CC_SWITCH_ROUTER_RETIRED_GATEWAY_SECRET",
-  "CC_SWITCH_ROUTER_UX_TELEMETRY_ENABLED",
-  "CC_SWITCH_ROUTER_NOT_IN_FILE",
+  "TOKENSWITCH_ROUTER_CLIENT_ALERT_EMAILS",
+  "TOKENSWITCH_ROUTER_CLIENT_OFFLINE_NOTIFY_OWNER",
+  "TOKENSWITCH_ROUTER_MANAGED_ENV_CLEAR_TEST",
+  "TOKENSWITCH_ROUTER_MANAGED_ENV_PRECEDENCE_TEST",
+  "TOKENSWITCH_ROUTER_TEST_BOOL_GARBAGE",
+  "TOKENSWITCH_ROUTER_RETIRED_GATEWAY_SECRET",
+  "TOKENSWITCH_ROUTER_UX_TELEMETRY_ENABLED",
+  "TOKENSWITCH_ROUTER_NOT_IN_FILE",
 ]);
 function rustFiles(directory) {
   return fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
@@ -84,7 +84,7 @@ function rustFiles(directory) {
 const schemaKeySet = new Set(schemaKeys);
 for (const file of rustFiles(path.join(root, "src"))) {
   const source = fs.readFileSync(file, "utf8");
-  for (const [, key] of source.matchAll(/"(CC_SWITCH_ROUTER_[A-Z0-9_]*[A-Z0-9])"/g)) {
+  for (const [, key] of source.matchAll(/"(TOKENSWITCH_ROUTER_[A-Z0-9_]*[A-Z0-9])"/g)) {
     if (schemaKeySet.has(key) || unlistedKeys.has(key) || ignoredKeys.has(key)) continue;
     errors.push(`${path.relative(root, file)} reads ${key}, which is neither a Settings field nor in UNLISTED_ENV_KEYS`);
   }

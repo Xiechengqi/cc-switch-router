@@ -1,6 +1,6 @@
 import type { RouterUpgradeLog, RouterUpgradeStatus, RouterUpgradeTask } from "@/lib/types";
 
-export const ROUTER_UPGRADE_DISMISSED_PREFIX = "cc_switch_router_upgrade_dismissed_v1:";
+export const ROUTER_UPGRADE_DISMISSED_PREFIX = "tokenswitch_router_upgrade_dismissed_v1:";
 export const ROUTER_UPGRADE_LOG_LIMIT = 1000;
 
 export function isRouterUpgradeTerminal(status: RouterUpgradeStatus) {

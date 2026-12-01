@@ -581,7 +581,7 @@ export function ShareConnectionTestRow({
             <p className="text-xs text-red-600">{result.error}</p>
           ) : null}
 
-          {result.failure?.code === "cc_switch_rate_limited"
+          {result.failure?.code === "tokenswitch_rate_limited"
             && result.failure.scope === "account_rate_limit" ? (
             <div className="grid gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
               <p>

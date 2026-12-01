@@ -71,11 +71,11 @@ impl DatabaseRuntime {
     fn start() -> Self {
         let (sender, receiver) = mpsc::sync_channel(1);
         thread::Builder::new()
-            .name("cc-switch-router-db".into())
+            .name("tokenswitch-router-db".into())
             .spawn(move || {
                 let runtime = tokio::runtime::Builder::new_multi_thread()
                     .worker_threads(2)
-                    .thread_name("cc-switch-router-db-worker")
+                    .thread_name("tokenswitch-router-db-worker")
                     .enable_all()
                     .build()
                     .expect("build database runtime");

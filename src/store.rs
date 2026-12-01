@@ -5018,7 +5018,7 @@ impl AppStore {
                         serde_json::json!({
                             "title": &rendered.subject,
                             "body": &text_body,
-                            "group": "cc-switch-router",
+                            "group": "tokenswitch-router",
                             "url": &template.dashboard_url,
                             "id": &idempotency_key,
                             "level": "active",
@@ -13737,7 +13737,7 @@ impl AppStore {
             .filter(|target| active_subdomains.contains(&target.subdomain))
             .collect::<Vec<_>>();
         let client = reqwest::Client::builder()
-            .user_agent("cc-switch-router/0.1 share-log-recovery")
+            .user_agent("tokenswitch-router/0.1 share-log-recovery")
             .timeout(StdDuration::from_secs(5))
             .build()
             .map_err(|error| {
@@ -14377,7 +14377,7 @@ impl AppStore {
         Ok(result)
     }
 
-    /// Legacy heartbeat endpoint kept for compatibility with older cc-switch
+    /// Legacy heartbeat endpoint kept for compatibility with older tokenswitch
     /// clients. It updates installation presence only and no longer feeds
     /// dashboard health state.
     pub async fn record_share_heartbeat(
@@ -16477,7 +16477,7 @@ pub async fn fetch_share_runtime_snapshot_from_route(
     share_id: &str,
     installation_id: &str,
 ) -> Result<ShareRuntimeSnapshotResponse, AppError> {
-    // 多 share 模式：同一 cc-switch-server 可能挂多个 share。
+    // 多 share 模式：同一 tokenswitch-client 可能挂多个 share。
     // 用 `?shareId=...` 显式定位，避免老路径"取第一个 share"的歧义。
     let query = url::form_urlencoded::Serializer::new(String::new())
         .append_pair("shareId", share_id)
@@ -22146,7 +22146,7 @@ fn persist_stable_geo(
 async fn lookup_ip_im_geo_at(base_url: &str, ip: &str) -> Option<GeoLookupResult> {
     let url = format!("{}/{ip}", base_url.trim_end_matches('/'));
     let client = reqwest::Client::builder()
-        .user_agent("cc-switch-router/0.1")
+        .user_agent("tokenswitch-router/0.1")
         .timeout(StdDuration::from_secs(3))
         .build()
         .ok()?;
@@ -23661,7 +23661,7 @@ fn validate_settings_receipt(
     });
     if !valid {
         return Err(AppError::UnprocessableEntity(
-            "client reply is missing a matching durable settings receipt; update cc-switch-server"
+            "client reply is missing a matching durable settings receipt; update tokenswitch-client"
                 .into(),
         ));
     }
@@ -24701,7 +24701,7 @@ fn record_runtime_model_health_snapshot_conn(
         .map_err(|e| AppError::Internal(format!("read share subdomain for health failed: {e}")))?
         .unwrap_or_default();
 
-    // Defense in depth: old cc-switch clients (and any future bug on the
+    // Defense in depth: old tokenswitch clients (and any future bug on the
     // sender side) may push model_health entries for app_types that the share
     // isn't actually bound to. The dashboard treats whatever lands in
     // share_model_health_checks as authoritative, so we filter on intake by
@@ -24758,7 +24758,7 @@ fn record_runtime_model_health_snapshot_conn(
             source: summary
                 .source
                 .clone()
-                .unwrap_or_else(|| "cc-switch-scheduled".to_string()),
+                .unwrap_or_else(|| "tokenswitch-scheduled".to_string()),
         };
         if model_health::has_canonical_check(conn, &check)? {
             continue;
@@ -24962,7 +24962,7 @@ fn record_share_model_probe_observation_tx(
         })?;
     let cycle_id = result
         .source
-        .strip_prefix("cc-switch-router-cycle:")
+        .strip_prefix("tokenswitch-router-cycle:")
         .filter(|value| !value.is_empty())
         .ok_or_else(|| AppError::Internal("canonical model probe omitted cycleId".into()))?;
     let actual_model = if result.actual_model.trim().is_empty() {
@@ -26369,7 +26369,7 @@ fn list_recent_share_model_health_checks(
                              WHEN o.observation_id IS NOT NULL THEN NULL ELSE c.error_message END AS error_message,
                         c.checked_at,
                         CASE WHEN o.observation_id IS NOT NULL
-                             THEN 'cc-switch-router-cycle:' || o.cycle_id ELSE c.source END AS source,
+                             THEN 'tokenswitch-router-cycle:' || o.cycle_id ELSE c.source END AS source,
                         ROW_NUMBER() OVER (PARTITION BY c.share_id ORDER BY c.checked_at DESC, c.request_id DESC) AS row_num
                  FROM share_model_health_checks c
                  LEFT JOIN share_model_health_slots s ON s.share_id = c.share_id
@@ -32209,7 +32209,7 @@ pub(crate) mod tests {
 
     pub(crate) fn test_config(name: &str) -> Config {
         let db_path =
-            std::env::temp_dir().join(format!("cc-switch-router-{name}-{}.db", Uuid::new_v4()));
+            std::env::temp_dir().join(format!("tokenswitch-router-{name}-{}.db", Uuid::new_v4()));
         let data_dir = db_path
             .parent()
             .expect("test database parent")
@@ -32227,7 +32227,7 @@ pub(crate) mod tests {
             data_dir,
             database: crate::config::DatabaseConfig::local(db_path),
             host_key_path: std::env::temp_dir()
-                .join(format!("cc-switch-router-{name}-{}.key", Uuid::new_v4())),
+                .join(format!("tokenswitch-router-{name}-{}.key", Uuid::new_v4())),
 
             cleanup_interval_secs: 300,
             lease_retention_secs: 24 * 60 * 60,
@@ -32265,7 +32265,7 @@ pub(crate) mod tests {
             metrics: crate::config::MetricsConfig {
                 enabled: true,
                 db_path: std::env::temp_dir().join(format!(
-                    "cc-switch-router-{name}-{}-metrics.db",
+                    "tokenswitch-router-{name}-{}-metrics.db",
                     Uuid::new_v4()
                 )),
                 retention_days: 7,
@@ -36000,7 +36000,7 @@ pub(crate) mod tests {
             error_category: (status == "failed").then(|| "upstream".into()),
             error_message: (status == "failed").then(|| "probe failed".into()),
             checked_at,
-            source: "cc-switch-router-cycle:utc-test".into(),
+            source: "tokenswitch-router-cycle:utc-test".into(),
         }
     }
 
@@ -36137,7 +36137,7 @@ pub(crate) mod tests {
                 "codex",
                 "openai",
                 "server-test-model@low",
-                "cc-switch-router-cycle:utc-test",
+                "tokenswitch-router-cycle:utc-test",
                 slot_start,
             )
             .await
@@ -36152,7 +36152,7 @@ pub(crate) mod tests {
                     "codex",
                     "openai",
                     "server-test-model@low",
-                    "cc-switch-router-cycle:utc-test",
+                    "tokenswitch-router-cycle:utc-test",
                     slot_start + 599,
                 )
                 .await
@@ -36167,7 +36167,7 @@ pub(crate) mod tests {
                 "codex",
                 "openai",
                 "server-test-model@low",
-                "cc-switch-router-cycle:utc-test",
+                "tokenswitch-router-cycle:utc-test",
                 slot_start + 601,
             )
             .await
@@ -36215,7 +36215,7 @@ pub(crate) mod tests {
                     "codex",
                     "openai",
                     "server-test-model@low",
-                    "cc-switch-router-cycle:utc-test",
+                    "tokenswitch-router-cycle:utc-test",
                     slot_start + 330,
                 )
                 .await
@@ -36232,7 +36232,7 @@ pub(crate) mod tests {
                 "codex",
                 "openai",
                 "server-test-model@low",
-                "cc-switch-router-cycle:utc-test-retry",
+                "tokenswitch-router-cycle:utc-test-retry",
                 retry_slot,
             )
             .await
@@ -36282,7 +36282,7 @@ pub(crate) mod tests {
                     "codex",
                     "openai",
                     "server-test-model@low",
-                    "cc-switch-router-cycle:utc-test-retry",
+                    "tokenswitch-router-cycle:utc-test-retry",
                     retry_slot + 30,
                 )
                 .await
@@ -36336,7 +36336,7 @@ pub(crate) mod tests {
                     "codex",
                     "openai",
                     "server-test-model@low",
-                    "cc-switch-router-cycle:utc-test",
+                    "tokenswitch-router-cycle:utc-test",
                     slot_start,
                 )
                 .await
@@ -36491,7 +36491,7 @@ pub(crate) mod tests {
                 "codex",
                 "openai",
                 "server-test-model@low",
-                "cc-switch-router-cycle:utc-switch",
+                "tokenswitch-router-cycle:utc-switch",
                 switch_slot,
             )
             .await
@@ -36610,7 +36610,7 @@ pub(crate) mod tests {
                     "codex",
                     "openai",
                     "server-test-model@low",
-                    "cc-switch-router-cycle:utc-stale",
+                    "tokenswitch-router-cycle:utc-stale",
                     slot_start,
                 )
                 .await
@@ -36626,7 +36626,7 @@ pub(crate) mod tests {
                     "codex",
                     "openai",
                     "server-test-model@low",
-                    "cc-switch-router-cycle:utc-current",
+                    "tokenswitch-router-cycle:utc-current",
                     slot_start,
                 )
                 .await
@@ -36671,7 +36671,7 @@ pub(crate) mod tests {
                 "codex",
                 "openai",
                 "server-test-model@low",
-                "cc-switch-router-cycle:utc-pause",
+                "tokenswitch-router-cycle:utc-pause",
                 now.timestamp(),
             )
             .await
@@ -36763,7 +36763,7 @@ pub(crate) mod tests {
                     "codex",
                     "openai",
                     "server-test-model@low",
-                    "cc-switch-router-cycle:utc-test",
+                    "tokenswitch-router-cycle:utc-test",
                     slot_start,
                 )
                 .await
@@ -48713,7 +48713,7 @@ pub(crate) mod tests {
         );
         // The frozen body is the chat rendering, not the email one.
         assert!(
-            !text.contains("CC-Switch Router\n"),
+            !text.contains("TokenSwitch Router\n"),
             "the email brand header does not belong in a chat: {text}"
         );
         assert!(
@@ -50810,7 +50810,7 @@ pub(crate) mod tests {
             "unaffected registration batch",
         );
         assert!(registration_batch.subject.contains("registered"));
-        assert!(registration_batch.text.contains("CC-Switch Router"));
+        assert!(registration_batch.text.contains("TokenSwitch Router"));
         let _ = std::fs::remove_file(&config.database.path);
     }
 
@@ -58107,11 +58107,11 @@ pub(crate) mod tests {
         insert_share(&store, "inst-1", "share-1", "share-sub", "active").await;
 
         let now = Utc::now().timestamp();
-        let source = "cc-switch-router-cycle:utc-1787621400";
+        let source = "tokenswitch-router-cycle:utc-1787621400";
         let conn = store.conn.lock().await;
         for request_id in [
             "router-model-health:share-1:1787621400",
-            "cc-switch-health:share-1:codex:grok-4.6:1787621400",
+            "tokenswitch-health:share-1:codex:grok-4.6:1787621400",
         ] {
             conn.execute(
                 "INSERT INTO share_model_health_checks (
@@ -58700,7 +58700,7 @@ pub(crate) mod tests {
         let _ = std::fs::remove_file(&config.database.path);
     }
 
-    /// C-fix: even if a (buggy or pre-fix) cc-switch client pushes
+    /// C-fix: even if a (buggy or pre-fix) tokenswitch client pushes
     /// `model_health.codex` for a share that's only bound to claude, the
     /// router intake must drop the codex entries so the dashboard doesn't
     /// surface them.
@@ -61469,7 +61469,7 @@ pub(crate) mod tests {
                 "codex",
                 "openai",
                 "server-test-model@low",
-                "cc-switch-router-cycle:utc-test",
+                "tokenswitch-router-cycle:utc-test",
                 slot_start,
             )
             .await
@@ -61508,7 +61508,7 @@ pub(crate) mod tests {
                 "codex",
                 "openai",
                 "server-test-model@low",
-                "cc-switch-router-cycle:utc-test-fail",
+                "tokenswitch-router-cycle:utc-test-fail",
                 failed_slot,
             )
             .await
@@ -61529,7 +61529,7 @@ pub(crate) mod tests {
         failed.error_message = Some(
             "quota blocked: upstream rate limit is active until 2026-09-17T10:00:00+00:00".into(),
         );
-        failed.source = "cc-switch-router-cycle:utc-test-fail".into();
+        failed.source = "tokenswitch-router-cycle:utc-test-fail".into();
         assert!(
             store
                 .finish_share_model_health_slot("health-share", failed_slot, &failed_claim, failed,)
@@ -61551,7 +61551,7 @@ pub(crate) mod tests {
                 "codex",
                 "openai",
                 "server-test-model@low",
-                "cc-switch-router-cycle:utc-test-gap",
+                "tokenswitch-router-cycle:utc-test-gap",
                 gap_slot,
             )
             .await

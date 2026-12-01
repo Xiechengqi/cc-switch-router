@@ -15,7 +15,7 @@ function read(filePath) {
 }
 
 function extractFieldKeysFromRust(source) {
-  return [...source.matchAll(/key: "(CC_SWITCH_ROUTER_[^"]+)"/g)].map((match) => match[1]);
+  return [...source.matchAll(/key: "(TOKENSWITCH_ROUTER_[^"]+)"/g)].map((match) => match[1]);
 }
 
 function extractFieldKeysFromMessages(source) {

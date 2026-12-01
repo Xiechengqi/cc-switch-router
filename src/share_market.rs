@@ -62,7 +62,7 @@ const SHARE_ROUTE_HEALTH_FRESHNESS_SECS: i64 = 90;
 const SHARE_NEAR_EXPIRY_DAYS: i64 = 7;
 const MARKET_ALLOWED_APPS: [&str; 3] = ["claude", "codex", "gemini"];
 pub(crate) const SHARE_MARKET_CONTROL_ACTOR_EMAIL: &str = "share-market@router.internal";
-pub(crate) const SHARE_REVISION_CONFLICT_CODE: &str = "cc_switch_share_revision_conflict";
+pub(crate) const SHARE_REVISION_CONFLICT_CODE: &str = "tokenswitch_share_revision_conflict";
 const SHARE_GRANT_CONTRACT_VIOLATION_CODE: &str = "share_market_grant_contract_violation";
 
 const SEAT_AVAILABLE: &str = "available";
@@ -1367,7 +1367,7 @@ fn ensure_share_market_app_scope_supported_tx(
     if version < i64::from(MIN_SHARE_MARKET_CONTRACT_VERSION) {
         return Err(AppError::coded_conflict(
             "share_market_client_upgrade_required",
-            "the Share owner must upgrade cc-switch-server before accepting market rentals",
+            "the Share owner must upgrade tokenswitch-client before accepting market rentals",
             serde_json::json!({
                 "reason": "share_contract_upgrade_required",
                 "currentVersion": version,

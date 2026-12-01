@@ -243,7 +243,7 @@ pub async fn test_channel(
         dashboard_url.trim_end_matches('/')
     );
     let message = crate::notifications::TelegramMessage::html(format!(
-        "{info} <b>通知渠道测试 / CHANNEL TEST</b>\n\n<i>This is a test message from the CC-Switch Router notification bot.</i>\n\n<b>Account</b>  <code>{account}</code>\n<b>Bot</b>  <code>@{bot}</code>\n<b>Time</b>  <code>{time}</code>\n\n⚙️ <a href=\"{settings}\">管理通知渠道 / Manage notifications</a>",
+        "{info} <b>通知渠道测试 / CHANNEL TEST</b>\n\n<i>This is a test message from the TokenSwitch Router notification bot.</i>\n\n<b>Account</b>  <code>{account}</code>\n<b>Bot</b>  <code>@{bot}</code>\n<b>Time</b>  <code>{time}</code>\n\n⚙️ <a href=\"{settings}\">管理通知渠道 / Manage notifications</a>",
         info = crate::notifications::NotificationSeverity::Info.badge(),
         account = crate::telegram::escape_html(&actor_email.trim().to_ascii_lowercase()),
         bot = crate::telegram::escape_html(runtime.username.as_deref().unwrap_or_default()),
@@ -251,7 +251,7 @@ pub async fn test_channel(
         settings = crate::telegram::escape_html(&settings_url),
     ));
     let http = crate::telegram::build_send_http_client(
-        "cc-switch-router/0.1 user-notification-channel-test",
+        "tokenswitch-router/0.1 user-notification-channel-test",
     )
     .map_err(|error| {
         AppError::Internal(format!(
@@ -397,15 +397,15 @@ pub async fn test_email_channel(
     let dashboard = dashboard_url.trim_end_matches('/');
     let settings_url = format!("{dashboard}/settings");
     let stamped = now.to_rfc3339();
-    let subject = "CC-Switch Router email channel test";
+    let subject = "TokenSwitch Router email channel test";
     let escaped_recipient = html_escape_text(&recipient);
     let escaped_time = html_escape_text(&stamped);
     let escaped_settings_url = html_escape_text(&settings_url);
     let text = format!(
-        "This is an email channel test from CC-Switch Router.\n\nAccount: {recipient}\nTime: {stamped}\nSettings: {settings_url}\n"
+        "This is an email channel test from TokenSwitch Router.\n\nAccount: {recipient}\nTime: {stamped}\nSettings: {settings_url}\n"
     );
     let html = format!(
-        "<p>This is an email channel test from CC-Switch Router.</p><p>Account: {escaped_recipient}</p><p>Time: {escaped_time}</p><p><a href=\"{escaped_settings_url}\">Open Settings</a></p>"
+        "<p>This is an email channel test from TokenSwitch Router.</p><p>Account: {escaped_recipient}</p><p>Time: {escaped_time}</p><p><a href=\"{escaped_settings_url}\">Open Settings</a></p>"
     );
     let idempotency_key = format!("user-notification-email-test-{}", Uuid::new_v4());
     let envelope = FrozenEmailEnvelope {
@@ -522,7 +522,7 @@ async fn test_bark_channel(
         dashboard_url.trim_end_matches('/')
     );
     let body = format!(
-        "This is a Bark channel test from CC-Switch Router.\n\nAccount: {}\nTime: {}",
+        "This is a Bark channel test from TokenSwitch Router.\n\nAccount: {}\nTime: {}",
         actor_email.trim().to_ascii_lowercase(),
         now.to_rfc3339()
     );
@@ -531,18 +531,19 @@ async fn test_bark_channel(
         device_key: &device_key,
         title: "通知渠道测试 / CHANNEL TEST",
         body: &body,
-        group: "CC-Switch Router",
+        group: "TokenSwitch Router",
         url: &settings_url,
         id: &request_id,
         level: "active",
     };
-    let http =
-        crate::bark::build_http_client("cc-switch-router/0.1 user-notification-bark-channel-test")
-            .map_err(|error| {
-                AppError::Internal(format!(
-                    "build Bark channel test HTTP client failed: {error}"
-                ))
-            })?;
+    let http = crate::bark::build_http_client(
+        "tokenswitch-router/0.1 user-notification-bark-channel-test",
+    )
+    .map_err(|error| {
+        AppError::Internal(format!(
+            "build Bark channel test HTTP client failed: {error}"
+        ))
+    })?;
     match crate::bark::send(&http, &settings.server_url, &request).await {
         Ok(success) => {
             store
@@ -1421,7 +1422,7 @@ mod tests {
             EmailProviderSettings {
                 api_key: Some("re_test"),
                 from: Some("noreply@example.com"),
-                from_name: Some("CC-Switch Router"),
+                from_name: Some("TokenSwitch Router"),
                 reply_to: None,
             },
             "Admin@example.com",
@@ -1446,7 +1447,7 @@ mod tests {
         );
         assert_eq!(
             payload.get("from").and_then(|value| value.as_str()),
-            Some("CC-Switch Router <noreply@example.com>")
+            Some("TokenSwitch Router <noreply@example.com>")
         );
     }
 

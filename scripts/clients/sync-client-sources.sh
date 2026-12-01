@@ -13,16 +13,16 @@
 #   scripts/clients/sync-client-sources.sh --list     # print the manifest
 #
 # Environment:
-#   CC_SWITCH_CLIENTS_DIR          target directory (default: <repo>/clients)
-#   CC_SWITCH_CLIENTS_MIN_FREE_MB  free space required before each repo (default 768)
-#   CC_SWITCH_CLIENTS_GIT_TIMEOUT  seconds allowed per git network call (default 900)
+#   TOKENSWITCH_CLIENTS_DIR          target directory (default: <repo>/clients)
+#   TOKENSWITCH_CLIENTS_MIN_FREE_MB  free space required before each repo (default 768)
+#   TOKENSWITCH_CLIENTS_GIT_TIMEOUT  seconds allowed per git network call (default 900)
 
 set -euo pipefail
 
 readonly REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-readonly CLIENTS_DIR="${CC_SWITCH_CLIENTS_DIR:-$REPO_ROOT/clients}"
-readonly MIN_FREE_MB="${CC_SWITCH_CLIENTS_MIN_FREE_MB:-768}"
-readonly GIT_TIMEOUT="${CC_SWITCH_CLIENTS_GIT_TIMEOUT:-900}"
+readonly CLIENTS_DIR="${TOKENSWITCH_CLIENTS_DIR:-$REPO_ROOT/clients}"
+readonly MIN_FREE_MB="${TOKENSWITCH_CLIENTS_MIN_FREE_MB:-768}"
+readonly GIT_TIMEOUT="${TOKENSWITCH_CLIENTS_GIT_TIMEOUT:-900}"
 readonly STATE_FILE="$CLIENTS_DIR/SOURCES.tsv"
 
 # name | repository | sparse paths (space separated, empty = whole tree) | what it holds

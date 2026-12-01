@@ -10,19 +10,19 @@ use crate::config::tunnel_domain_host;
 
 const REQUIRED_STARTUP_KEYS: &[StartupField] = &[
     StartupField {
-        key: "CC_SWITCH_ROUTER_TUNNEL_DOMAIN",
+        key: "TOKENSWITCH_ROUTER_TUNNEL_DOMAIN",
         label: "Public tunnel domain",
         prompt: "Public tunnel domain, e.g. router.example.com",
         secret: false,
     },
     StartupField {
-        key: "CC_SWITCH_ROUTER_SSH_PUBLIC_ADDR",
+        key: "TOKENSWITCH_ROUTER_SSH_PUBLIC_ADDR",
         label: "Public SSH address",
         prompt: "Public SSH address sent to clients, e.g. router.example.com:2222",
         secret: false,
     },
     StartupField {
-        key: "CC_SWITCH_ROUTER_RESEND_API_KEY",
+        key: "TOKENSWITCH_ROUTER_RESEND_API_KEY",
         label: "Resend API key",
         prompt: "Resend API key, e.g. re_xxx",
         secret: true,
@@ -64,7 +64,7 @@ pub fn ensure_startup_config(env_path: &Path, mode: StartupConfigMode) -> Result
         anyhow::bail!("{}", missing_config_message(&needs_input, env_path));
     }
 
-    println!("cc-switch-router setup required\n");
+    println!("tokenswitch-router setup required\n");
     println!("Missing or invalid:");
     for field in &needs_input {
         println!("- {} ({})", field.key, field.label);
@@ -83,7 +83,7 @@ pub fn ensure_startup_config(env_path: &Path, mode: StartupConfigMode) -> Result
     write_env_file_atomic(env_path, &sorted).map_err(anyhow::Error::msg)?;
     println!("Saved startup config to {}", env_path.display());
     if matches!(mode, StartupConfigMode::SetupOnly) {
-        println!("Setup complete. Run cc-switch-router to start the service.");
+        println!("Setup complete. Run tokenswitch-router to start the service.");
     }
     Ok(())
 }
@@ -117,7 +117,7 @@ fn missing_config_message(missing: &[&StartupField], env_path: &Path) -> String 
         .collect::<Vec<_>>()
         .join(", ");
     format!(
-        "missing required startup config: {keys}; run `cc-switch-router setup` or edit {}",
+        "missing required startup config: {keys}; run `tokenswitch-router setup` or edit {}",
         env_path.display()
     )
 }
@@ -151,7 +151,7 @@ fn prompt_required(field: &StartupField) -> Result<String> {
 
 fn validate_startup_value(key: &str, value: &str) -> std::result::Result<(), String> {
     match key {
-        "CC_SWITCH_ROUTER_TUNNEL_DOMAIN" => {
+        "TOKENSWITCH_ROUTER_TUNNEL_DOMAIN" => {
             let host = tunnel_domain_host(value)
                 .ok_or_else(|| format!("{key} must contain a public host name"))?;
             if host == "0.0.0.0" || host == "127.0.0.1" || host == "::1" {
@@ -159,7 +159,7 @@ fn validate_startup_value(key: &str, value: &str) -> std::result::Result<(), Str
             }
             Ok(())
         }
-        "CC_SWITCH_ROUTER_SSH_PUBLIC_ADDR" => {
+        "TOKENSWITCH_ROUTER_SSH_PUBLIC_ADDR" => {
             if !value.contains(':') {
                 return Err(format!(
                     "{key} must include a host and port, e.g. router.example.com:2222"
@@ -167,7 +167,7 @@ fn validate_startup_value(key: &str, value: &str) -> std::result::Result<(), Str
             }
             Ok(())
         }
-        "CC_SWITCH_ROUTER_RESEND_API_KEY" => {
+        "TOKENSWITCH_ROUTER_RESEND_API_KEY" => {
             if !value.starts_with("re_") {
                 return Err(format!("{key} should start with re_"));
             }

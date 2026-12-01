@@ -2151,7 +2151,7 @@ pub struct ShareRequestLogEntry {
     pub started_at_ms: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quota_attribution: Option<QuotaAttribution>,
-    /// Downstream clients should prefer the proxied `X-CC-Switch-Request-Id` header as
+    /// Downstream clients should prefer the proxied `X-TokenSwitch-Request-Id` header as
     /// the request id when present so live dashboard events and synced request logs share
     /// one identity.
     #[serde(default)]

@@ -4,7 +4,7 @@ import { bindVisibleInterval } from "./visible-interval";
 import { clearDashboardGetCache, getDashboard } from "./api";
 import type { DashboardResponse } from "./types";
 
-const authKey = "cc_switch_router_auth_v2";
+const authKey = "tokenswitch_router_auth_v2";
 
 test("a hidden dashboard tab does not poll until it is visible again", () => {
   let visibility = "visible";

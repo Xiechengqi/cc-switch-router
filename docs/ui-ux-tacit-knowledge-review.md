@@ -62,7 +62,7 @@
 > 2026-11 更新：该能力已移除（迁移 0102 删除 `dashboard_ux_events`，相关设置与接口一并下线），因为采集的数据从未被任何功能或报表读取。以下为当时的实现记录。
 
 - 新增本地 `dashboard_ux_events` 表和写入接口。
-- 默认关闭：`CC_SWITCH_ROUTER_UX_TELEMETRY_ENABLED=false`。
+- 默认关闭：`TOKENSWITCH_ROUTER_UX_TELEMETRY_ENABLED=false`。
 - 可配置保留天数，范围被限制在安全区间。
 - 数据最多保留 10,000 条。
 - 事件类型、来源和目标类型均使用服务端白名单。

@@ -129,9 +129,9 @@ const REGIONS: &str = include_str!("../regions");
 const SHARE_EDIT_WAKE_RETRY_INTERVAL_SECS: u64 = 20;
 const SHARE_EDIT_WAKE_RETRY_ATTEMPTS: usize = 3;
 const DASHBOARD_REQUEST_TICKER_LIMIT: usize = 100;
-const ROUTER_ACCESS_COOKIE: &str = "__Host-cc_switch_router_session";
-const ROUTER_LOCAL_ACCESS_COOKIE: &str = "cc_switch_router_session";
-const LEGACY_ROUTER_ACCESS_COOKIE: &str = "cc_switch_router_access";
+const ROUTER_ACCESS_COOKIE: &str = "__Host-tokenswitch_router_session";
+const ROUTER_LOCAL_ACCESS_COOKIE: &str = "tokenswitch_router_session";
+const LEGACY_ROUTER_ACCESS_COOKIE: &str = "tokenswitch_router_access";
 const INSTALLATION_CONTROL_BODY_LIMIT_BYTES: usize = 16 * 1024;
 const PASSWORD_BODY_LIMIT_BYTES: usize = 4096;
 const INSTALLATION_UPGRADE_TASK_PAYLOAD_BUDGET_BYTES: usize = 512 * 1024;
@@ -912,7 +912,7 @@ async fn retired_capacity_endpoint() -> StatusCode {
 }
 
 const INSTALL_CLIENT_RELEASE_LINE: &str =
-    "SERVER_RELEASE=\"latest\" # __CC_SWITCH_SERVER_RELEASE__";
+    "SERVER_RELEASE=\"latest\" # __TOKENSWITCH_CLIENT_RELEASE__";
 
 async fn install_client_script(State(state): State<ServerState>, headers: HeaderMap) -> Response {
     let release = state.dynamic.read().await.client_server_release.clone();
@@ -965,7 +965,7 @@ pub(crate) fn render_install_client_script(release: &str) -> Result<String, AppE
     }
     Ok(template.replace(
         INSTALL_CLIENT_RELEASE_LINE,
-        &format!("SERVER_RELEASE=\"{release}\" # __CC_SWITCH_SERVER_RELEASE__"),
+        &format!("SERVER_RELEASE=\"{release}\" # __TOKENSWITCH_CLIENT_RELEASE__"),
     ))
 }
 
@@ -1376,7 +1376,7 @@ async fn upgrade_installation(
             .await?
         } else {
             // Speak directly to the live client-web tunnel backend with a signed ingress
-            // context. Unauthenticated `x-cc-switch-web-*` headers are stripped by the
+            // context. Unauthenticated `x-tokenswitch-web-*` headers are stripped by the
             // Client's `verify_router_ingress` middleware; going through the public URL
             // also fails for Market Clients because the edge proxy will not re-inject
             // Router session identity.
@@ -3343,7 +3343,7 @@ async fn bind_my_bark(
         .await
         .map_err(map_bark_binding_start_error)?;
     let http =
-        crate::bark::build_http_client("cc-switch-router/0.1 bark-binding").map_err(|error| {
+        crate::bark::build_http_client("tokenswitch-router/0.1 bark-binding").map_err(|error| {
             AppError::Internal(format!("build Bark binding HTTP client failed: {error}"))
         })?;
     let scheme = if state.config.use_localhost {
@@ -3358,9 +3358,9 @@ async fn bind_my_bark(
     let validation_id = format!("bark-bind-{attempt_id}");
     let request = crate::bark::PushRequest {
         device_key: &parsed.device_key,
-        title: "CC-Switch Router / Bark channel test",
+        title: "TokenSwitch Router / Bark channel test",
         body: "Bark is now verified for your Router account.",
-        group: "cc-switch-router",
+        group: "tokenswitch-router",
         url: &dashboard_url,
         id: &validation_id,
         level: "active",
@@ -4778,9 +4778,9 @@ mod tests {
 
     #[test]
     fn share_connection_failure_parses_client_account_cooldown() {
-        let body = r#"{"type":"error","error":{"type":"rate_limit_error","message":"provider provider-1 account is rate_limited (account_rate_limit): upstream rate limit is active, retry in 60s (until 2026-09-17T10:00:00Z)","code":"cc_switch_rate_limited","details":{"retryable":true}}}"#;
+        let body = r#"{"type":"error","error":{"type":"rate_limit_error","message":"provider provider-1 account is rate_limited (account_rate_limit): upstream rate limit is active, retry in 60s (until 2026-09-17T10:00:00Z)","code":"tokenswitch_rate_limited","details":{"retryable":true}}}"#;
         let failure = parse_share_connection_failure(429, body).expect("structured failure");
-        assert_eq!(failure.code, "cc_switch_rate_limited");
+        assert_eq!(failure.code, "tokenswitch_rate_limited");
         assert_eq!(failure.scope.as_deref(), Some("account_rate_limit"));
         assert_eq!(failure.provider_id.as_deref(), Some("provider-1"));
         assert_eq!(failure.retry_at.as_deref(), Some("2026-09-17T10:00:00Z"));
@@ -4812,7 +4812,7 @@ mod tests {
                 None
             );
         }
-        let body = r#"{"error":{"code":"cc_switch_rate_limited","details":{"scope":"account_rate_limit","providerId":"p"}}}"#;
+        let body = r#"{"error":{"code":"tokenswitch_rate_limited","details":{"scope":"account_rate_limit","providerId":"p"}}}"#;
         let mut failure = parse_share_connection_failure(429, body).unwrap();
         assert_eq!(
             connection_test_live_health_result(false, 429, 100, None, Some(&failure), "p"),
@@ -4862,7 +4862,7 @@ mod tests {
             path: Some("/v1/responses".into()),
             content_type: Some("application/json".into()),
             caller_email: Some("alice@example.com".into()),
-            body_text: r#"{"error":{"code":"cc_switch_rate_limited"}}"#.into(),
+            body_text: r#"{"error":{"code":"tokenswitch_rate_limited"}}"#.into(),
             body_truncated: false,
             body_capture_reason: "buffered".into(),
             request_source: "user".into(),
@@ -4871,7 +4871,7 @@ mod tests {
         assert_eq!(errors[0].caller_email.as_deref(), Some("a***e@example.com"));
         assert_eq!(
             errors[0].body_text,
-            r#"{"error":{"code":"cc_switch_rate_limited"}}"#
+            r#"{"error":{"code":"tokenswitch_rate_limited"}}"#
         );
         apply_recent_error_email_visibility(&mut errors, true);
         assert_eq!(errors[0].caller_email.as_deref(), Some("a***e@example.com"));
@@ -4902,8 +4902,8 @@ mod tests {
 
     #[test]
     fn bark_credential_is_generated_only_when_enabling_without_one() {
-        const ENABLED: &str = "CC_SWITCH_ROUTER_BARK_ENABLED";
-        const MASTER_KEY: &str = "CC_SWITCH_ROUTER_BARK_CREDENTIAL_MASTER_KEY";
+        const ENABLED: &str = "TOKENSWITCH_ROUTER_BARK_ENABLED";
+        const MASTER_KEY: &str = "TOKENSWITCH_ROUTER_BARK_CREDENTIAL_MASTER_KEY";
 
         let mut updates = BTreeMap::from([(ENABLED.into(), Some("true".into()))]);
         provision_bark_credential_if_needed(
@@ -4929,8 +4929,8 @@ mod tests {
 
     #[test]
     fn bark_credential_provisioning_preserves_existing_sources_and_explicit_updates() {
-        const ENABLED: &str = "CC_SWITCH_ROUTER_BARK_ENABLED";
-        const MASTER_KEY: &str = "CC_SWITCH_ROUTER_BARK_CREDENTIAL_MASTER_KEY";
+        const ENABLED: &str = "TOKENSWITCH_ROUTER_BARK_ENABLED";
+        const MASTER_KEY: &str = "TOKENSWITCH_ROUTER_BARK_CREDENTIAL_MASTER_KEY";
         let enabling = || BTreeMap::from([(ENABLED.into(), Some("true".into()))]);
 
         let mut persisted = enabling();
@@ -5382,7 +5382,7 @@ mod tests {
 
         headers.insert(
             axum::http::header::COOKIE,
-            "other=value; __Host-cc_switch_router_session=cookie-token"
+            "other=value; __Host-tokenswitch_router_session=cookie-token"
                 .parse()
                 .unwrap(),
         );
@@ -5480,7 +5480,7 @@ mod tests {
     fn clear_session_cookie_covers_host_and_domain_cookie() {
         let cookies = build_clear_session_cookies("jptokenswitch.cc", false);
         assert_eq!(cookies.len(), 3);
-        assert!(cookies[0].contains("cc_switch_router_access="));
+        assert!(cookies[0].contains("tokenswitch_router_access="));
         assert!(cookies[0].contains("Max-Age=0"));
         assert!(!cookies[0].contains("Domain="));
         assert!(cookies[1].contains("Domain=.jptokenswitch.cc"));
@@ -5503,17 +5503,17 @@ mod tests {
             "browser_secret",
             Utc::now() + chrono::Duration::minutes(30),
         );
-        assert!(cookie.starts_with("__Host-cc_switch_router_session=browser_secret;"));
+        assert!(cookie.starts_with("__Host-tokenswitch_router_session=browser_secret;"));
         assert!(cookie.contains("Secure"));
         assert!(cookie.contains("HttpOnly"));
         assert!(!cookie.contains("Domain="));
         let mut headers = HeaderMap::new();
         headers.insert(
             header::COOKIE,
-            "cc_switch_router_access=old-access".parse().unwrap(),
+            "tokenswitch_router_access=old-access".parse().unwrap(),
         );
         assert!(extract_router_access_cookie(&headers, false).is_none());
-        headers.insert(header::COOKIE, "__Host-cc_switch_router_session=browser_one; __Host-cc_switch_router_session=browser_two".parse().unwrap());
+        headers.insert(header::COOKIE, "__Host-tokenswitch_router_session=browser_one; __Host-tokenswitch_router_session=browser_two".parse().unwrap());
         assert!(extract_router_access_cookie(&headers, false).is_none());
         assert!(private_control_plane_path("/v1/admin/market-finance/mode"));
         assert!(private_control_plane_path("/v1/market-wallet/transfers"));
@@ -6537,11 +6537,11 @@ mod tests {
     #[test]
     fn probe_error_detail_keeps_the_code_beside_the_message() {
         let detail = probe_error_detail(
-            br#"{"error":{"message":"account is cooling down","type":"cc_switch_rate_limited"}}"#,
+            br#"{"error":{"message":"account is cooling down","type":"tokenswitch_rate_limited"}}"#,
         );
         assert_eq!(
             detail.as_deref(),
-            Some("cc_switch_rate_limited: account is cooling down")
+            Some("tokenswitch_rate_limited: account is cooling down")
         );
     }
 
@@ -6609,10 +6609,10 @@ mod tests {
         assert_eq!(
             probe_status_error(
                 reqwest::StatusCode::TOO_MANY_REQUESTS,
-                br#"{"error":{"message":"cooling down","code":"cc_switch_rate_limited"}}"#,
+                br#"{"error":{"message":"cooling down","code":"tokenswitch_rate_limited"}}"#,
                 Some("share-request-cancelled"),
             ),
-            "upstream returned HTTP 429 Too Many Requests: cc_switch_rate_limited: cooling down"
+            "upstream returned HTTP 429 Too Many Requests: tokenswitch_rate_limited: cooling down"
         );
     }
 
@@ -6624,7 +6624,7 @@ mod tests {
                 (
                     StatusCode::TOO_MANY_REQUESTS,
                     [(header::CONTENT_TYPE, "application/json")],
-                    r#"{"error":{"message":"account is cooling down","type":"cc_switch_rate_limited"}}"#,
+                    r#"{"error":{"message":"account is cooling down","type":"tokenswitch_rate_limited"}}"#,
                 )
             }),
         );
@@ -6650,7 +6650,7 @@ mod tests {
         assert_eq!(
             body.error.as_deref(),
             Some(
-                "upstream returned HTTP 429 Too Many Requests: cc_switch_rate_limited: account is cooling down"
+                "upstream returned HTTP 429 Too Many Requests: tokenswitch_rate_limited: account is cooling down"
             )
         );
     }
@@ -6919,7 +6919,7 @@ async fn read_share_account_reset(
                 )
             }
             crate::ctl_client::CtlError::Rejected { status: 404, .. } => {
-                AppError::Conflict("ACCOUNT_RESET_UNSUPPORTED: upgrade cc-switch-server".into())
+                AppError::Conflict("ACCOUNT_RESET_UNSUPPORTED: upgrade tokenswitch-client".into())
             }
             _ => AppError::ServiceUnavailable(
                 "Account quota preview is unavailable; existing policy was not changed".into(),
@@ -7777,7 +7777,7 @@ async fn refresh_share_runtime(
     }
 
     let client = reqwest::Client::builder()
-        .user_agent("cc-switch-router/0.1 share-runtime-refresh")
+        .user_agent("tokenswitch-router/0.1 share-runtime-refresh")
         .timeout(std::time::Duration::from_secs(5))
         .build()
         .map_err(|e| AppError::Internal(format!("create runtime refresh client failed: {e}")))?;
@@ -8084,7 +8084,7 @@ pub(crate) async fn resolve_router_session(
 }
 
 fn dev_auth_email() -> String {
-    std::env::var("CC_SWITCH_ROUTER_DEV_AUTH_EMAIL")
+    std::env::var("TOKENSWITCH_ROUTER_DEV_AUTH_EMAIL")
         .ok()
         .map(|value| value.trim().to_ascii_lowercase())
         .filter(|value| !value.is_empty())
@@ -8094,7 +8094,7 @@ fn dev_auth_email() -> String {
 fn dev_auth_bypass_enabled() -> bool {
     #[cfg(debug_assertions)]
     {
-        match std::env::var("CC_SWITCH_ROUTER_DEV_AUTH_BYPASS")
+        match std::env::var("TOKENSWITCH_ROUTER_DEV_AUTH_BYPASS")
             .ok()
             .map(|value| value.trim().to_ascii_lowercase())
             .as_deref()
@@ -8161,7 +8161,7 @@ pub(crate) async fn require_admin_session(
     Ok(session)
 }
 
-/// The Router owner (CC_SWITCH_ROUTER_OWNER_EMAIL, or the tunnel-domain
+/// The Router owner (TOKENSWITCH_ROUTER_OWNER_EMAIL, or the tunnel-domain
 /// default admin when unset) holds irreversible finance authority. Other
 /// admins may triage, approve and inspect but not move money or flip modes.
 pub(crate) fn is_finance_owner(config: &crate::config::Config, email: &str) -> bool {
@@ -8627,34 +8627,34 @@ async fn admin_settings_apply(
         || bark_settings_changed;
     let needs_client_notification_validation = needs_client_notification_sync
         || outcome.updated_keys.iter().any(|key| {
-            key == "CC_SWITCH_ROUTER_CLIENT_STALE_SECS"
-                || key == "CC_SWITCH_ROUTER_CLEANUP_INTERVAL_SECS"
+            key == "TOKENSWITCH_ROUTER_CLIENT_STALE_SECS"
+                || key == "TOKENSWITCH_ROUTER_CLEANUP_INTERVAL_SECS"
         });
     if needs_client_notification_validation {
         let mut validation_config = state.config.clone();
         if let Some(value) = outcome
             .new_env_kv
-            .get("CC_SWITCH_ROUTER_CLIENT_STALE_SECS")
+            .get("TOKENSWITCH_ROUTER_CLIENT_STALE_SECS")
             .and_then(|value| value.parse().ok())
         {
             validation_config.client_stale_secs = value;
         } else if outcome
             .updated_keys
             .iter()
-            .any(|key| key == "CC_SWITCH_ROUTER_CLIENT_STALE_SECS")
+            .any(|key| key == "TOKENSWITCH_ROUTER_CLIENT_STALE_SECS")
         {
             validation_config.client_stale_secs = 60 * 60;
         }
         if let Some(value) = outcome
             .new_env_kv
-            .get("CC_SWITCH_ROUTER_CLEANUP_INTERVAL_SECS")
+            .get("TOKENSWITCH_ROUTER_CLEANUP_INTERVAL_SECS")
             .and_then(|value| value.parse().ok())
         {
             validation_config.cleanup_interval_secs = value;
         } else if outcome
             .updated_keys
             .iter()
-            .any(|key| key == "CC_SWITCH_ROUTER_CLEANUP_INTERVAL_SECS")
+            .any(|key| key == "TOKENSWITCH_ROUTER_CLEANUP_INTERVAL_SECS")
         {
             validation_config.cleanup_interval_secs = 300;
         }
@@ -8800,8 +8800,8 @@ fn provision_bark_credential_if_needed(
     existing: &HashMap<String, String>,
     bark: &crate::config::BarkSettings,
 ) {
-    const ENABLED: &str = "CC_SWITCH_ROUTER_BARK_ENABLED";
-    const MASTER_KEY: &str = "CC_SWITCH_ROUTER_BARK_CREDENTIAL_MASTER_KEY";
+    const ENABLED: &str = "TOKENSWITCH_ROUTER_BARK_ENABLED";
+    const MASTER_KEY: &str = "TOKENSWITCH_ROUTER_BARK_CREDENTIAL_MASTER_KEY";
     let enabling = updates
         .get(ENABLED)
         .and_then(|value| value.as_deref())
@@ -8906,7 +8906,7 @@ async fn admin_version(
     let info = build_info();
     let service = detect_service_status();
     let client = reqwest::Client::builder()
-        .user_agent("cc-switch-router/0.1 version-probe")
+        .user_agent("tokenswitch-router/0.1 version-probe")
         .timeout(std::time::Duration::from_secs(8))
         .build()
         .map_err(|e| AppError::Internal(format!("version client failed: {e}")))?;
@@ -9007,7 +9007,7 @@ async fn admin_upgrade_start(
     let session = require_admin_session(&state, &headers).await?;
     ensure_binary_writable()?;
     let client = reqwest::Client::builder()
-        .user_agent("cc-switch-router/0.1 upgrade")
+        .user_agent("tokenswitch-router/0.1 upgrade")
         .build()
         .map_err(|e| AppError::Internal(format!("upgrade client failed: {e}")))?;
     let handle = state
@@ -9333,7 +9333,7 @@ async fn admin_router_log_download(
     );
     headers.insert(
         header::CONTENT_DISPOSITION,
-        HeaderValue::from_static("attachment; filename=\"cc-switch-router.log\""),
+        HeaderValue::from_static("attachment; filename=\"tokenswitch-router.log\""),
     );
     Ok(response)
 }
@@ -9960,7 +9960,7 @@ fn connection_test_live_health_result(
     failure
         .filter(|failure| {
             status_code == 429
-                && failure.code == "cc_switch_rate_limited"
+                && failure.code == "tokenswitch_rate_limited"
                 && failure.scope.as_deref() == Some("account_rate_limit")
                 && failure.provider_id.as_deref() == Some(provider_id)
         })
@@ -10203,7 +10203,7 @@ fn probe_response_mode(value: &str) -> Result<ProbeResponseMode, AppError> {
         "responses_sse" => Ok(ProbeResponseMode::ResponsesSse),
         "gemini_sse" => Ok(ProbeResponseMode::GeminiSse),
         _ => Err(AppError::Conflict(
-            "Share modelProbe response mode is not supported; upgrade or resync cc-switch-server"
+            "Share modelProbe response mode is not supported; upgrade or resync tokenswitch-client"
                 .into(),
         )),
     }
@@ -10577,7 +10577,7 @@ const PROBE_ERROR_DETAIL_CAP: usize = 300;
 
 /// Pulls the human-readable part out of an upstream error body.
 ///
-/// Each shape in play nests it differently — OpenAI and cc-switch use
+/// Each shape in play nests it differently — OpenAI and tokenswitch use
 /// `error.message`, Gemini adds `error.status`, some gateways return a bare
 /// `message` — and a preview truncated at [`TEST_BODY_CAP`] may not parse at
 /// all, in which case the status alone has to carry the report.
@@ -10602,7 +10602,7 @@ fn probe_error_detail(preview: &[u8]) -> Option<String> {
     if message.is_empty() {
         return None;
     }
-    // The code names the failure class (`cc_switch_rate_limited`,
+    // The code names the failure class (`tokenswitch_rate_limited`,
     // `rate_limit_error`, `RESOURCE_EXHAUSTED`) where the message usually only
     // describes the symptom, so keep both when the body carries both.
     let code = error.and_then(|error| {
@@ -11182,7 +11182,7 @@ async fn test_share_connection(
             .cloned()
             .ok_or_else(|| {
                 AppError::Conflict(format!(
-                    "Share Contract modelProbe is unavailable (contract version {}); upgrade or resync cc-switch-server",
+                    "Share Contract modelProbe is unavailable (contract version {}); upgrade or resync tokenswitch-client",
                     share.contract_version
                 ))
             })?;
@@ -11196,7 +11196,7 @@ async fn test_share_connection(
             || crate::store::validate_provider_model_probe(&app, &probe).is_err()
         {
             return Err(AppError::Conflict(
-                "Share modelProbe is incompatible; upgrade or resync cc-switch-server".into(),
+                "Share modelProbe is incompatible; upgrade or resync tokenswitch-client".into(),
             ));
         }
         let body = serde_json::to_string(&probe.body).map_err(|error| {
@@ -11351,7 +11351,7 @@ async fn test_share_connection(
 
     let timeout_ms = input.timeout_ms.unwrap_or(15_000).min(30_000);
     let client = reqwest::Client::builder()
-        .user_agent("cc-switch-router/0.1 test-connection")
+        .user_agent("tokenswitch-router/0.1 test-connection")
         .timeout(std::time::Duration::from_millis(timeout_ms))
         // No redirects: a 3xx mid-flight would otherwise drop Authorization
         // on the second hop (reqwest's default behaviour for cross-origin).
@@ -11370,7 +11370,7 @@ async fn test_share_connection(
     let request = client
         .post(&local_url)
         .header("Host", &public_host)
-        .header("x-cc-switch-dashboard-test", "1")
+        .header("x-tokenswitch-dashboard-test", "1")
         .bearer_auth(&api_token);
     let mut request = match prepared.body {
         ConnectionTestBody::Json(body) => request
@@ -11590,7 +11590,7 @@ async fn recover_share_account_rate_limit(
     .await
     .map_err(|error| match error {
         crate::ctl_client::CtlError::Rejected { status: 404, .. } => AppError::Conflict(
-            "remote cc-switch-server does not support account recovery; upgrade it first".into(),
+            "remote tokenswitch-client does not support account recovery; upgrade it first".into(),
         ),
         crate::ctl_client::CtlError::Timeout => {
             AppError::ServiceUnavailable("account recovery verification timed out".into())

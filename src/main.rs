@@ -136,7 +136,7 @@ use crate::store::{
 
 pub use crate::server_state::{ResendUsageCache, ServerGeo, ServerState};
 
-const APP_NAME: &str = "cc-switch-router";
+const APP_NAME: &str = "tokenswitch-router";
 const HTTP_SHUTDOWN_DRAIN_TIMEOUT: Duration = Duration::from_secs(30);
 const SSH_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(15);
 const BACKGROUND_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(15);
@@ -171,7 +171,7 @@ async fn main() -> Result<()> {
     if crate::config::legacy_request_body_timeout_in_use() {
         tracing::warn!(
             effective_hard_timeout_secs = config.proxy_stream.request_body_timeout_secs,
-            "legacy request body TIMEOUT is still an absolute upload deadline; set CC_SWITCH_ROUTER_PROXY_REQUEST_BODY_MAX_DURATION_SECS=300 to enable longer progressing uploads"
+            "legacy request body TIMEOUT is still an absolute upload deadline; set TOKENSWITCH_ROUTER_PROXY_REQUEST_BODY_MAX_DURATION_SECS=300 to enable longer progressing uploads"
         );
     }
     let _process_lock = crate::process_lock::ProcessLock::acquire(&config.data_dir)?;
@@ -228,7 +228,7 @@ async fn main() -> Result<()> {
         host_key_path = %config.host_key_path.display(),
         host_key_exists = config.host_key_path.exists(),
         env_exists = env_path.exists(),
-        "starting cc-switch-router"
+        "starting tokenswitch-router"
     );
     // 预加载 SSH host key 并计算指纹，提前失败在配置错误；也作为 lease 响应返回给客户端。
     let ssh_host_key = ssh::load_or_generate_host_key(&config.host_key_path)?;
@@ -249,7 +249,7 @@ async fn main() -> Result<()> {
     }
     info!("router dashboard branding enabled: Switch Router logo + favicon");
     let proxy_http = reqwest::Client::builder()
-        .user_agent("cc-switch-router/0.1 proxy")
+        .user_agent("tokenswitch-router/0.1 proxy")
         .connect_timeout(Duration::from_secs(10))
         .pool_idle_timeout(Duration::from_secs(30))
         .pool_max_idle_per_host(64)
@@ -263,7 +263,7 @@ async fn main() -> Result<()> {
     let dynamic = Arc::new(RwLock::new(DynamicSettings::from_config(&config)));
     let client_server_release_validator = Arc::new(
         crate::client_server_release::ClientServerReleaseValidator::new()
-            .context("build cc-switch-server release validator HTTP client failed")?,
+            .context("build tokenswitch-client release validator HTTP client failed")?,
     );
     let alerting = crate::alerting::AlertingService::new(
         config.metrics.db_path.clone(),
@@ -618,7 +618,7 @@ async fn main() -> Result<()> {
         background_shutdown_rx.clone(),
         async move {
             let client = reqwest::Client::builder()
-                .user_agent("cc-switch-router/0.1 route-probe")
+                .user_agent("tokenswitch-router/0.1 route-probe")
                 .timeout(Duration::from_secs(5))
                 .build()?;
 
@@ -651,7 +651,7 @@ async fn main() -> Result<()> {
         background_shutdown_rx.clone(),
         async move {
             let client = reqwest::Client::builder()
-                .user_agent("cc-switch-router/0.1 share-runtime")
+                .user_agent("tokenswitch-router/0.1 share-runtime")
                 .timeout(Duration::from_secs(5))
                 .build()?;
 
@@ -683,7 +683,7 @@ async fn main() -> Result<()> {
         background_shutdown_rx.clone(),
         async move {
             let client = reqwest::Client::builder()
-                .user_agent("cc-switch-router/0.1 share-model-health")
+                .user_agent("tokenswitch-router/0.1 share-model-health")
                 .timeout(crate::share_model_health::BATCH_REQUEST_TIMEOUT)
                 .build()?;
             let mut interval = tokio::time::interval(Duration::from_secs(30));
@@ -803,7 +803,7 @@ async fn main() -> Result<()> {
         background_shutdown_rx.clone(),
         async move {
             let client = reqwest::Client::builder()
-                .user_agent("cc-switch-router/0.1 resend-usage")
+                .user_agent("tokenswitch-router/0.1 resend-usage")
                 .timeout(Duration::from_secs(10))
                 .build()?;
 
@@ -1412,7 +1412,7 @@ async fn record_runtime_model_health_traffic(
             summary.actual_model.clone()
         };
         let request_id = format!(
-            "cc-switch-health:{}:{}:{}:{}",
+            "tokenswitch-health:{}:{}:{}:{}",
             snapshot.share_id, summary.app_type, model, checked_at
         );
         recent_traffic
@@ -1529,7 +1529,7 @@ async fn probe_tunnel_route_health(
 
 async fn resolve_server_geo() -> ServerGeo {
     let client = match reqwest::Client::builder()
-        .user_agent("cc-switch-router/0.1")
+        .user_agent("tokenswitch-router/0.1")
         .timeout(Duration::from_secs(3))
         .build()
     {
@@ -1670,64 +1670,64 @@ fn validate_runtime_config(config: &Config) -> Result<()> {
 fn print_help() {
     println!(
         "\
-cc-switch-router
+tokenswitch-router
 
 Usage:
-  cc-switch-router
-  cc-switch-router setup
-  cc-switch-router check-config
-  cc-switch-router check-db
-  cc-switch-router build-info
-  cc-switch-router user password status --email EMAIL [--env-file PATH] [--offline]
-  cc-switch-router user password set --email EMAIL [--env-file PATH] [--offline]
-  cc-switch-router user password set --email EMAIL --password-stdin --yes
-  cc-switch-router user password result --operation-id UUID [--env-file PATH] [--offline]
-  cc-switch-router help
-  cc-switch-router --help
-  cc-switch-router -h
+  tokenswitch-router
+  tokenswitch-router setup
+  tokenswitch-router check-config
+  tokenswitch-router check-db
+  tokenswitch-router build-info
+  tokenswitch-router user password status --email EMAIL [--env-file PATH] [--offline]
+  tokenswitch-router user password set --email EMAIL [--env-file PATH] [--offline]
+  tokenswitch-router user password set --email EMAIL --password-stdin --yes
+  tokenswitch-router user password result --operation-id UUID [--env-file PATH] [--offline]
+  tokenswitch-router help
+  tokenswitch-router --help
+  tokenswitch-router -h
 
 Environment:
-  CC_SWITCH_ROUTER_API_ADDR              HTTP listen address, default 0.0.0.0:80
-  CC_SWITCH_ROUTER_HTTP_MAX_CONNECTIONS  Inbound TCP connections, default 8192, capped at half the process FD limit
-  CC_SWITCH_ROUTER_SSH_ADDR              SSH listen address, default 0.0.0.0:2222
-  CC_SWITCH_ROUTER_TUNNEL_DOMAIN         Public tunnel domain, required
-  CC_SWITCH_ROUTER_SSH_PUBLIC_ADDR       SSH address sent to clients, required
-  CC_SWITCH_ROUTER_SSH_INACTIVITY_TIMEOUT_SECS Inbound SSH inactivity timeout, default 300
-  CC_SWITCH_ROUTER_SSH_KEEPALIVE_INTERVAL_SECS SSH keepalive interval, default 30
-  CC_SWITCH_ROUTER_SSH_KEEPALIVE_MAX     Unanswered keepalive limit, default 3
-  CC_SWITCH_ROUTER_SSH_CHANNEL_OPEN_TIMEOUT_SECS Forward channel open timeout, default 15
-  CC_SWITCH_ROUTER_SSH_BRIDGE_WRITE_STALL_TIMEOUT_SECS Bridge write-progress timeout, default 300
-  CC_SWITCH_ROUTER_SSH_BRIDGE_HALF_CLOSE_IDLE_TIMEOUT_SECS Half-close idle timeout, default 300
-  CC_SWITCH_ROUTER_SSH_MAX_FORWARD_CONNECTIONS Global pending + active forward limit, default 2048
-  CC_SWITCH_ROUTER_SSH_MAX_FORWARD_CONNECTIONS_PER_TUNNEL Per-tunnel pending + active limit, default 256
-  CC_SWITCH_ROUTER_PROXY_REQUEST_BODY_TIMEOUT_SECS Deprecated hard deadline alias (5-300); MAX_DURATION overrides it
-  CC_SWITCH_ROUTER_PROXY_REQUEST_BODY_MAX_DURATION_SECS Upload hard deadline, default 300 (legacy alias fallback)
-  CC_SWITCH_ROUTER_PROXY_REQUEST_BODY_FIRST_BYTE_TIMEOUT_SECS First nonempty body data timeout, default 30
-  CC_SWITCH_ROUTER_PROXY_REQUEST_BODY_IDLE_TIMEOUT_SECS Body data idle timeout, default 30
-  CC_SWITCH_ROUTER_PROXY_REQUEST_MEMORY_BUDGET_MB Shared ingress buffer/workspace budget, default 256 MiB
-  CC_SWITCH_ROUTER_PROXY_RESPONSE_HEADER_TIMEOUT_SECS Upstream response header timeout, default 120
-  CC_SWITCH_ROUTER_PROXY_STREAM_FIRST_EVENT_TIMEOUT_SECS Share stream first business-event timeout, default 120
-  CC_SWITCH_ROUTER_PROXY_STREAM_IDLE_TIMEOUT_SECS Share stream business-idle timeout, default 900
-  CC_SWITCH_ROUTER_PROXY_DOWNSTREAM_STALL_TIMEOUT_SECS Downstream response stall timeout, default 120
-  CC_SWITCH_ROUTER_PROXY_MAX_REQUEST_LIFETIME_SECS Share request hard lifetime, default 7200
-  CC_SWITCH_ROUTER_RESEND_API_KEY        Resend API key for email login, required
-  CC_SWITCH_ROUTER_RESEND_FROM           Sender email, default noreply@[TUNNEL_DOMAIN]
-  CC_SWITCH_ROUTER_USE_LOCALHOST         Use http for localhost-style domains, default false
-  CC_SWITCH_ROUTER_LEASE_TTL_SECS        Tunnel lease ttl, default 60
-  CC_SWITCH_ROUTER_DATA_DIR              Router-owned local data directory
-  CC_SWITCH_ROUTER_DB_MODE               Business database mode: local or turso, default local
-  CC_SWITCH_ROUTER_DB_PATH               Local libSQL or Embedded Replica file path
-  CC_SWITCH_ROUTER_TURSO_URL              Turso URL, required in turso mode
-  CC_SWITCH_ROUTER_TURSO_AUTH_TOKEN       Turso token, required in turso mode
-  CC_SWITCH_ROUTER_DB_SYNC_INTERVAL_SECS  Embedded Replica pull interval, default 60
-  CC_SWITCH_ROUTER_CLEANUP_INTERVAL_SECS Cleanup interval, default 300
-  CC_SWITCH_ROUTER_LEASE_RETENTION_SECS  Lease retention period, default 86400
-  CC_SWITCH_ROUTER_REQUEST_LOG_RETENTION_DAYS Request history retention, default 30 (1-365)
-  CC_SWITCH_ROUTER_CLIENT_STALE_SECS     Mark clients offline and purge shares after no heartbeat, default 3600
-  CC_SWITCH_ROUTER_CLIENT_INSTALLATION_RETENTION_SECS Delete installation records after offline retention, default 21600
-  CC_SWITCH_ROUTER_PAUSED_SHARE_STALE_SECS Delete paused shares after no update, default 3600
+  TOKENSWITCH_ROUTER_API_ADDR              HTTP listen address, default 0.0.0.0:80
+  TOKENSWITCH_ROUTER_HTTP_MAX_CONNECTIONS  Inbound TCP connections, default 8192, capped at half the process FD limit
+  TOKENSWITCH_ROUTER_SSH_ADDR              SSH listen address, default 0.0.0.0:2222
+  TOKENSWITCH_ROUTER_TUNNEL_DOMAIN         Public tunnel domain, required
+  TOKENSWITCH_ROUTER_SSH_PUBLIC_ADDR       SSH address sent to clients, required
+  TOKENSWITCH_ROUTER_SSH_INACTIVITY_TIMEOUT_SECS Inbound SSH inactivity timeout, default 300
+  TOKENSWITCH_ROUTER_SSH_KEEPALIVE_INTERVAL_SECS SSH keepalive interval, default 30
+  TOKENSWITCH_ROUTER_SSH_KEEPALIVE_MAX     Unanswered keepalive limit, default 3
+  TOKENSWITCH_ROUTER_SSH_CHANNEL_OPEN_TIMEOUT_SECS Forward channel open timeout, default 15
+  TOKENSWITCH_ROUTER_SSH_BRIDGE_WRITE_STALL_TIMEOUT_SECS Bridge write-progress timeout, default 300
+  TOKENSWITCH_ROUTER_SSH_BRIDGE_HALF_CLOSE_IDLE_TIMEOUT_SECS Half-close idle timeout, default 300
+  TOKENSWITCH_ROUTER_SSH_MAX_FORWARD_CONNECTIONS Global pending + active forward limit, default 2048
+  TOKENSWITCH_ROUTER_SSH_MAX_FORWARD_CONNECTIONS_PER_TUNNEL Per-tunnel pending + active limit, default 256
+  TOKENSWITCH_ROUTER_PROXY_REQUEST_BODY_TIMEOUT_SECS Deprecated hard deadline alias (5-300); MAX_DURATION overrides it
+  TOKENSWITCH_ROUTER_PROXY_REQUEST_BODY_MAX_DURATION_SECS Upload hard deadline, default 300 (legacy alias fallback)
+  TOKENSWITCH_ROUTER_PROXY_REQUEST_BODY_FIRST_BYTE_TIMEOUT_SECS First nonempty body data timeout, default 30
+  TOKENSWITCH_ROUTER_PROXY_REQUEST_BODY_IDLE_TIMEOUT_SECS Body data idle timeout, default 30
+  TOKENSWITCH_ROUTER_PROXY_REQUEST_MEMORY_BUDGET_MB Shared ingress buffer/workspace budget, default 256 MiB
+  TOKENSWITCH_ROUTER_PROXY_RESPONSE_HEADER_TIMEOUT_SECS Upstream response header timeout, default 120
+  TOKENSWITCH_ROUTER_PROXY_STREAM_FIRST_EVENT_TIMEOUT_SECS Share stream first business-event timeout, default 120
+  TOKENSWITCH_ROUTER_PROXY_STREAM_IDLE_TIMEOUT_SECS Share stream business-idle timeout, default 900
+  TOKENSWITCH_ROUTER_PROXY_DOWNSTREAM_STALL_TIMEOUT_SECS Downstream response stall timeout, default 120
+  TOKENSWITCH_ROUTER_PROXY_MAX_REQUEST_LIFETIME_SECS Share request hard lifetime, default 7200
+  TOKENSWITCH_ROUTER_RESEND_API_KEY        Resend API key for email login, required
+  TOKENSWITCH_ROUTER_RESEND_FROM           Sender email, default noreply@[TUNNEL_DOMAIN]
+  TOKENSWITCH_ROUTER_USE_LOCALHOST         Use http for localhost-style domains, default false
+  TOKENSWITCH_ROUTER_LEASE_TTL_SECS        Tunnel lease ttl, default 60
+  TOKENSWITCH_ROUTER_DATA_DIR              Router-owned local data directory
+  TOKENSWITCH_ROUTER_DB_MODE               Business database mode: local or turso, default local
+  TOKENSWITCH_ROUTER_DB_PATH               Local libSQL or Embedded Replica file path
+  TOKENSWITCH_ROUTER_TURSO_URL              Turso URL, required in turso mode
+  TOKENSWITCH_ROUTER_TURSO_AUTH_TOKEN       Turso token, required in turso mode
+  TOKENSWITCH_ROUTER_DB_SYNC_INTERVAL_SECS  Embedded Replica pull interval, default 60
+  TOKENSWITCH_ROUTER_CLEANUP_INTERVAL_SECS Cleanup interval, default 300
+  TOKENSWITCH_ROUTER_LEASE_RETENTION_SECS  Lease retention period, default 86400
+  TOKENSWITCH_ROUTER_REQUEST_LOG_RETENTION_DAYS Request history retention, default 30 (1-365)
+  TOKENSWITCH_ROUTER_CLIENT_STALE_SECS     Mark clients offline and purge shares after no heartbeat, default 3600
+  TOKENSWITCH_ROUTER_CLIENT_INSTALLATION_RETENTION_SECS Delete installation records after offline retention, default 21600
+  TOKENSWITCH_ROUTER_PAUSED_SHARE_STALE_SECS Delete paused shares after no update, default 3600
 Default env file:
-  $HOME/.cc-switch-router/.env
+  $HOME/.tokenswitch-router/.env
   The file is auto-created on first start when missing.
 "
     );
@@ -1815,7 +1815,7 @@ mod tests {
         assert!(
             error
                 .to_string()
-                .contains("CC_SWITCH_ROUTER_BARK_SERVER_URL")
+                .contains("TOKENSWITCH_ROUTER_BARK_SERVER_URL")
         );
     }
 }

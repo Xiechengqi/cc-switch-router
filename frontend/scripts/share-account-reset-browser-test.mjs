@@ -53,10 +53,10 @@ try {
     let online = false;
     page.on("pageerror",error => errors.push(error.message));
     await page.addInitScript(() => {
-      localStorage.setItem("cc_switch_router_locale_v1","en");
-      localStorage.setItem("cc_switch_router_auth_v2", JSON.stringify({accessToken:"dashboard-token",expiresAt:"2099-01-01T00:00:00Z"}));
-      sessionStorage.setItem("cc_switch_share_api_token_v1","share-token");
-      sessionStorage.setItem("cc_switch_share_api_email_v1","owner@example.com");
+      localStorage.setItem("tokenswitch_router_locale_v1","en");
+      localStorage.setItem("tokenswitch_router_auth_v2", JSON.stringify({accessToken:"dashboard-token",expiresAt:"2099-01-01T00:00:00Z"}));
+      sessionStorage.setItem("tokenswitch_share_api_token_v1","share-token");
+      sessionStorage.setItem("tokenswitch_share_api_email_v1","owner@example.com");
     });
     await page.route(/\/(v1|share-api)\//,async route => {
       const req=route.request();

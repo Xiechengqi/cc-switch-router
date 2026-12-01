@@ -281,7 +281,7 @@ Owner 收到的是 DujiaoPay 商户实际入金资产，Router 给出的却是 U
 
 - `rollout_state`（off/canary/live）见 §5.1；`enabled` 由触发器保持为兼容投影。readiness 的 `channel_no_current_live_topup` 改为 `channel_none_live`。
 - `market_payment_channel_settings` 保存托管/直付模式、允许方式、单渠道金额上下限和手续费模型；修改不产生新凭据 revision、不重新试运行。允许方式以渠道设置为唯一来源：整体替换产生的新 revision 复制当前设置，请求里的 `allowedMethods` 只在新建渠道时作为初值。手续费只用于 Owner 总览的成本估算。整体替换不再允许把签名渠道降为仅查单。
-- 主密钥支持版本环 `CC_SWITCH_ROUTER_MARKET_PAYMENT_MASTER_KEYS="2:<key>,1:<key>"`；`POST /v1/admin/market-payment-channels/rewrap` 用最新版本重新加密所有 revision。库中已有支付凭据而主密钥缺失时进程拒绝启动，不再静默生成新密钥；启动自检把无法解密的渠道置 `off` 并告警。
+- 主密钥支持版本环 `TOKENSWITCH_ROUTER_MARKET_PAYMENT_MASTER_KEYS="2:<key>,1:<key>"`；`POST /v1/admin/market-payment-channels/rewrap` 用最新版本重新加密所有 revision。库中已有支付凭据而主密钥缺失时进程拒绝启动，不再静默生成新密钥；启动自检把无法解密的渠道置 `off` 并告警。
 - 每日（近 7 天）与每周（全量）以 `GET /v1/orders?status=paid` 扫描各商户，已付未入账的本地单立即排队查单，Router 形状却无本地单的已付订单开 `gateway_orphan_paid_order` 并告警（`market_gateway_sweeps` 可断点续扫）。若已付网关单对应的本地单已按 `never_created` 结案，扫描绑定网关单号、清除结案原因，按迟到付款正常入账，并开 `topup_never_created_contradicted` 告警。扫描在独立任务中运行，不阻塞充值对账与 Webhook 唤醒。订单列表缺少 `total` 或含无法解析的条目时，不能作为"查无此单"的证明。
 
 ### 14.4 通知与告警（0071）
@@ -296,7 +296,7 @@ Owner 收到的是 DujiaoPay 商户实际入金资产，Router 给出的却是 U
 
 ### 14.6 Owner 资金操作与角色（0073）
 
-- Owner 定义为 `CC_SWITCH_ROUTER_OWNER_EMAIL`（未配置时为隧道域名默认管理员）。财务模式、暂停、渠道凭据与试运行、渠道设置、主密钥重加密、手动认领入账、外部退款冲正、收入冻结的放置与释放、严重 case 结案、提现与退款的标记已付只允许 Owner；其他管理员可查看、审批、处置非严重 case 和 50 美元以内的争议退款。
+- Owner 定义为 `TOKENSWITCH_ROUTER_OWNER_EMAIL`（未配置时为隧道域名默认管理员）。财务模式、暂停、渠道凭据与试运行、渠道设置、主密钥重加密、手动认领入账、外部退款冲正、收入冻结的放置与释放、严重 case 结案、提现与退款的标记已付只允许 Owner；其他管理员可查看、审批、处置非严重 case 和 50 美元以内的争议退款。
 - `manual-credit`：网关报告已付但来源为商户认领/人工时，Owner 登记转账哈希后入账；回执进入同一唯一索引，journal 动作为 `credit_manual`，不计入渠道转正或切换验收证据。
 - `reverse`：商户在 DujiaoPay 登记退款后，按金额从买家可用余额冲正，不足部分记 `owner_loss`。两者都先 dry-run 预览；手动入账每单至多一次，外部冲正允许凭不同外部证据分多次执行，累计不超过原实付；冲正提交必须带回预览的 `expectedShortfallMinor`，余额在预览后变化则返回 409，且只作用于未结的 `external_refund_recorded` case。
 
@@ -305,7 +305,7 @@ Owner 收到的是 DujiaoPay 商户实际入金资产，Router 给出的却是 U
 - 标记已付必须由 Owner 手填转账时间、实际到账额与可选网络费，与申请额不一致须填差异原因；审批人与打款人相同会写入审计。单笔提现上限 5,000 美元，同时最多 3 笔未结。Provider/买家可撤回尚未审批的提现/退款。
 - 修改提现地址需邮件一次性验证码（15 分钟、5 次尝试），完成后通知；24 小时冷静期保留。
 - 普通余额退款申请已退役；历史外部退款义务保留审计处置。新钱包转账仅允许使用“可用余额 − 已到期未预留服务义务”，详见 §15。
-- 暂停合同在第 5 天提醒、默认第 7 天（`CC_SWITCH_ROUTER_MARKET_SUSPENDED_TERMINATE_DAYS`）进入清理终止；因分域冻结暂停的（`suspension_cause = finance_hold`）不计时，冻结解除后从解除时刻重新计时；迁移时已暂停的合同从迁移时刻开始计时，保证都能收到提醒。暂停中的合同可以关闭自动续费。每小时提醒 72/24 小时内余额不足的自动续费和不足一天的按秒预算。
+- 暂停合同在第 5 天提醒、默认第 7 天（`TOKENSWITCH_ROUTER_MARKET_SUSPENDED_TERMINATE_DAYS`）进入清理终止；因分域冻结暂停的（`suspension_cause = finance_hold`）不计时，冻结解除后从解除时刻重新计时；迁移时已暂停的合同从迁移时刻开始计时，保证都能收到提醒。暂停中的合同可以关闭自动续费。每小时提醒 72/24 小时内余额不足的自动续费和不足一天的按秒预算。
 - 收入解锁改为单事务逐笔 savepoint，单批 200 笔。解锁失败的批次加 `manual` 冻结并开 `earning_unlock_failed` case、告警 Owner，不再停在队首阻塞其余收入；case 结案或手动释放后重新参与解锁。
 
 ### 14.8 已知未实现

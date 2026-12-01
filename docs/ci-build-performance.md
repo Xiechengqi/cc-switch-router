@@ -6,7 +6,7 @@
 
 2026-10-24 检查的三次公开运行总耗时分别为 12 分 36 秒、24 分 25 秒、22 分 05 秒，发布时间仅约 18–30 秒。主要瓶颈是构建与重复迁移，不是上传 release 文件。
 
-2026-11-30 改造前，抽查 10 次成功发布平均用时 19 分 37 秒，最后完成的前置任务都是 Rust 测试。其中一次总耗时 21 分 31 秒，release 二进制提前 15 分 07 秒就绪。该次 Rust 准备与编译用时 2 分 28 秒，随后各组测试串行用时 18 分 39 秒。[运行记录](https://github.com/Xiechengqi/cc-switch-router/actions/runs/46418173103)
+2026-11-30 改造前，抽查 10 次成功发布平均用时 19 分 37 秒，最后完成的前置任务都是 Rust 测试。其中一次总耗时 21 分 31 秒，release 二进制提前 15 分 07 秒就绪。该次 Rust 准备与编译用时 2 分 28 秒，随后各组测试串行用时 18 分 39 秒。[运行记录](https://github.com/Xiechengqi/tokenswitch-router/actions/runs/46418173103)
 
 ## 任务依赖
 
@@ -26,7 +26,7 @@
 
 编译任务用 libtest 的 `--list` 枚举每个二进制，扣除标记为 ignored 的用例。每条规则都必须至少匹配一个可运行用例，命中数写入 Job Summary。同一个二进制中的用例由首个匹配的分组负责。不同二进制各自保留其同名用例。执行时使用 `--exact` 传入完整名称，运行失败或实际通过数偏离清单都会阻止发布。
 
-用改造前两次成功运行的日志逐条核对，48 条筛选规则的选中集合都与新清单一致。在 `2ec802b` 上，1,291 条通过记录涉及 1,230 个不同用例。在 `988344a` 上，1,294 条通过记录涉及 1,232 个不同用例。[2ec802b 日志](https://github.com/Xiechengqi/cc-switch-router/actions/runs/46418173103/job/141846133411) · [988344a 日志](https://github.com/Xiechengqi/cc-switch-router/actions/runs/46427776476/job/141879127779)
+用改造前两次成功运行的日志逐条核对，48 条筛选规则的选中集合都与新清单一致。在 `2ec802b` 上，1,291 条通过记录涉及 1,230 个不同用例。在 `988344a` 上，1,294 条通过记录涉及 1,232 个不同用例。[2ec802b 日志](https://github.com/Xiechengqi/tokenswitch-router/actions/runs/46418173103/job/141846133411) · [988344a 日志](https://github.com/Xiechengqi/tokenswitch-router/actions/runs/46427776476/job/141879127779)
 
 ## 缓存边界
 
@@ -34,7 +34,7 @@
 - Twemoji 源文件单独缓存；生成的 flags 按生成脚本、国家列表、lockfile 的哈希缓存。
 - Next.js 仅缓存 `.next/cache`，按系统、Node 主版本、依赖与配置隔离；每个 SHA 保存新缓存，并从同作用域最近一次成功缓存恢复。CI 显式启用当前 Next.js 版本的 Turbopack 生产构建磁盘缓存。
 - Rust 测试与 release 使用独立的 `Swatinem/rust-cache` 键，工具链、依赖锁文件与 profile 的变化不会混用产物。
-- `CC_SWITCH_ROUTER_BUILD_COMMIT` 只传给 release 的 Cargo 编译步骤。依赖缓存键可以跨提交复用，二进制继续嵌入当前 SHA。
+- `TOKENSWITCH_ROUTER_BUILD_COMMIT` 只传给 release 的 Cargo 编译步骤。依赖缓存键可以跨提交复用，二进制继续嵌入当前 SHA。
 - 不缓存整个 `.next` 或 `frontend/out`，不直接发布缓存中的业务二进制。导出目录只经当前 workflow 的 artifact 传递。
 
 首次启用、工具链/lockfile 更新或缓存淘汰时仍会有冷构建成本。并行可以缩短等待时间，不保证减少 GitHub runner 总分钟数。
@@ -57,9 +57,9 @@
 
 ## 防止旧产物发布
 
-release 构建通过 `CC_SWITCH_ROUTER_BUILD_COMMIT` 显式传入完整 workflow SHA，构建脚本检查格式并将短 SHA 写入版本信息。缺省时本地构建仍从 Git 读取版本。
+release 构建通过 `TOKENSWITCH_ROUTER_BUILD_COMMIT` 显式传入完整 workflow SHA，构建脚本检查格式并将短 SHA 写入版本信息。缺省时本地构建仍从 Git 读取版本。
 
-发布文件是剥离普通符号的 Linux AMD64 ELF。CI 将匹配的函数符号单独保存到 `router-symbols-<commit>-<attempt>` Actions artifact，保留 14 天。排障时将其中的 `cc-switch-router.debug` 放在对应二进制旁，GDB 可通过 GNU debug link 加载。
+发布文件是剥离普通符号的 Linux AMD64 ELF。CI 将匹配的函数符号单独保存到 `router-symbols-<commit>-<attempt>` Actions artifact，保留 14 天。排障时将其中的 `tokenswitch-router.debug` 放在对应二进制旁，GDB 可通过 GNU debug link 加载。
 
 `scripts/ci/verify-release.mjs` 读取最终文件的 `build-info`，校验 commit、版本和时间，再逐项核对本次前端导出和模型价格目录。对压缩资源，校验器从本次 Cargo 编译报告定位构建目录，确认压缩字节存在于 ELF，并将解压结果与源文件逐字节比较。普通资源直接校验原始字节。
 

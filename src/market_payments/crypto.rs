@@ -13,8 +13,8 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::error::AppError;
 
 const KEY_FILE: &str = "market-payment-master-key";
-const KEY_RING_ENV: &str = "CC_SWITCH_ROUTER_MARKET_PAYMENT_MASTER_KEYS";
-const SINGLE_KEY_ENV: &str = "CC_SWITCH_ROUTER_MARKET_PAYMENT_MASTER_KEY";
+const KEY_RING_ENV: &str = "TOKENSWITCH_ROUTER_MARKET_PAYMENT_MASTER_KEYS";
+const SINGLE_KEY_ENV: &str = "TOKENSWITCH_ROUTER_MARKET_PAYMENT_MASTER_KEY";
 const NONCE_LEN: usize = 24;
 
 /// Versioned master keys. New secrets are sealed with the highest version;
@@ -30,7 +30,7 @@ pub(super) struct PaymentCipher {
 impl PaymentCipher {
     /// Load the key ring.
     ///
-    /// * `CC_SWITCH_ROUTER_MARKET_PAYMENT_MASTER_KEYS="2:<key>,1:<key>"`
+    /// * `TOKENSWITCH_ROUTER_MARKET_PAYMENT_MASTER_KEYS="2:<key>,1:<key>"`
     ///   provides explicit versions.
     /// * Otherwise version 1 comes from `..._MASTER_KEY` or the data-dir key
     ///   file. The file is generated only when no credentials exist yet;

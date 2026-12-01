@@ -345,7 +345,7 @@ if (entry.technicalInput !== false) {
 
 驱动计算的价目表显然是 technical input；provider 图标能通过是因为它们是惰性展示资产。
 
-**因此采用「派生而非搬运」**，与 `cc-switch-server/src/proxy/cache_injector.rs` 文件头那套
+**因此采用「派生而非搬运」**，与 `tokenswitch-client/src/proxy/cache_injector.rs` 文件头那套
 「repository-owned code with in-module tests + Historical adaptation attribution」是同一做法：
 
 ```
@@ -455,7 +455,7 @@ lower(trim(actual_model))  非空 → 用之
 ### 6.5 服务层级解析
 
 `share_request_logs` 已有三列服务层级信息，且**确实在产生数据**：
-`cc-switch-server/src/proxy/codex_request_policy.rs:97` 在 fast mode 开启时写入
+`tokenswitch-client/src/proxy/codex_request_policy.rs:97` 在 fast mode 开启时写入
 `effective_service_tier = "priority"`，经 `state.rs:22140` → `store.rs:15627` 落库。
 
 priority 层级在官方价目里约为标准价的 2×（flex 约 0.5×）。**忽略这一维会对 priority 流量系统性低估约一半。**

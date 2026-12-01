@@ -67,13 +67,13 @@ if (captureScreenshots) await mkdir(artifacts, { recursive: true });
     let retiredMoneyRequests = 0;
     await page.addInitScript(() => {
       localStorage.setItem(
-        "cc_switch_router_locale_v1",
+        "tokenswitch_router_locale_v1",
         new URL(location.href).searchParams.get("testLocale") || "zh-CN",
       );
-      if (!localStorage.getItem("cc_switch_router_client_market_shop_browse_v1"))
-        localStorage.setItem("cc_switch_router_client_market_shop_browse_v1", JSON.stringify({ scope: "mine", country: "JP", rentableOnly: true }));
+      if (!localStorage.getItem("tokenswitch_router_client_market_shop_browse_v1"))
+        localStorage.setItem("tokenswitch_router_client_market_shop_browse_v1", JSON.stringify({ scope: "mine", country: "JP", rentableOnly: true }));
       localStorage.setItem(
-        "cc_switch_router_auth_v2",
+        "tokenswitch_router_auth_v2",
         JSON.stringify({
           authDeviceId: "test",
           publicKey: "test",

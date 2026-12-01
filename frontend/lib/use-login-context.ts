@@ -9,7 +9,7 @@ const snapshot = () => loginContextKey(readAuthState());
 
 function subscribe(changed: () => void) {
   const storageChanged = (event: StorageEvent) => {
-    if (event.key === null || event.key === "cc_switch_router_auth_v2") changed();
+    if (event.key === null || event.key === "tokenswitch_router_auth_v2") changed();
   };
   window.addEventListener("router-auth-changed", changed);
   window.addEventListener("storage", storageChanged);

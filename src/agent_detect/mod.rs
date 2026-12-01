@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 pub const AGENT_DETECT_RULESET: &str = "2026-11-30.1";
 
 /// Explicit declaration header. Removed before forwarding to a Share.
-pub const AGENT_HEADER: &str = "x-cc-switch-agent";
+pub const AGENT_HEADER: &str = "x-tokenswitch-agent";
 
 /// Reserved unified-host path prefix: `/agent/<key>/...`.
 pub const AGENT_PATH_PREFIX: &str = "/agent/";

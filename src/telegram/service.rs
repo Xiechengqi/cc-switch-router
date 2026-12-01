@@ -114,8 +114,9 @@ pub async fn run_telegram_bot_service(
     dynamic: Arc<RwLock<DynamicSettings>>,
     config: Config,
 ) -> anyhow::Result<()> {
-    let update_http = telegram::build_update_http_client("cc-switch-router/0.1 telegram-updates")?;
-    let send_http = telegram::build_send_http_client("cc-switch-router/0.1 telegram-replies")?;
+    let update_http =
+        telegram::build_update_http_client("tokenswitch-router/0.1 telegram-updates")?;
+    let send_http = telegram::build_send_http_client("tokenswitch-router/0.1 telegram-replies")?;
     let worker_id = format!("telegram-inbound-{}", Uuid::new_v4());
     let mut applied: Option<AppliedConfig> = None;
     let mut last_webhook_health_check = Instant::now();
@@ -365,7 +366,7 @@ async fn reconcile(
             let secret = desired.webhook_secret.as_deref().unwrap_or_default();
             if secret.trim().is_empty() {
                 return Err(TelegramFailure::config(
-                    "webhook mode requires CC_SWITCH_ROUTER_TELEGRAM_WEBHOOK_SECRET",
+                    "webhook mode requires TOKENSWITCH_ROUTER_TELEGRAM_WEBHOOK_SECRET",
                 ));
             }
             telegram::set_webhook(http, &desired.token, &webhook_url(config), secret).await?;
@@ -931,7 +932,7 @@ fn not_bound_reply() -> TelegramMessage {
 
 fn help_text(config: &Config) -> TelegramMessage {
     TelegramMessage::html(format!(
-        "{info} <b>CC-Switch Router 通知机器人</b>\n\n在账户页绑定 Telegram，通知就会送到这个对话。\nLink this chat on the account page and notifications arrive here.\n\n<b>/status</b>  查看状态 / show status\n<b>/unbind</b>  解除绑定 / unlink\n\n⚙️ <a href=\"{settings}\">账户通知设置 / Notification settings</a>",
+        "{info} <b>TokenSwitch Router 通知机器人</b>\n\n在账户页绑定 Telegram，通知就会送到这个对话。\nLink this chat on the account page and notifications arrive here.\n\n<b>/status</b>  查看状态 / show status\n<b>/unbind</b>  解除绑定 / unlink\n\n⚙️ <a href=\"{settings}\">账户通知设置 / Notification settings</a>",
         info = Sev::Info.badge(),
         settings = escape_html(&account_settings_url(config)),
     ))

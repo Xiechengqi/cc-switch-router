@@ -359,7 +359,7 @@ impl BodyContext {
 
     pub fn finish(&self, mut response: Response) -> Response {
         response.headers_mut().insert(
-            "x-cc-switch-ingress-request-id",
+            "x-tokenswitch-ingress-request-id",
             HeaderValue::from_str(&self.request_id).unwrap(),
         );
         // HTTP/2 only resets the rejected stream; never send Connection there.
@@ -406,11 +406,11 @@ impl BodyContext {
             .headers_mut()
             .insert("x-share-router-error", HeaderValue::from_static("true"));
         response.headers_mut().insert(
-            "x-cc-switch-error-scope",
+            "x-tokenswitch-error-scope",
             HeaderValue::from_static("router"),
         );
         response.headers_mut().insert(
-            "x-cc-switch-error-code",
+            "x-tokenswitch-error-code",
             HeaderValue::from_str(&error.kind.code(unified)).unwrap(),
         );
         if error.kind.status() == StatusCode::SERVICE_UNAVAILABLE {

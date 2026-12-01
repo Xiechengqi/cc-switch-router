@@ -1,12 +1,12 @@
 [Unit]
-Description=cc-switch Router HTTPS clock fallback
-Documentation=file:///opt/cc-switch-router/docs/runbook-clock-skew-401.md
+Description=tokenswitch Router HTTPS clock fallback
+Documentation=file:///opt/tokenswitch-router/docs/runbook-clock-skew-401.md
 Wants=network-online.target
 After=network-online.target
 
 [Service]
 Type=oneshot
-ExecStart=/opt/cc-switch-router/scripts/ops/http-timesync.sh
+ExecStart=/opt/tokenswitch-router/scripts/ops/http-timesync.sh
 User=root
 Group=root
 CapabilityBoundingSet=CAP_SYS_TIME

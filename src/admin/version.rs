@@ -6,11 +6,11 @@ use std::time::Instant;
 
 use crate::error::AppError;
 
-pub const SERVICE_UNIT: &str = "cc-switch-router.service";
-pub const BINARY_INSTALL_PATH: &str = "/usr/local/bin/cc-switch-router";
-pub const BINARY_ROLLBACK_PATH: &str = "/usr/local/bin/cc-switch-router.bak";
-pub const SERVICE_LOG_PATH: &str = "/var/log/cc-switch-router.log";
-pub const RELEASE_BINARY_URL: &str = "https://github.com/Xiechengqi/cc-switch-router/releases/download/latest/cc-switch-router-linux-amd64";
+pub const SERVICE_UNIT: &str = "tokenswitch-router.service";
+pub const BINARY_INSTALL_PATH: &str = "/usr/local/bin/tokenswitch-router";
+pub const BINARY_ROLLBACK_PATH: &str = "/usr/local/bin/tokenswitch-router.bak";
+pub const SERVICE_LOG_PATH: &str = "/var/log/tokenswitch-router.log";
+pub const RELEASE_BINARY_URL: &str = "https://github.com/Xiechengqi/tokenswitch-router/releases/download/latest/tokenswitch-router-linux-amd64";
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]

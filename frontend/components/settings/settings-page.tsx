@@ -100,7 +100,7 @@ type ClientServerReleaseCheck = {
   result?: ClientServerReleaseValidation;
 };
 
-const CLIENT_SERVER_RELEASE_KEY = "CC_SWITCH_ROUTER_CLIENT_SERVER_RELEASE";
+const CLIENT_SERVER_RELEASE_KEY = "TOKENSWITCH_ROUTER_CLIENT_SERVER_RELEASE";
 const LEGACY_WALLET_SECTION = "wallet_payments";
 const MAP_SECTION = "map";
 
@@ -158,7 +158,7 @@ function SettingsWorkspace() {
     schema: { ...fullSnapshot.schema, sections: fullSnapshot.schema.sections.filter(section => section.id !== "wallet_risk" || canManageFinance) },
   }), [fullSnapshot, canManageFinance]);
   const [savedNavigation, setSavedNavigation, navigationReady] = usePersistentState<unknown>(
-    "cc_switch_router_settings_navigation_v2", null,
+    "tokenswitch_router_settings_navigation_v2", null,
   );
   const { activeCategory, activeSections } = settingsNavigation(savedNavigation);
   // A deep link (`?section=` or the older `?panel=`) wins over the remembered
@@ -607,16 +607,16 @@ function SettingsWorkspace() {
         return (
           <EmailChannelPanel
             refreshToken={settingsRevision}
-            apiKeyConfigured={!!values.CC_SWITCH_ROUTER_RESEND_API_KEY?.hasValue}
+            apiKeyConfigured={!!values.TOKENSWITCH_ROUTER_RESEND_API_KEY?.hasValue}
             fromConfigured={
-              !!(values.CC_SWITCH_ROUTER_RESEND_FROM?.hasValue
-                || values.CC_SWITCH_ROUTER_RESEND_FROM?.effectiveHasValue)
+              !!(values.TOKENSWITCH_ROUTER_RESEND_FROM?.hasValue
+                || values.TOKENSWITCH_ROUTER_RESEND_FROM?.effectiveHasValue)
             }
             pendingRestart={
-              !!values.CC_SWITCH_ROUTER_RESEND_API_KEY?.pendingRestart
-              || !!values.CC_SWITCH_ROUTER_RESEND_FROM?.pendingRestart
-              || !!values.CC_SWITCH_ROUTER_RESEND_FROM_NAME?.pendingRestart
-              || !!values.CC_SWITCH_ROUTER_RESEND_REPLY_TO?.pendingRestart
+              !!values.TOKENSWITCH_ROUTER_RESEND_API_KEY?.pendingRestart
+              || !!values.TOKENSWITCH_ROUTER_RESEND_FROM?.pendingRestart
+              || !!values.TOKENSWITCH_ROUTER_RESEND_FROM_NAME?.pendingRestart
+              || !!values.TOKENSWITCH_ROUTER_RESEND_REPLY_TO?.pendingRestart
             }
           />
         );

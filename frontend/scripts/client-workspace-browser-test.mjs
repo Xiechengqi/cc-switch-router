@@ -15,9 +15,9 @@ async function participant(email, accessToken) {
   await context.addInitScript(
     ({ base, email, accessToken }) => {
       if (location.origin !== base) return;
-      localStorage.setItem("cc_switch_router_locale_v1", "en");
+      localStorage.setItem("tokenswitch_router_locale_v1", "en");
       localStorage.setItem(
-        "cc_switch_router_auth_v2",
+        "tokenswitch_router_auth_v2",
         JSON.stringify({
           email,
           accessToken,
@@ -96,7 +96,7 @@ try {
     await workspace.evaluate(
       () =>
         JSON.stringify(localStorage).includes("accessToken") &&
-        !!JSON.parse(localStorage.getItem("cc_switch_router_auth_v2") || "{}").accessToken,
+        !!JSON.parse(localStorage.getItem("tokenswitch_router_auth_v2") || "{}").accessToken,
     ),
     false,
   );

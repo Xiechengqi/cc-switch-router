@@ -81,8 +81,8 @@ test("header forms use the plain entry and declare the Agent", () => {
     assert.ok(!snippet.baseUrl.includes("/agent/"), snippet.id);
   }
   assert.match(byId("claude-code").get("claude-code:header:ANTHROPIC_CUSTOM_HEADERS")?.code || "",
-    /export ANTHROPIC_CUSTOM_HEADERS="x-cc-switch-agent: claude-code"/);
-  assert.match(byId("codex").get("codex:header:http_headers")?.code || "", /http_headers = \{ "x-cc-switch-agent" = "codex" \}/);
+    /export ANTHROPIC_CUSTOM_HEADERS="x-tokenswitch-agent: claude-code"/);
+  assert.match(byId("codex").get("codex:header:http_headers")?.code || "", /http_headers = \{ "x-tokenswitch-agent" = "codex" \}/);
   assert.match(byId("grok").get("grok:header:extra_headers")?.code || "", /extra_headers = /);
   assert.equal(byId("claude-code").get("claude-code:header:ANTHROPIC_CUSTOM_HEADERS")?.baseUrl, entry);
 });

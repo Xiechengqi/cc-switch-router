@@ -1,7 +1,7 @@
 //! Control-plane RPC client: server → installation.
 //!
 //! The dashboard is allowed to *request* share-settings changes, but the
-//! cc-switch-server installation remains the single source of truth for its own config.
+//! tokenswitch-client installation remains the single source of truth for its own config.
 //! Rather than wait for the client to poll the pending-edit queue and re-sync
 //! (slow, and lossy if the client applies a patch only partially), the server
 //! calls the client's local `/_ctl/apply_share_settings` API synchronously over
@@ -970,7 +970,7 @@ mod tests {
             status: 409,
             body: "{\"error\":\"truncated".into(),
             message: Some("authoritative revision conflict".into()),
-            code: Some("cc_switch_share_revision_conflict".into()),
+            code: Some("tokenswitch_share_revision_conflict".into()),
             retryable: Some(true),
             current_config_revision: None,
             current_share: None,

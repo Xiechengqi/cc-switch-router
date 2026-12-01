@@ -1364,11 +1364,11 @@ fn normalize_llm_status(status: &str, status_code: Option<u16>) -> String {
 
 fn error_kind_from_status(status: &str, status_code: Option<u16>) -> Option<String> {
     const LOCAL_CONCURRENCY_CODES: &[&str] = &[
-        "cc_switch_user_concurrency_limit_exceeded",
-        "cc_switch_share_concurrency_limit_exceeded",
-        "cc_switch_provider_account_concurrency_limit_exceeded",
-        "cc_switch_free_share_ip_concurrency_limit_exceeded",
-        "cc_switch_image_concurrency_limit_exceeded",
+        "tokenswitch_user_concurrency_limit_exceeded",
+        "tokenswitch_share_concurrency_limit_exceeded",
+        "tokenswitch_provider_account_concurrency_limit_exceeded",
+        "tokenswitch_free_share_ip_concurrency_limit_exceeded",
+        "tokenswitch_image_concurrency_limit_exceeded",
     ];
     if status == "concurrency_limited"
         || LOCAL_CONCURRENCY_CODES
@@ -1566,7 +1566,7 @@ mod tests {
     #[test]
     fn concurrency_metrics_require_a_stable_local_code() {
         assert_eq!(
-            error_kind_from_status("cc_switch_user_concurrency_limit_exceeded", Some(409))
+            error_kind_from_status("tokenswitch_user_concurrency_limit_exceeded", Some(409))
                 .as_deref(),
             Some("concurrency_limited")
         );

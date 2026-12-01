@@ -112,7 +112,7 @@ fn parse_latest(body: &[u8], now: i64) -> Result<MarketFxSnapshot> {
 
 fn client() -> Result<reqwest::Client> {
     reqwest::Client::builder()
-        .user_agent("cc-switch-router/0.1 market-fx")
+        .user_agent("tokenswitch-router/0.1 market-fx")
         .connect_timeout(Duration::from_secs(5))
         .timeout(Duration::from_secs(10))
         .build()

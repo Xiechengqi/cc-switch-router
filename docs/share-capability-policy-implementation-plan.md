@@ -2,7 +2,7 @@
 
 > 状态：代码实施、整体 review 和本地回归已完成；未部署。真实 Provider / App / 模型和生产采用保持 `live_pending`。实际交付与验证见第 14 节，前面的验收要求不等于真实上游已经通过。
 >
-> 日期：2026-11-17。适用仓库：`cc-switch-router` 与 `cc-switch-server`。
+> 日期：2026-11-17。适用仓库：`tokenswitch-router` 与 `tokenswitch-client`。
 >
 > 核对基线：Router `dbbd308`，Server `92fce0f`。Router 起始已有 16 个修改中的文件，原始 diff 已单独保存；实施保留其批量水位、价格与布局改动，并衔接有关 `unpricedUsage` 合同。Server 起始工作区干净。
 >

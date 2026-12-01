@@ -18,8 +18,8 @@ export type ClientUpgradeObservedFacts = {
   tunnelOnline: boolean;
 };
 
-export const CLIENT_UPGRADE_STORAGE_PREFIX_V2 = "cc_switch_router_client_upgrade_v2:";
-export const CLIENT_UPGRADE_STORAGE_PREFIX = "cc_switch_router_client_upgrade_v3:";
+export const CLIENT_UPGRADE_STORAGE_PREFIX_V2 = "tokenswitch_router_client_upgrade_v2:";
+export const CLIENT_UPGRADE_STORAGE_PREFIX = "tokenswitch_router_client_upgrade_v3:";
 export const IDLE_CLIENT_UPGRADE_STATE: ClientUpgradeState = { phase: "idle", startedAt: 0 };
 
 export function clientUpgradeStorageKey(installationId: string) {

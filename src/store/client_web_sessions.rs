@@ -10,7 +10,7 @@ use axum::{
     routing::{get, post},
 };
 
-pub(crate) const WINDOW_HEADER: &str = "x-cc-switch-client-web-session";
+pub(crate) const WINDOW_HEADER: &str = "x-tokenswitch-client-web-session";
 const MAX_SESSIONS: usize = 16_384;
 
 #[derive(Clone)]
