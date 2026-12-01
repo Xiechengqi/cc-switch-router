@@ -67,7 +67,7 @@ pub(super) fn notify_tenant_tx(
     c.execute(
         "INSERT OR IGNORE INTO user_notification_events(id,scope,recipient_email,category,event_kind,object_kind,object_id,payload_json,created_at_ms)
          SELECT 'lease:'||r.id||':'||?2,'user',r.tenant_email,'client',?3,'client_lease',r.id,
-                json_patch(json_object('clientLabel',r.alias),?4),?5
+                json_patch(json_object('clientLabel',coalesce(r.host_label,r.alias)),?4),?5
            FROM online_client_leases r WHERE r.id=?1",
         params![lease, key, kind, payload.to_string(), at_ms],
     )

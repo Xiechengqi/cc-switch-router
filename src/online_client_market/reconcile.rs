@@ -180,14 +180,20 @@ struct Rental {
     buyer: String,
     seller: String,
     email: String,
+    /// Internal handle: names the lease's entry-gate public host.
+    #[cfg_attr(not(test), allow(dead_code))]
     alias: String,
+    /// Public name the tenant uses, and the `alias` the Client's grant holds:
+    /// the Client's own subdomain, or the lease's `rent-` alias for legacy
+    /// leases.
+    label: String,
     until: i64,
     cutoff: Option<i64>,
     management_version: i64,
 }
 fn current(c: &Connection, id: &str) -> Result<Option<Rental>, AppError> {
-    c.query_row("SELECT id,state,buyer_id,seller_id,tenant_email,alias,grant_until,cutoff_at,management_version FROM online_client_leases WHERE installation_id=?1 AND released_at IS NULL",
-        params![id],|r|Ok(Rental{id:r.get(0)?,state:r.get(1)?,buyer:r.get(2)?,seller:r.get(3)?,email:r.get(4)?,alias:r.get(5)?,until:r.get(6)?,cutoff:r.get(7)?,management_version:r.get(8)?})).optional().market()
+    c.query_row("SELECT id,state,buyer_id,seller_id,tenant_email,alias,grant_until,cutoff_at,management_version,coalesce(host_label,alias) FROM online_client_leases WHERE installation_id=?1 AND released_at IS NULL",
+        params![id],|r|Ok(Rental{id:r.get(0)?,state:r.get(1)?,buyer:r.get(2)?,seller:r.get(3)?,email:r.get(4)?,alias:r.get(5)?,until:r.get(6)?,cutoff:r.get(7)?,management_version:r.get(8)?,label:r.get(9)?})).optional().market()
 }
 fn take_work(c: &Connection, id: &str) -> Result<(i64, Option<Pending>, Value), AppError> {
     let seq = c
@@ -241,7 +247,7 @@ fn record(c: &Connection, lease: &Rental, events: &[AccessEvent]) -> Result<(), 
         c.execute("INSERT OR IGNORE INTO online_client_events(lease_id,event_key,kind,recorded_at,occurrences) VALUES(?1,?2,?3,?4,?5)",params![lease.id,e.id,e.kind,e.at,e.occurrences.unwrap_or(1)]).market()?;
         c.execute("INSERT OR IGNORE INTO user_notification_events(id,scope,recipient_email,category,event_kind,object_kind,object_id,payload_json,created_at_ms)
             VALUES(?1,'user',?2,'client',?6,'client',?3,?4,?5)",
-            params![format!("lease:{}:{}",lease.id,e.id),lease.email,lease.id,json!({"clientLabel":lease.alias,"action":e.kind,"count":e.occurrences.unwrap_or(1)}).to_string(),e.at.saturating_mul(1000), if e.kind.starts_with("tenant_") { "client_workspace_management" } else { "client_workspace_access" }]).market()?;
+            params![format!("lease:{}:{}",lease.id,e.id),lease.email,lease.id,json!({"clientLabel":lease.label,"action":e.kind,"count":e.occurrences.unwrap_or(1)}).to_string(),e.at.saturating_mul(1000), if e.kind.starts_with("tenant_") { "client_workspace_management" } else { "client_workspace_access" }]).market()?;
     }
     let received: Vec<_> = events.iter().take(1024).map(|event| &event.id).collect();
     c.execute(
@@ -297,7 +303,7 @@ fn activate(c: &Connection, id: &str, l: &Rental, now: i64) -> Result<(), AppErr
     c.execute("UPDATE online_client_leases SET state='active',activated_at=?2 WHERE id=?1 AND state='starting'",params![l.id,now]).market()?;
     c.execute("UPDATE public_hosts SET lifecycle='active',revision=revision+1,updated_at=?2 WHERE subject_id=?1 AND kind='client' AND lifecycle='disabled'",params![l.id,at]).market()?;
     c.execute("INSERT OR IGNORE INTO user_notification_events(id,scope,recipient_email,category,event_kind,object_kind,object_id,payload_json,created_at_ms)
-        VALUES(?1,'user',?2,'client','client_workspace_ready','client_lease',?3,?4,?5)",params![format!("lease:{}:ready",l.id),l.email,l.id,json!({"clientLabel":l.alias}).to_string(),now*1000]).market()?;
+        VALUES(?1,'user',?2,'client','client_workspace_ready','client_lease',?3,?4,?5)",params![format!("lease:{}:ready",l.id),l.email,l.id,json!({"clientLabel":l.label}).to_string(),now*1000]).market()?;
     Ok(())
 }
 fn release(c: &Connection, l: &Rental, now: i64) -> Result<(), AppError> {
@@ -404,19 +410,21 @@ fn apply_status(
     if let Some(hardware) = &st.hardware {
         hardware.validate()?;
         c.execute("UPDATE online_client_listings SET check_json=?2,hardware_at=?3 WHERE installation_id=?1",
-            params![id,json!({"exclusiveManagement":st.exclusive_management,"ownerRental":st.owner_rental,"hardware":hardware,"version":st.version.chars().take(80).collect::<String>()}).to_string(),now]).market()?;
+            params![id,json!({"exclusiveManagement":st.exclusive_management,"ownerRental":st.owner_rental,"physicalHostLease":st.physical_host_lease,"hardware":hardware,"version":st.version.chars().take(80).collect::<String>()}).to_string(),now]).market()?;
     } else {
         c.execute(
             "UPDATE online_client_listings SET check_json=json_patch(
                  CASE WHEN json_valid(check_json) THEN check_json ELSE '{}' END,
-                 json_object('ownerRental',json(?2),'exclusiveManagement',json(?3)))
+                 json_object('ownerRental',json(?2),'exclusiveManagement',json(?3),'physicalHostLease',json(?4)))
              WHERE installation_id=?1 AND CASE WHEN json_valid(check_json) THEN
                  json_type(check_json,'$.ownerRental') IS NOT ?2 OR
-                 json_type(check_json,'$.exclusiveManagement') IS NOT ?3 ELSE 1 END",
+                 json_type(check_json,'$.exclusiveManagement') IS NOT ?3 OR
+                 json_type(check_json,'$.physicalHostLease') IS NOT ?4 ELSE 1 END",
             params![
                 id,
                 st.owner_rental.to_string(),
-                st.exclusive_management.to_string()
+                st.exclusive_management.to_string(),
+                st.physical_host_lease.to_string()
             ],
         )
         .market()?;
@@ -467,7 +475,7 @@ fn apply_status(
         }
         let same = grant.is_some_and(|g| {
             g.lease_id == l.id
-                && g.alias == l.alias
+                && g.alias.eq_ignore_ascii_case(&l.label)
                 && g.tenant_email == l.email
                 && g.buyer_id.as_ref().is_none_or(|id| id == &l.buyer)
         });
@@ -1082,7 +1090,7 @@ mod tests {
                 buyer_id: Some(r.buyer.clone()),
                 lease_id: r.id.clone(),
                 tenant_email: r.email.clone(),
-                alias: r.alias.clone(),
+                alias: r.label.clone(),
                 expires_at: r.until,
             }),
             running_lease: rental.map(|r| r.id.clone()),
@@ -1092,6 +1100,7 @@ mod tests {
             hardware: None,
             events: vec![],
             version: "test".into(),
+            physical_host_lease: false,
         }
     }
 

@@ -476,8 +476,8 @@ Client 在 installation 心跳中声明 `marketLeaseV1: true`。Router 通过绑
 | 路径 | 输入和结果 |
 |---|---|
 | `/_ctl/market/check` | `{challenge}`。检查工作区和 Share 状态，经业务出站代理回报出口，返回硬件与版本。 |
-| `/_ctl/market/command` | `{sequence,action}`。操作为 `list`、`unlist`、`begin`、`extend`、`fence`、`clean`、`cancel` 或 `return`。begin 的 grant 包含 `leaseId,buyerId,tenantEmail,alias,expiresAt`。完全相同的命令可重放，每个 installation 拒绝落后或同序号冲突的命令。 |
-| `/_ctl/market/status` | 返回 `sequence,listedOwner,grant,runningLease,switching,fenced,cleanupSafe,events` 和版本。每批最多 1024 个事件。Router 事务落库后用 `{leaseId,received:[eventId,...]}` 确认该批；重复投递和重复确认均幂等。可传 `hardware:true` 刷新资源。返回 `exclusiveManagement,upgradeBusy,awaitingReturn`。清理后仍保持本机锁，Client 确认 `return` 后 Router 完成释放，再发送匹配的 `releasedLeaseId` 解除本机锁。丢失的确认可在下次探测重试。 |
+| `/_ctl/market/command` | `{sequence,action}`。操作为 `list`、`unlist`、`begin`、`extend`、`fence`、`clean`、`cancel` 或 `return`。begin 的 grant 包含 `leaseId,buyerId,tenantEmail,alias,expiresAt`。`alias` 是 `rent-<20 hex>` 别名，或在实体子域租约中就是该 Client 自己的隧道子域；Client 只接受这两种形式。完全相同的命令可重放，每个 installation 拒绝落后或同序号冲突的命令。 |
+| `/_ctl/market/status` | 返回 `sequence,listedOwner,grant,runningLease,switching,fenced,cleanupSafe,events` 和版本。每批最多 1024 个事件。Router 事务落库后用 `{leaseId,received:[eventId,...]}` 确认该批；重复投递和重复确认均幂等。可传 `hardware:true` 刷新资源。返回 `exclusiveManagement,upgradeBusy,awaitingReturn`，以及 `physicalHostLease: true`（Client 能把自己的子域交给租户；缺省为 false，Router 退回 `rent-` 别名租约）。清理后仍保持本机锁，Client 确认 `return` 后 Router 完成释放，再发送匹配的 `releasedLeaseId` 解除本机锁。丢失的确认可在下次探测重试。 |
 | `/_ctl/market/upgrade`、`/_ctl/market/upgrade-status` | 空闲安装校验 owner 和升级委托。租期内校验签名、租约 ID、买家 ID、租户邮箱和有效期。升级任务带租约前缀并强制完成重启，状态及日志按租约隔离。 |
 
 新维护回执使用 `tenant_upgrade`、`tenant_auto_upgrade`、`tenant_restart`、`tenant_rollback`。历史卖家协助和终端回执沿用原有分类及去重键。迁移 0129 将既有租约标记为管理版本 1。Router 封锁其物理公网窗口，保留原买家的有效工作区。旧程序按原规则处理宿主本机访问。首次原位迁移须先更新宿主 Client。Router 核对签名回执的序号、独占能力、租约、别名、租户邮箱、回执中的买家 ID（若有）、运行工作区及授权截止时间。只有租约仍有效且工作区未封锁、未切换时才原位写入版本 2。原租约 ID、账务及清理流程继续使用。已成交的旧报价仍可重取原回执，未成交的旧报价须重新获取。

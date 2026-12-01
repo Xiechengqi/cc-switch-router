@@ -4,7 +4,7 @@ fn current_scope(
     c: &Connection,
     id: &str,
 ) -> Result<Option<(String, String, String, String)>, AppError> {
-    c.query_row("SELECT id,alias,tenant_email,state FROM online_client_leases WHERE installation_id=?1 AND released_at IS NULL",params![id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional().market()
+    c.query_row("SELECT id,coalesce(host_label,alias),tenant_email,state FROM online_client_leases WHERE installation_id=?1 AND released_at IS NULL",params![id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional().market()
 }
 pub(crate) fn check_nonce(
     c: &Connection,

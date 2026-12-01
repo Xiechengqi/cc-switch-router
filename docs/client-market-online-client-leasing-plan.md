@@ -10,7 +10,7 @@
 | D2 | 开租关闭所有人的 Web Terminal，结束已有 PTY。 |
 | D3 | 卖家在 Client Market 的「我的挂售 → 添加」选择自己的设备，也可从 Clients 卡片直接带入该机。Router 确认设备在线并具备独占管理能力后才接受上架。 |
 | D4 | 租期内卖家**不能使用该 Client 的能力**：不能用自己的账号、Share 或流量，也包括卖家本机 CLI 经回环地址访问。 |
-| D5 | 租期内控制台与应用管理权归租户。卖家的物理域名、本机管理接口和旧凭据均不能进入。 |
+| D5 | 租期内控制台与应用管理权归租户。卖家本人、本机管理接口和旧凭据均不能进入。支持实体子域租赁的 Client（状态上报 `physicalHostLease`）把**自己的子域直接交给租户**：好的子域本身就是租用理由（2026-12-01 调整，见 §5.4）。 |
 | D6 | 租户可在 Router Clients 页发起升级，在工作区重启、升级、回滚及设置自动升级策略。 |
 | D7 | 从 SSH 托管切换到在线供给时采用空环境。已有在线租赁库通过迁移 0129 保留原租约、报价和回执，新租约直接采用独占管理。 |
 | D8 | 只运行一个常驻进程（即 Client 本身），不在主机上另装 Agent 或 standby。 |
@@ -176,13 +176,19 @@ Client 在本进程内读取 cgroup 的有效 CPU、内存和工作区数据盘�
 
 ### 5.4 入口与路由
 
-- 每份租约分配一个租户子域名，Router 侧把它映射到同一 installation 的租户工作区。租户的 Share 使用 `{slug}--{租户子域名}`。
-- 租期内卖家原子域名关闭控制台入口。
-- 租约结束时删除映射，前租户手里的地址、票据和 token 立即失效。
+- 每份租约仍分配内部句柄 `rent-<20 hex>`（`online_client_leases.alias`），它的 public host 是租约的生命周期闸门：开通前 disabled，reconcile 确认工作区后激活，结束时 tombstone。
+- **实体子域租赁（2026-12-01 起的默认）**：Client 上报 `physicalHostLease: true` 时，报价把该 Client 当前的隧道子域 S 写进 `hostLabel`，成交时存入 `online_client_leases.host_label`（迁移 0146，未释放租约间唯一）。下发给 Client 的 grant `alias` 就是 S，租户直接使用 `https://S.<域>` 和 `{slug}--S` 的 Share。报价后子域改名或 Client 降级会让成交返回「Client offer changed」，需重新报价。
+  - Router 代理在 S 上按租约状态放行：active 走租户路径（与别名租约相同的票据、终端禁用、`tenant_session_required`），starting 返回 409 `lease_starting`，已结束未释放返回 410 `lease_ended`。根路径 GET 跳转到 Router 的「打开工作区」或租用记录，与 `rent-` 主机一致。
+  - `rent-` 主机在实体租约下不再解析（`alias()` 只认 `host_label IS NULL` 的旧租约）。
+  - 租期内子域不可改名（`client_market_pins_installation`），也不能被别的 Client 申请（`label_held_without_tunnel` 检查 `host_label`）。
+- **旧租约与旧 Client**：`host_label` 为 NULL，租户使用 `rent-` 别名，卖家原子域名关闭控制台入口（403 `workspace_leased`）。
+- 商店卡片对可实体租的 Client 公开显示子域（`physicalHost`、`hostUrl`）并支持按子域搜索；其他 Client 仍显示中性标签。
+- 租约结束时撤销闸门，前租户手里的票据和 token 立即失效；实体租约结束后同一子域回到卖家。
 
 ### 5.5 Share 归属
 
 - 租户创建或导入的 Share 使用当前工作区身份。Router 核对签名请求所属租约，将 Share 与 `leaseId` 绑定。租户是 Share 车位的收款人。[Share 归属](../src/online_client_market/shares.rs)
+- 实体子域租约结束后，租户 Share 的主机名 `{slug}--S` 保留 30 天（`TENANT_SHARE_LABEL_QUARANTINE`），期间卖家不能用同名 Share 接走前租户 API 用户的流量；超过 30 天按原规则随子域复用。
 - 租约结束后，先撤销租户公网访问，再结清其挂售和第三方车位。Client 的清理回执与资金结算分别记录。原卖家恢复可租需要同时满足清理与结算条件。[Share Market 立即退租](share-market-immediate-termination.md)
 
 ### 5.6 Web 访问委托

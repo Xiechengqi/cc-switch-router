@@ -311,6 +311,15 @@ export function ClientPickRow({
   );
 }
 
+/** The rented subdomain's host name, e.g. `figode.tokenswitch.org`. */
+function listingHost(listing: Pick<OnlineListing, "hostUrl" | "label">) {
+  try {
+    return listing.hostUrl ? new URL(listing.hostUrl).host : listing.label;
+  } catch {
+    return listing.label;
+  }
+}
+
 function hardwareLine(
   hw: OnlineListing["hardware"],
   locale: string,
@@ -462,6 +471,14 @@ export function ClientOfferCard({
         ) : (
           <h3 id={nameId} className="truncate text-sm font-semibold tracking-tight text-foreground">{name}</h3>
         )}
+        {listing.physicalHost && listing.title?.trim() ? (
+          <p
+            className="truncate font-mono text-[11px] text-slate-600"
+            title={t("clientMarket.shop.hostName", { host: listingHost(listing) })}
+          >
+            {listingHost(listing)}
+          </p>
+        ) : null}
         {listing.sellerEmail ? (
           <p className="truncate text-[11px] text-muted-foreground" title={listing.sellerEmail}>
             {t("clientMarket.shop.seller", { email: listing.sellerEmail })}

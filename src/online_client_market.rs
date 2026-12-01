@@ -161,6 +161,10 @@ struct ClientStatus {
     capability: String,
     #[serde(default)]
     owner_rental: bool,
+    /// The Client accepts a grant on its own subdomain (`grant.alias` equal to
+    /// its tunnel subdomain) instead of only a `rent-…` alias.
+    #[serde(default)]
+    physical_host_lease: bool,
     owner_email: String,
     listed_owner: Option<String>,
     sequence: i64,
@@ -821,6 +825,7 @@ async fn list(
             .filter(|h| h.validate().is_ok())
             .ok_or_else(|| ListingBlocker::HardwareUnavailable.error())?;
         let snapshot = json!({"exclusiveManagement":st.exclusive_management, "ownerRental":st.owner_rental,
+            "physicalHostLease":st.physical_host_lease,
             "hardware":hardware, "version":st.version.chars().take(80).collect::<String>()});
         let (sequence, egress_verified): (i64, bool) = tx.query_row(
             "UPDATE online_client_listings SET sequence=max(sequence,?3+1),challenge=NULL,
@@ -948,6 +953,25 @@ struct Terms {
     price: i64,
     days: Option<u32>,
     trial: i64,
+    /// The Client's own subdomain when the tenant is served on it; `None`
+    /// keeps the legacy `rent-…` alias for Clients without that capability.
+    host_label: Option<String>,
+}
+/// The public name a new lease on `id` would use: the Client's own subdomain
+/// when its signed status says it can serve a tenant there.
+fn lease_host_label(tx: &Connection, id: &str) -> Result<Option<String>, AppError> {
+    tx.query_row(
+        "SELECT t.subdomain FROM online_client_listings l
+           JOIN installation_client_tunnels t ON t.installation_id=l.installation_id AND t.enabled=1
+          WHERE l.installation_id=?1
+            AND CASE WHEN json_valid(l.check_json)
+                     THEN json_type(l.check_json,'$.physicalHostLease') IS 'true' ELSE 0 END",
+        params![id],
+        |r| r.get::<_, Option<String>>(0),
+    )
+    .optional()
+    .market()
+    .map(Option::flatten)
 }
 fn buyable(
     tx: &Transaction<'_>,
@@ -975,6 +999,7 @@ fn buyable(
         price: if self_rental { 0 } else { listing_price },
         days: if self_rental { None } else { days },
         trial: if self_rental { 0 } else { trial },
+        host_label: lease_host_label(tx, id)?,
     };
     if self_rental {
         if !owner_capable {
@@ -1060,6 +1085,7 @@ fn create_quote(
         "cyclePriceMinor": terms.price, "trialSeconds": trial_seconds,
         "freeDays": terms.days, "autoRenew": auto_renew, "currency": "USD",
         "healthPolicy": "utc_hour_10_of_12_v1", "terminationPolicy": termination,
+        "hostLabel": terms.host_label,
     });
     tx.execute(
         "INSERT INTO online_client_quotes
@@ -1134,23 +1160,37 @@ fn commit_quote(
     if let Some(v) = replay {
         return Ok(v);
     }
-    let (id, rev, auto, trial_epoch, trial, price, days, self_rental, listing_price) = tx
+    let (id, rev, auto, trial_epoch, trial, price, days, self_rental, listing_price, host_label) = tx
         .query_row(
             "SELECT installation_id, revision, auto_renew, trial_epoch, json_extract(projection_json,'$.trialSeconds'),
                     cycle_price_minor, free_days, coalesce(json_extract(projection_json,'$.selfRental'),0),
-                    coalesce(json_extract(projection_json,'$.listingPriceMinor'),cycle_price_minor)
+                    coalesce(json_extract(projection_json,'$.listingPriceMinor'),cycle_price_minor),
+                    json_extract(projection_json,'$.hostLabel')
                FROM online_client_quotes WHERE id=?1 AND buyer_id=?2 AND expires_at>unixepoch() AND json_extract(projection_json,'$.managementVersion')=2",
             params![q, a.user_id],
             |r| Ok((r.get::<_,String>(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get::<_,i64>(4)?,
-                r.get::<_,i64>(5)?, r.get::<_,Option<u32>>(6)?, r.get::<_,bool>(7)?, r.get::<_,i64>(8)?)),
+                r.get::<_,i64>(5)?, r.get::<_,Option<u32>>(6)?, r.get::<_,bool>(7)?, r.get::<_,i64>(8)?,
+                r.get::<_,Option<String>>(9)?)),
         )
         .optional()
         .market()?
         .ok_or_else(|| conflict("quote expired"))?;
     let t = buyable(tx, &id, a, rev)?;
-    if (price, days, self_rental, listing_price)
-        != (t.price, t.days, t.self_rental, t.listing_price)
-    {
+    // The subdomain is part of what was quoted: a renamed or downgraded Client
+    // must be quoted again.
+    if (
+        price,
+        days,
+        self_rental,
+        listing_price,
+        host_label.as_deref(),
+    ) != (
+        t.price,
+        t.days,
+        t.self_rental,
+        t.listing_price,
+        t.host_label.as_deref(),
+    ) {
         return Err(conflict("Client offer changed"));
     }
     // Trial-only needs a paid offer with trial time left and no renewal.
@@ -1211,7 +1251,11 @@ fn commit_quote(
         (now + Duration::days(30)).timestamp()
     };
     let seq = advance(tx, &id)?;
-    tx.execute("INSERT INTO online_client_leases(id,installation_id,quote_id,buyer_id,tenant_email,seller_id,alias,state,sequence,grant_until,created_at,management_version) VALUES(?1,?2,?3,?4,?5,?6,?7,'starting',?8,?9,?10,2)",params![lease,id,q,a.user_id,a.email,t.seller,alias,seq,until,now.timestamp()]).market()?;
+    tx.execute("INSERT INTO online_client_leases(id,installation_id,quote_id,buyer_id,tenant_email,seller_id,alias,state,sequence,grant_until,created_at,management_version,host_label) VALUES(?1,?2,?3,?4,?5,?6,?7,'starting',?8,?9,?10,2,?11)",params![lease,id,q,a.user_id,a.email,t.seller,alias,seq,until,now.timestamp(),t.host_label]).market()?;
+    // The alias host is the lease's entry gate in both modes: disabled until the
+    // Client confirms the workspace, tombstoned when the lease ends. It only
+    // routes for legacy leases; a lease on the Client's own subdomain routes
+    // through that subdomain (`lease_for_host`).
     crate::public_hosts::claim(
         tx,
         crate::public_hosts::NewPublicHost {
@@ -1233,7 +1277,7 @@ fn commit_quote(
         tx,
         &id,
         seq,
-        json!({"operation":"begin","grant":Grant{buyer_id:Some(a.user_id.clone()),lease_id:lease.clone(),tenant_email:a.email.clone(),alias,expires_at:until}}),
+        json!({"operation":"begin","grant":Grant{buyer_id:Some(a.user_id.clone()),lease_id:lease.clone(),tenant_email:a.email.clone(),alias:t.host_label.unwrap_or(alias),expires_at:until}}),
     )?;
     Ok(json!({"leaseId":lease,"state":"starting"}))
 }
@@ -1362,7 +1406,10 @@ async fn listings(
         let check = r.get::<_, Option<String>>(8)?
             .and_then(|value| serde_json::from_str::<Value>(&value).ok()).unwrap_or_default();
         let owned: bool = r.get(11)?;
-        let label = if owned { r.get(13)? } else { public_label(&installation) };
+        // A Client that rents out its own subdomain sells that name, so the
+        // shop shows it; other Clients stay behind a neutral label.
+        let physical_host = check["physicalHostLease"].as_bool() == Some(true);
+        let label = if owned || physical_host { r.get(13)? } else { public_label(&installation) };
         let (healthy, observed) = health.get(&installation).copied().unwrap_or_default();
         let rate = (observed > 0).then(|| crate::store::observed_online_rate(healthy, observed));
         let (online_30d, observed_30d, observed_days_30d) = month.get(&installation).copied().unwrap_or_default();
@@ -1376,7 +1423,9 @@ async fn listings(
             "egressIp": crate::store::visible_host_ip(r.get(7)?, owned), "egressDiffers": r.get::<_, bool>(14)?,
             "hardware": check["hardware"], "healthy": r.get::<_, bool>(9)?, "observedAt": r.get::<_, Option<i64>>(10)?,
             "owned": owned, "occupied": r.get::<_, bool>(12)?, "label": label,
-            "clientUrl": owned.then(|| s.config.tunnel_url(&label)), "providerId": r.get::<_, Option<String>>(15)?,
+            "clientUrl": owned.then(|| s.config.tunnel_url(&label)),
+            "physicalHost": physical_host, "hostUrl": physical_host.then(|| s.config.tunnel_url(&label)),
+            "providerId": r.get::<_, Option<String>>(15)?,
             "lastError": if owned { r.get::<_, Option<String>>(16)? } else { None },
             "attempts": if owned { r.get::<_, Option<i64>>(17)? } else { None },
             "registeredAt": r.get::<_, String>(18)?, "availability": r.get::<_, String>(19)?,
@@ -1465,7 +1514,7 @@ async fn seller_inventory(State(s): State<ServerState>, headers: HeaderMap) -> R
 
 fn seller_items(conn: &Connection, seller_id: &str) -> Result<Vec<SellerItem>, AppError> {
     let mut stmt = conn.prepare(
-        "SELECT r.id, r.alias, r.state, q.cycle_price_minor, r.tenant_email, r.grant_until, r.created_at,
+        "SELECT r.id, coalesce(r.host_label,r.alias), r.state, q.cycle_price_minor, r.tenant_email, r.grant_until, r.created_at,
                 CASE WHEN l.seller_id=r.seller_id THEN l.installation_id END,(SELECT t.id FROM client_market_terminations t WHERE t.installation_id=r.id),
                 l.title, l.paused_at IS NOT NULL,
                 CASE WHEN r.reclaim_cancelled_at IS NULL AND r.state IN ('starting','active') AND r.cutoff_at IS NULL THEN r.reclaim_effective_at END,
@@ -1563,7 +1612,7 @@ async fn mine(
 ) -> Reply {
     let a = actor(&s, &h).await?;
     let c = s.store.conn.lock().await;
-    let mut stmt=c.prepare("SELECT r.id,r.installation_id,r.alias,r.state,r.grant_until,r.activated_at,r.cutoff_at,r.released_at,
+    let mut stmt=c.prepare("SELECT r.id,r.installation_id,coalesce(r.host_label,r.alias),r.state,r.grant_until,r.activated_at,r.cutoff_at,r.released_at,
         COALESCE((SELECT json_group_array(json_object('kind',kind,'at',recorded_at,'count',occurrences)) FROM (SELECT kind,recorded_at,occurrences FROM online_client_events WHERE lease_id=r.id ORDER BY id DESC LIMIT 50)),'[]'),
         (SELECT id FROM client_market_terminations t WHERE t.installation_id=r.id),q.cycle_price_minor,coalesce(c.renewal_policy='automatic',q.auto_renew),l.country_code,
         unixepoch(p.period_end),h.status,r.created_at,
@@ -1636,7 +1685,7 @@ pub(crate) async fn alias(
     let c = s.store.conn.lock().await;
     c.query_row("SELECT r.id,r.installation_id,t.subdomain,CASE WHEN r.state='starting' THEN 'starting' WHEN r.state='active' AND r.grant_until>unixepoch() AND p.lifecycle='active' AND (r.management_version<2 OR l.exclusive_management) THEN 'active' ELSE 'ended' END
         FROM online_client_leases r JOIN online_client_listings l USING(installation_id) LEFT JOIN installation_client_tunnels t ON t.installation_id=r.installation_id
-        JOIN public_hosts p ON p.label=r.alias AND p.subject_id=r.id WHERE r.alias=?1",params![label],|r|Ok((r.get(0)?,r.get(1)?,r.get::<_,Option<String>>(2)?.unwrap_or_default(),r.get(3)?))).optional().market()
+        JOIN public_hosts p ON p.label=r.alias AND p.subject_id=r.id WHERE r.alias=?1 AND r.host_label IS NULL",params![label],|r|Ok((r.get(0)?,r.get(1)?,r.get::<_,Option<String>>(2)?.unwrap_or_default(),r.get(3)?))).optional().market()
 }
 
 #[cfg(test)]
@@ -1644,11 +1693,41 @@ mod inventory_tests {
     use super::*;
 
     #[test]
-    fn public_listing_label_hides_the_physical_subdomain() {
+    fn public_listing_label_hides_the_subdomain_of_alias_leased_clients() {
         assert_eq!(
             public_label("8F3A21C0-1111-4222-8333-444455556666"),
             "client-8f3a21c0"
         );
+    }
+
+    #[test]
+    fn only_clients_reporting_the_capability_lease_their_own_subdomain() {
+        let conn = crate::test_support::database().unwrap();
+        crate::test_support::online_listing(&conn, "physical", "seller", "seller@example.test");
+        conn.execute(
+            "INSERT INTO installation_client_tunnels(installation_id,owner_email,subdomain,enabled,created_at,updated_at,last_seen_at)
+             VALUES('physical','seller@example.test','figode',1,'2026-12-01T00:00:00Z','2026-12-01T00:00:00Z','2026-12-01T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+        // An older Client cannot serve a grant naming its own subdomain.
+        assert_eq!(lease_host_label(&conn, "physical").unwrap(), None);
+        conn.execute(
+            "UPDATE online_client_listings SET check_json=json_set(check_json,'$.physicalHostLease',json('true'))
+              WHERE installation_id='physical'",
+            [],
+        )
+        .unwrap();
+        assert_eq!(
+            lease_host_label(&conn, "physical").unwrap().as_deref(),
+            Some("figode")
+        );
+        conn.execute(
+            "UPDATE installation_client_tunnels SET enabled=0 WHERE installation_id='physical'",
+            [],
+        )
+        .unwrap();
+        assert_eq!(lease_host_label(&conn, "physical").unwrap(), None);
     }
 
     #[test]

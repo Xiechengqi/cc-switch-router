@@ -13094,7 +13094,7 @@ impl AppStore {
                             CASE WHEN ?2 OR r.buyer_id=?1 OR r.seller_id=?1 THEN r.tenant_email END,r.buyer_id=r.seller_id,
                             r.management_version=2 AND coalesce(l.exclusive_management,0),
                             CASE WHEN r.buyer_id=?1 AND r.state='active' AND r.grant_until>unixepoch() AND (r.management_version<2 OR l.exclusive_management) THEN r.id END,
-                            CASE WHEN r.buyer_id=?1 AND r.state='active' AND r.grant_until>unixepoch() AND (r.management_version<2 OR l.exclusive_management) THEN r.alias END,
+                            CASE WHEN r.buyer_id=?1 AND r.state='active' AND r.grant_until>unixepoch() AND (r.management_version<2 OR l.exclusive_management) THEN coalesce(r.host_label,r.alias) END,
                             r.management_version=1 AND (r.state='starting' OR (r.state='active' AND r.grant_until>unixepoch()))
                         FROM online_client_leases r JOIN online_client_listings l USING(installation_id)
                         WHERE r.released_at IS NULL").map_err(|e|AppError::Internal(e.to_string()))?;

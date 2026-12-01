@@ -491,7 +491,7 @@ fn read_tx(conn: &Connection, installation: &str) -> Result<Option<Termination>,
         t.policy_version,t.rate_bps,t.period_amount_units,t.remaining_units,t.compensation_cap_units,t.returned_units,
         t.compensation_units,t.held_units,t.reason,t.claim,t.responsibility,t.status,t.cutoff_at,t.cleanup_confirmed_at,
         t.dispute_used,t.version,t.updated_at,c.unlock_at,COALESCE(c.credited_units,0),
-        (SELECT alias FROM online_client_leases WHERE id=t.installation_id),
+        (SELECT coalesce(host_label,alias) FROM online_client_leases WHERE id=t.installation_id),
         (SELECT email_normalized FROM users WHERE id=t.buyer_user_id),
         (SELECT email_normalized FROM users WHERE id=t.provider_user_id),
         (SELECT json_extract(detail_json,'$.note') FROM client_termination_events WHERE termination_id=t.id

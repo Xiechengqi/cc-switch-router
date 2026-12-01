@@ -161,7 +161,8 @@ pub(super) fn client_subdomain_occupancy(
 }
 
 /// Whether something other than a Client tunnel holds `label`: a live public
-/// host, an unreleased Client Market rental alias, or a Share row.
+/// host, an unreleased Client Market rental alias or rented host label, or a
+/// Share row.
 pub(super) fn label_held_without_tunnel(conn: &Connection, label: &str) -> Result<bool, AppError> {
     if let Some(host) =
         crate::public_hosts::get_by_label(conn, label).map_err(map_public_host_error)?
@@ -171,7 +172,7 @@ pub(super) fn label_held_without_tunnel(conn: &Connection, label: &str) -> Resul
     }
     conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM online_client_leases
-                       WHERE alias = ?1 AND released_at IS NULL)
+                       WHERE (alias = ?1 OR host_label = ?1) AND released_at IS NULL)
              OR EXISTS(SELECT 1 FROM shares WHERE subdomain = ?1)",
         params![label],
         |row| row.get(0),

@@ -101,11 +101,55 @@ fn host_matches(config: &Config, headers: &HeaderMap, subdomain: &str) -> bool {
     authority(headers).as_deref() == Some(expected.as_str())
 }
 
+/// The open lease that reserves a Client's console.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum InstallationLease {
+    /// The tenant uses the Client's own subdomain `label`.
+    Physical {
+        lease_id: String,
+        label: String,
+        /// `starting`, `active` or `ended`, as `online_client_market::alias` reports.
+        status: String,
+    },
+    /// A legacy lease reached through its `rent-` alias.
+    Alias,
+}
+
 impl AppStore {
-    pub(crate) async fn installation_leased(&self, id: &str) -> Result<bool, AppError> {
+    /// The Client's open lease, if any. A lease that rents the Client's own
+    /// subdomain (`host_label`) reports the tenant gate the proxy applies on
+    /// that host; a legacy lease reached through its `rent-` alias only
+    /// reports that the physical host is reserved.
+    pub(crate) async fn installation_lease(
+        &self,
+        id: &str,
+    ) -> Result<Option<InstallationLease>, AppError> {
         let c = self.conn.lock().await;
-        c.query_row("SELECT EXISTS(SELECT 1 FROM online_client_leases WHERE installation_id=?1 AND released_at IS NULL)",params![id],|r|r.get(0))
-            .map_err(|e|AppError::Internal(format!("read Client rental: {e}")))
+        c.query_row(
+            "SELECT r.id, r.host_label,
+                    CASE WHEN r.state='starting' THEN 'starting'
+                         WHEN r.state='active' AND r.grant_until>unixepoch() AND p.lifecycle='active'
+                              AND (r.management_version<2 OR coalesce(l.exclusive_management,0)) THEN 'active'
+                         ELSE 'ended' END
+               FROM online_client_leases r
+               LEFT JOIN online_client_listings l USING(installation_id)
+               LEFT JOIN public_hosts p ON p.label=r.alias AND p.subject_id=r.id
+              WHERE r.installation_id=?1 AND r.released_at IS NULL
+              ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1",
+            params![id],
+            |r| {
+                Ok(match r.get::<_, Option<String>>(1)? {
+                    Some(label) => InstallationLease::Physical {
+                        lease_id: r.get(0)?,
+                        label,
+                        status: r.get(2)?,
+                    },
+                    None => InstallationLease::Alias,
+                })
+            },
+        )
+        .optional()
+        .map_err(|e| AppError::Internal(format!("read Client rental: {e}")))
     }
     /// Whether the viewer is the Client's active tenant, on the same terms that
     /// open the tenant's console: an active lease within its grant, under
@@ -132,7 +176,7 @@ impl AppStore {
         installation_id: &str,
     ) -> Result<ClientWindowTarget, AppError> {
         let conn = self.conn.lock().await;
-        let online=conn.query_row("SELECT r.alias,r.tenant_email,p.revision,r.id,r.buyer_id FROM online_client_leases r JOIN online_client_listings l USING(installation_id) JOIN public_hosts p ON p.label=r.alias AND p.subject_id=r.id
+        let online=conn.query_row("SELECT coalesce(r.host_label,r.alias),r.tenant_email,p.revision,r.id,r.buyer_id FROM online_client_leases r JOIN online_client_listings l USING(installation_id) JOIN public_hosts p ON p.label=r.alias AND p.subject_id=r.id
             WHERE r.id=?1 AND r.state='active' AND r.grant_until>unixepoch() AND p.lifecycle='active' AND (r.management_version<2 OR l.exclusive_management)",params![installation_id],
             |row| Ok(ClientWindowTarget{buyer_id:row.get(4)?,subdomain:row.get(0)?,owner:row.get(1)?,revision:row.get(2)?,binding_epoch:format!("lease:{}",row.get::<_,String>(3)?)})).optional()
             .map_err(|e|AppError::Internal(format!("read lease window: {e}")))?;

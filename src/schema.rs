@@ -503,6 +503,10 @@ const MIGRATIONS: &[(i64, &str)] = &[
         145,
         include_str!("../schema/0145_client_subdomain_change.sql"),
     ),
+    (
+        146,
+        include_str!("../schema/0146_client_lease_physical_host.sql"),
+    ),
 ];
 
 pub fn apply(conn: &Connection) -> Result<(), AppError> {

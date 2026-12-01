@@ -4325,6 +4325,15 @@ async fn my_shares(
     ))
 }
 
+/// Whether a Client console request is the embedded window or the terminal,
+/// which load in place instead of redirecting a tenant to the Router.
+fn client_window_query(req: &Request) -> bool {
+    req.uri().query().is_some_and(|q| {
+        url::form_urlencoded::parse(q.as_bytes())
+            .any(|(k, v)| (k == "embed" && v == "1") || (k == "view" && v == "terminal"))
+    })
+}
+
 async fn root_handler(
     State(state): State<ServerState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -4339,13 +4348,7 @@ async fn root_handler(
     if crate::online_client_market::rental_label(&host)
         && crate::proxy::subdomain_for_host(&host, &state.config.tunnel_domain).is_some()
     {
-        let embedded = req.uri().query().is_some_and(|q| {
-            url::form_urlencoded::parse(q.as_bytes()).any(|(k, v)| k == "embed" && v == "1")
-        });
-        let terminal = req.uri().query().is_some_and(|q| {
-            url::form_urlencoded::parse(q.as_bytes()).any(|(k, v)| k == "view" && v == "terminal")
-        });
-        if req.method() == Method::GET && !embedded && !terminal {
+        if req.method() == Method::GET && !client_window_query(&req) {
             let label = host.split('.').next().unwrap_or_default();
             match crate::online_client_market::alias(&state, label).await {
                 Ok(Some((lease, _, _, status))) => {
@@ -4371,6 +4374,35 @@ async fn root_handler(
         .backend_for_host(&host, &state.config.tunnel_domain)
         .await
     {
+        // A tenant renting the Client's own subdomain opens the workspace
+        // through the Router, exactly like a `rent-` alias host.
+        if route.is_client_web() && req.method() == Method::GET && !client_window_query(&req) {
+            if let (Some(id), Some(label)) = (
+                route.installation_id(),
+                crate::proxy::subdomain_for_host(&host, &state.config.tunnel_domain),
+            ) {
+                match state.store.installation_lease(id).await {
+                    Ok(Some(crate::store::client_web_sessions::InstallationLease::Physical {
+                        lease_id,
+                        label: leased,
+                        status,
+                    })) if leased.eq_ignore_ascii_case(&label) => {
+                        let path = if status == "active" {
+                            format!("/client-market/leases/{lease_id}/open")
+                        } else {
+                            format!("/client-market/?view=rentals&focus={lease_id}")
+                        };
+                        return axum::response::Redirect::to(&format!(
+                            "{}{path}",
+                            state.config.web_origin()
+                        ))
+                        .into_response();
+                    }
+                    Ok(_) => {}
+                    Err(e) => return e.into_response(),
+                }
+            }
+        }
         if !route.is_client_web()
             && matches!(*req.method(), Method::GET | Method::HEAD)
             && is_router_share_ui_path(req.uri().path())

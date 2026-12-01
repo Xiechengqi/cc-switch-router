@@ -14,7 +14,7 @@ pub(super) fn enrich_service_tx(conn: &Connection, item: &mut Claimed) -> Result
         return Ok(());
     };
     let row: Option<(String,String,Option<String>)>=conn.query_row(
-        "SELECT c.product_kind,COALESCE(c.service_ref,c.product_ref),COALESCE(s.share_name,j.alias)
+        "SELECT c.product_kind,COALESCE(c.service_ref,c.product_ref),COALESCE(s.share_name,j.host_label,j.alias)
          FROM market_platform_contracts c
          LEFT JOIN share_market_subscriptions rental ON c.product_kind='share' AND rental.id=c.product_ref
          LEFT JOIN shares s ON s.share_id=rental.share_id

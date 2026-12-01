@@ -27,6 +27,10 @@ export type OnlineListing = {
     diskBytes: number | null;
   };
   clientUrl: string | null;
+  /** The tenant rents this Client's own subdomain (`label`); older Routers omit it. */
+  physicalHost?: boolean;
+  /** Public URL of that subdomain, present when `physicalHost` is true. */
+  hostUrl?: string | null;
   lastError: string | null;
   attempts: number | null;
   healthy: boolean;

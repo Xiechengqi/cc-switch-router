@@ -133,6 +133,7 @@ pub(crate) fn reconcile_share_claim_in_transaction(
         && existing.lifecycle == PublicHostLifecycle::Tombstoned
         && !same_claim(&existing, &input)
         && share_label_belongs_to_live_client(conn, &label, input.installation_id)?
+        && !tenant_share_label_quarantined(conn, &existing)?
     {
         // `slug--client` left behind by an earlier holder of this Client
         // subdomain. The subdomain is now this installation's, so its Share
@@ -358,6 +359,31 @@ pub(crate) fn release_tombstoned_label(
         ));
     }
     Ok(true)
+}
+
+/// How long a tenant's Share hostname stays reserved after a lease of the
+/// Client's own subdomain ends, so the seller cannot take over a URL the
+/// tenant's API users still call.
+pub(crate) const TENANT_SHARE_LABEL_QUARANTINE: chrono::Duration = chrono::Duration::days(30);
+
+/// Whether a tombstoned Share host was a tenant's Share on a lease of the
+/// Client's own subdomain, retired within the quarantine window.
+fn tenant_share_label_quarantined(
+    conn: &Connection,
+    existing: &PublicHostRecord,
+) -> Result<bool, PublicHostCatalogError> {
+    if existing.kind != PublicHostKind::Share
+        || existing.updated_at + TENANT_SHARE_LABEL_QUARANTINE <= Utc::now()
+    {
+        return Ok(false);
+    }
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM online_client_share_bindings b
+                 JOIN online_client_leases r ON r.id=b.lease_id
+                WHERE b.share_id=?1 AND r.host_label IS NOT NULL)",
+        params![existing.subject_id],
+        |row| row.get(0),
+    )?)
 }
 
 /// Whether `label` is a Share label under the Client subdomain that
@@ -816,6 +842,46 @@ mod tests {
         let reused = reconcile_share_claim_in_transaction(&conn, next_share).unwrap();
         assert_eq!(reused.subject_id, "share-9");
         assert_eq!(reused.lifecycle, PublicHostLifecycle::Active);
+    }
+
+    #[test]
+    fn a_tenant_share_label_stays_reserved_after_a_physical_lease() {
+        let conn = database();
+        conn.execute_batch("PRAGMA foreign_keys=OFF").unwrap();
+        claim(&conn, client_claim("alpha-main")).unwrap();
+        let label = build_share_label("codexx", "alpha-main").unwrap();
+        claim(&conn, share_claim(&label)).unwrap();
+        conn.execute(
+            "INSERT INTO online_client_leases(id,installation_id,quote_id,buyer_id,tenant_email,seller_id,
+                 alias,state,sequence,grant_until,created_at,host_label,released_at)
+             VALUES('lease-1','installation-1','quote-1','buyer','buyer@example.test','seller',
+                 'rent-0123456789abcdef0123','released',2,0,0,'alpha-main',1)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO online_client_share_bindings(share_id,lease_id) VALUES('share-1','lease-1')",
+            [],
+        )
+        .unwrap();
+        assert!(tombstone_subject(&conn, PublicHostKind::Share, "share-1").unwrap());
+        let seller_share = NewPublicHost {
+            route_id: "share:share-9",
+            subject_id: "share-9",
+            ..share_claim(&label)
+        };
+        // The tenant's API users may still call this URL.
+        assert!(reconcile_share_claim_in_transaction(&conn, seller_share.clone()).is_err());
+
+        let aged =
+            (Utc::now() - TENANT_SHARE_LABEL_QUARANTINE - chrono::Duration::hours(1)).to_rfc3339();
+        conn.execute(
+            "UPDATE public_hosts SET updated_at=?2 WHERE label=?1",
+            params![label, aged],
+        )
+        .unwrap();
+        let reused = reconcile_share_claim_in_transaction(&conn, seller_share).unwrap();
+        assert_eq!(reused.subject_id, "share-9");
     }
 
     #[test]

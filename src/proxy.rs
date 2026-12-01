@@ -4178,7 +4178,7 @@ async fn proxy_handler_inner(state: ServerState, peer: SocketAddr, req: Request)
     }
 
     let hostname_label = subdomain_for_host(&host, &state.config.tunnel_domain);
-    let alias = if let Some(label) = hostname_label
+    let mut alias = if let Some(label) = hostname_label
         .as_deref()
         .filter(|label| crate::online_client_market::rental_label(label))
     {
@@ -4338,9 +4338,41 @@ async fn proxy_handler_inner(state: ServerState, peer: SocketAddr, req: Request)
         // The internal GET health probe was authenticated above with the installation HMAC.
         let signed_health = method == axum::http::Method::GET && path == "/_share-router/health";
         if alias.is_none() && !signed_health {
-            if let Some(id) = route.installation_id() {
-                match state.store.installation_leased(id).await {
-                    Ok(true) => {
+            if let Some(id) = route.installation_id().map(str::to_owned) {
+                use crate::store::client_web_sessions::InstallationLease;
+                match state.store.installation_lease(&id).await {
+                    // The tenant rents this Client's own subdomain: the host is
+                    // the tenant's workspace, gated exactly like a `rent-` alias.
+                    Ok(Some(InstallationLease::Physical {
+                        lease_id,
+                        label,
+                        status,
+                    })) if hostname_label
+                        .as_deref()
+                        .is_some_and(|host| host.eq_ignore_ascii_case(&label)) =>
+                    {
+                        match status.as_str() {
+                            "active" => alias = Some((lease_id, id, label)),
+                            "starting" => {
+                                return crate::error::AppError::coded_conflict(
+                                    "lease_starting",
+                                    "Client workspace is starting",
+                                    Value::Null,
+                                )
+                                .into_response();
+                            }
+                            _ => {
+                                return crate::error::AppError::Coded {
+                                    status: StatusCode::GONE,
+                                    code: "lease_ended",
+                                    message: "Client lease ended".into(),
+                                    details: Value::Null,
+                                }
+                                .into_response();
+                            }
+                        }
+                    }
+                    Ok(Some(_)) => {
                         return crate::error::AppError::coded_forbidden(
                             "workspace_leased",
                             "The Client console is reserved for its current tenant",
@@ -4348,7 +4380,7 @@ async fn proxy_handler_inner(state: ServerState, peer: SocketAddr, req: Request)
                         )
                         .into_response();
                     }
-                    Ok(false) => {}
+                    Ok(None) => {}
                     Err(error) => return error.into_response(),
                 }
             }
