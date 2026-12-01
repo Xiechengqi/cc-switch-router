@@ -259,6 +259,18 @@ export class ModelRoutingSession {
       if (this.current(epoch, sequence)) { this.reading = false; this.routeAbort = null; }
     }
   };
+  /** Drops every unsaved edit in all layers. A conflicted draft sits on a
+   * stale baseline, so it reloads the latest saved routing instead. */
+  revert = async (): Promise<boolean> => {
+    const { profile } = this.state;
+    if (!this.active || !this.visible || !profile || this.state.busy) return false;
+    if (this.state.conflict) return this.load(true);
+    this.patch({
+      routes: routingDrafts(profile), agentLayers: draftAgentLayers(profile),
+      error: "", validation: null, validationLayer: null, commandError: null,
+    });
+    return true;
+  };
   edit = (update: (routes: DraftModelRoute[]) => DraftModelRoute[]) => {
     if (!this.active || !this.visible || !this.state.profile || this.state.busy || this.state.loading) return;
     this.patch({ routes: update(this.state.routes), error: "", validation: null });

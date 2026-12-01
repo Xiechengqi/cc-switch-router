@@ -1,7 +1,7 @@
 "use client";
 
 import { Dropdown } from "@heroui/react";
-import { ChevronUp, Globe } from "lucide-react";
+import { ChevronUp, Coins, Globe, Languages } from "lucide-react";
 import * as React from "react";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import { cn } from "@/lib/utils";
@@ -72,7 +72,6 @@ function useRegions() {
 /** Toolbar-sized control classes from the dashboard design rules. */
 const CHIP = "inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-40";
 const CHIP_IDLE = "bg-slate-100 font-medium text-slate-600 hover:bg-slate-200 hover:text-slate-900";
-const CHIP_ON = "bg-sky-100 font-semibold text-sky-800";
 
 /** Each region is its own Router; picking one opens that Router's site. */
 export function RegionSwitcher() {
@@ -123,66 +122,72 @@ export function RegionSwitcher() {
   );
 }
 
-function ChoiceGroup<T extends string>({
+/**
+ * One chip per preference: it shows the current value and a tap flips to the
+ * other one. The accessible name states the target, the tooltip repeats it.
+ */
+function PreferenceToggle({
   label,
-  value,
-  options,
-  onChange,
+  icon,
+  current,
+  target,
+  title,
+  disabled,
+  onToggle,
 }: {
   label: string;
-  value: T;
-  options: { id: T; label: string; title?: string; disabled?: boolean }[];
-  onChange: (value: T) => void;
+  icon: React.ReactNode;
+  current: string;
+  target: string;
+  title?: string;
+  disabled?: boolean;
+  onToggle: () => void;
 }) {
+  const { t } = useLocaleText();
+  const action = t("common.switchTo", { target });
   return (
-    <div role="group" aria-label={label} className="flex shrink-0 items-center gap-1">
-      {options.map((option) => {
-        const on = option.id === value;
-        return (
-          <button
-            key={option.id}
-            type="button"
-            aria-pressed={on}
-            title={option.title}
-            disabled={option.disabled && !on}
-            className={cn(CHIP, on ? CHIP_ON : CHIP_IDLE)}
-            onClick={() => !on && onChange(option.id)}
-          >
-            {option.label}
-          </button>
-        );
-      })}
-    </div>
+    <button
+      type="button"
+      aria-label={`${label}: ${current}. ${action}`}
+      title={title ? `${action} · ${title}` : action}
+      disabled={disabled}
+      className={cn(CHIP, CHIP_IDLE)}
+      onClick={onToggle}
+    >
+      {icon}
+      <span className="tabular-nums">{current}</span>
+    </button>
   );
 }
 
 export function LanguageChoice() {
   const { locale, setLocale, t } = useLocaleText();
+  const english = locale === "en";
   return (
-    <ChoiceGroup
+    <PreferenceToggle
       label={t("common.language")}
-      value={locale === "en" ? "en" : "zh-CN"}
-      onChange={setLocale}
-      options={[
-        { id: "zh-CN", label: "中文" },
-        { id: "en", label: "English" },
-      ]}
+      icon={<Languages className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />}
+      current={english ? "English" : "中文"}
+      target={english ? "中文" : "English"}
+      onToggle={() => setLocale(english ? "zh-CN" : "en")}
     />
   );
 }
 
 export function CurrencyChoice() {
   const { displayCurrency, setDisplayCurrency, fxRateFresh, fxRateLabel, t } = useLocaleText();
+  const usd = displayCurrency === "USD";
   const rateTitle = fxRateFresh ? t("common.currencyRate", { rate: fxRateLabel }) : t("common.currencyUnavailable");
   return (
-    <ChoiceGroup
+    <PreferenceToggle
       label={t("common.currency")}
-      value={displayCurrency}
-      onChange={setDisplayCurrency}
-      options={[
-        { id: "USD", label: "USD" },
-        { id: "CNY", label: "CNY", title: rateTitle, disabled: !fxRateFresh },
-      ]}
+      icon={<Coins className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />}
+      current={displayCurrency}
+      target={usd ? "CNY" : "USD"}
+      title={rateTitle}
+      // Without a verified rate CNY cannot be shown; going back to USD always works.
+      disabled={usd && !fxRateFresh}
+      onToggle={() => setDisplayCurrency(usd ? "CNY" : "USD")}
     />
   );
 }

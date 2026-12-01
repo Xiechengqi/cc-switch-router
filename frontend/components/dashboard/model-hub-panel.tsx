@@ -17,6 +17,7 @@ import {
   RefreshCw,
   RotateCcw,
   Save,
+  Undo2,
 } from "lucide-react";
 import * as React from "react";
 import { ConfirmAlertDialog } from "@/components/common/confirm-alert-dialog";
@@ -124,6 +125,8 @@ export type ModelRoutingController = {
   setShowToken: React.Dispatch<React.SetStateAction<boolean>>;
   load: () => Promise<void>;
   discardChanges: () => Promise<boolean>;
+  /** Restores the saved routing in every layer. */
+  revert: () => Promise<boolean>;
   refresh: () => Promise<void>;
   save: () => Promise<void>;
   resetToken: () => Promise<boolean>;
@@ -248,6 +251,7 @@ export function useModelRoutingController(active: boolean, viewerKey: string): M
     setShowToken: session.setShowToken,
     load: async () => { await session.load(); },
     discardChanges: () => session.load(true),
+    revert: session.revert,
     refresh: session.refresh,
     save: session.save,
     resetToken: session.resetToken,
@@ -502,6 +506,12 @@ export function ModelHubPanel({
             aria-label={t("common.reload")} onClick={() => void controller.load()}>
             <RefreshCw className={cn("size-4", controller.loading && "animate-spin")} aria-hidden />
           </Button>
+          {controller.dirty ? (
+            <Button variant="outline" size="sm" className="h-9 pointer-coarse:h-11" isDisabled={busy} onClick={() => void controller.revert()}>
+              <Undo2 className="size-4" aria-hidden />
+              {t("common.revert")}
+            </Button>
+          ) : null}
           <Button variant={controller.dirty ? "primary" : "outline"} size="sm" className="h-9 pointer-coarse:h-11"
             isDisabled={!controller.dirty || busy || controller.conflict} onClick={() => void controller.save()}>
             {controller.busy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Save className="size-4" aria-hidden />}

@@ -555,7 +555,7 @@ function SettingsWorkspace() {
       </section>
 
       {dirtyCount ? (
-        <div className="sticky bottom-4 z-20 flex flex-wrap items-center justify-between gap-3 rounded-md border bg-background/95 px-4 py-3 shadow-lg backdrop-blur">
+        <div className="sticky bottom-[calc(var(--app-footer-h,0px)+1rem)] z-20 flex flex-wrap items-center justify-between gap-3 rounded-md border bg-background/95 px-4 py-3 shadow-lg backdrop-blur">
           <span className="text-sm font-medium text-amber-700">{t("settings.unsavedChanges", { count: dirtyCount })}</span>
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" onClick={resetDraft} isDisabled={!!busy}>
