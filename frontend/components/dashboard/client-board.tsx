@@ -4,6 +4,7 @@ import { Button, Card, Drawer, toast } from "@heroui/react";
 import { ChevronDown, Copy, ListFilter, MessageCircle, Plus, ScrollText, Search, X } from "lucide-react";
 import * as React from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { ShareConnectDialog } from "@/components/dashboard/share-connect-dialog";
 import { ClientOnlineHeatmap } from "@/components/dashboard/client-online-heatmap";
 import { ShareModelHealthHeatmap } from "@/components/dashboard/share-model-health-heatmap";
@@ -46,29 +47,23 @@ import { useClientChat } from "@/components/chat/client-chat";
 import { useAuth } from "@/components/auth/auth-provider";
 import { buildClientInstallCommand, InstallGuideDialog } from "@/components/dashboard/install-guide-dialog";
 
-import { clientMarketMineHref, clientMarketTenantHref } from "@/lib/dashboard-nav";
+import { clientMarketMineHref, clientMarketTenantHref, gatewayAddRouteHref } from "@/lib/dashboard-nav";
 import { getShareMarketCatalog } from "@/lib/api";
 import { listingIdleCount } from "@/components/dashboard/share-market/market-utils";
 import { SubdomainCopyButton } from "@/components/dashboard/subdomain-copy-button";
 import { ClientSubdomainTakeoverDialog } from "@/components/dashboard/client-subdomain-takeover-dialog";
 import { ClientLogsDialog } from "@/components/dashboard/client-logs-dialog";
-import {
-  ModelHubPanel,
-  useModelRoutingController,
-} from "@/components/dashboard/model-hub-panel";
+import { useModelRoutingController } from "@/components/dashboard/model-hub-panel";
 import {
   clientListTabFromQuery,
   configuredEligibleRouteShareIds,
   listViewerShares,
-  MAX_USER_MODEL_ROUTES,
   modelRouteDeepLinkShareId,
   replaceClientListTabQuery,
-  replaceConsumedModelRouteDeepLink,
   windowHasMineClientListTab,
   windowSearchString,
   type ClientListTab,
   type DraftModelRoute,
-  type ModelRoutingProtocol,
 } from "@/lib/model-routing";
 import type { UserModelRoutingShare } from "@/lib/types";
 
@@ -107,48 +102,41 @@ function shouldToggleClientHeader(
   event: React.MouseEvent<HTMLElement>,
   pointerDown: { x: number; y: number } | null,
 ) {
+  const target = event.target;
+  if (!(target instanceof Element) || !event.currentTarget.contains(target)) return false;
+  if (target.closest("a,button,input,textarea,select,[role='button'],[data-no-row-drawer]")) return false;
+
   if (pointerDown) {
     const deltaX = Math.abs(event.clientX - pointerDown.x);
     const deltaY = Math.abs(event.clientY - pointerDown.y);
-    if (deltaX > 4 || deltaY > 4) {
-      return false;
-    }
+    if (deltaX > 4 || deltaY > 4) return false;
+    // A selection left in a label shouldn't swallow a repeat click in a grid gap.
+    if (deltaX === 0 && deltaY === 0 && !target.closest(".select-text")) return true;
   }
 
   const selection = window.getSelection();
-  if (selection && !selection.isCollapsed && selection.toString().trim()) {
-    return false;
-  }
-
-  const target = event.target as HTMLElement | null;
-  if (target?.closest("a,button,input,textarea,select,[data-no-row-drawer]")) {
-    return false;
-  }
-
-  return true;
+  return (
+    !selection ||
+    selection.isCollapsed ||
+    !selection.containsNode(event.currentTarget, true) ||
+    !selection.toString().trim()
+  );
 }
 
 function ClientHeaderInlineButton({
-  label,
   onClick,
   children,
-  className,
-}: {
-  label: string;
-  onClick: () => void;
-  children: React.ReactNode;
-  className: string;
-}) {
+  ...props
+}: React.ComponentPropsWithoutRef<"button">) {
   return (
     <button
+      {...props}
       type="button"
       data-no-row-drawer
-      aria-label={label}
       onClick={(event) => {
         event.stopPropagation();
-        onClick();
+        onClick?.(event);
       }}
-      className={className}
     >
       {children}
     </button>
@@ -159,7 +147,7 @@ function ClientDetailsButton({ onOpen }: { onOpen: () => void }) {
   const { t } = useLocaleText();
   return (
     <ClientHeaderInlineButton
-      label={t("dashboard.details")}
+      aria-label={t("dashboard.details")}
       onClick={onOpen}
       className="inline-flex h-6 shrink-0 items-center rounded-full border border-slate-200 bg-white px-2.5 text-[11px] font-medium text-slate-700 transition-colors hover:border-slate-300 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
     >
@@ -172,7 +160,7 @@ function ClientLogsButton({ onOpen }: { onOpen: () => void }) {
   const { t } = useLocaleText();
   return (
     <ClientHeaderInlineButton
-      label={t("clientLogs.button")}
+      aria-label={t("clientLogs.button")}
       onClick={onOpen}
       className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 text-[11px] font-medium text-slate-700 transition-colors hover:border-slate-300 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
     >
@@ -189,7 +177,7 @@ function ClientChatButton({ client }: { client: DashboardClient }) {
   if (!client.chatAvailable) return null;
   return (
     <ClientHeaderInlineButton
-      label={t("dashboard.chat")}
+      aria-label={t("dashboard.chat")}
       onClick={() => void openChat(client.installation.id)}
       className="relative inline-flex h-6 shrink-0 items-center gap-1 rounded-full border border-blue-200 bg-blue-50 px-2.5 text-[11px] font-medium text-blue-700 transition-colors hover:border-blue-300 hover:bg-blue-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
     >
@@ -201,19 +189,6 @@ function ClientChatButton({ client }: { client: DashboardClient }) {
         </span>
       ) : null}
     </ClientHeaderInlineButton>
-  );
-}
-
-function ClientCollapseIndicator({ collapsed }: { collapsed: boolean }) {
-  return (
-    <span
-      className="inline-flex shrink-0 items-center text-slate-300 transition-colors duration-200 group-hover/client-header:text-slate-500"
-      aria-hidden="true"
-    >
-      <ChevronDown
-        className={`h-[18px] w-[18px] stroke-[1.75] transition-transform duration-200 ease-out ${collapsed ? "" : "rotate-180"}`}
-      />
-    </span>
   );
 }
 
@@ -319,8 +294,8 @@ function ClientCard({
   routingShareById,
   modelRoutesByShareId,
   onAddModelRoute,
-  collapsed,
-  onToggleCollapsed,
+  expanded,
+  onToggleExpanded,
   onOpenTakeover,
   onOpenLogs,
 }: {
@@ -334,8 +309,8 @@ function ClientCard({
   routingShareById?: ReadonlyMap<string, UserModelRoutingShare>;
   modelRoutesByShareId?: ReadonlyMap<string, DraftModelRoute[]>;
   onAddModelRoute?: (shareId: string) => void;
-  collapsed: boolean;
-  onToggleCollapsed: () => void;
+  expanded: boolean;
+  onToggleExpanded?: () => void;
   onOpenTakeover?: () => void;
   onOpenLogs?: () => void;
 }) {
@@ -365,6 +340,7 @@ function ClientCard({
   const hasSubdomain = Boolean(subdomain.trim());
   const clientIp = client.installation.publicIp?.trim();
   const identity = hasSubdomain ? subdomain : client.installation.id;
+  const sharesPanelId = `dashboard-client-${client.installation.id}-shares`;
   const versionLabel = clientPlatformLabel(client);
   const rental = client.rental;
   // Only whoever manages the Client now: its tenant while rented, else its
@@ -378,12 +354,8 @@ function ClientCard({
   const borderTone = state === "offline" ? "border-l-rose-500" : state === "reconnecting" ? "border-l-sky-500" : state === "degraded" ? "border-l-amber-400" : "border-l-slate-200";
   const headerPointerDownRef = React.useRef<{ x: number; y: number } | null>(null);
 
-  const openClientDrawer = React.useCallback(() => {
-    onOpenClient(client);
-  }, [client, onOpenClient]);
-
   const handleHeaderPointerDown = React.useCallback(
-    (event: React.MouseEvent<HTMLElement>) => {
+    (event: React.PointerEvent<HTMLElement>) => {
       headerPointerDownRef.current = { x: event.clientX, y: event.clientY };
     },
     [],
@@ -393,20 +365,9 @@ function ClientCard({
     (event: React.MouseEvent<HTMLElement>) => {
       const pointerDown = headerPointerDownRef.current;
       headerPointerDownRef.current = null;
-      if (!shouldToggleClientHeader(event, pointerDown)) return;
-      onToggleCollapsed();
+      if (onToggleExpanded && shouldToggleClientHeader(event, pointerDown)) onToggleExpanded();
     },
-    [onToggleCollapsed],
-  );
-
-  const handleHeaderDoubleClick = React.useCallback(
-    (event: React.MouseEvent<HTMLElement>) => {
-      const pointerDown = headerPointerDownRef.current;
-      headerPointerDownRef.current = null;
-      if (!shouldToggleClientHeader(event, pointerDown)) return;
-      openClientDrawer();
-    },
-    [openClientDrawer],
+    [onToggleExpanded],
   );
 
   return (
@@ -416,11 +377,9 @@ function ClientCard({
     >
       <Card.Content className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 p-3.5">
         <div
-          className="group/client-header grid min-h-16 cursor-pointer select-text grid-cols-[minmax(0,1fr)_auto] items-start gap-3 rounded-md px-1.5 py-1 outline-none transition-colors hover:bg-primary/[0.03] focus-visible:ring-2 focus-visible:ring-primary/30 xl:grid-cols-[minmax(280px,1.1fr)_minmax(0,2.4fr)_auto] xl:items-center xl:gap-6"
-          aria-expanded={!collapsed}
-          onMouseDown={handleHeaderPointerDown}
+          className={`grid min-h-16 select-none grid-cols-[minmax(0,1fr)_auto] items-start gap-3 rounded-md px-1.5 py-1 transition-colors xl:grid-cols-[minmax(280px,1.1fr)_minmax(0,2.4fr)_auto] xl:items-center xl:gap-6 ${onToggleExpanded ? "cursor-pointer touch-manipulation hover:bg-primary/[0.03]" : ""}`}
+          onPointerDown={handleHeaderPointerDown}
           onClick={handleHeaderClick}
-          onDoubleClick={handleHeaderDoubleClick}
         >
           <div className="grid min-w-0 gap-1.5">
             <div className="flex min-w-0 items-center gap-2">
@@ -429,27 +388,27 @@ function ClientCard({
                 title={operationalStateLabel(state, t)}
                 aria-label={operationalStateLabel(state, t)}
               />
-              <strong className="min-w-0 truncate text-sm font-semibold text-foreground" title={identity}>
+              <strong className="min-w-0 select-text truncate text-sm font-semibold text-foreground" title={identity}>
                 {identity}
               </strong>
               {hasSubdomain ? <SubdomainCopyButton subdomain={subdomain} /> : null}
-              <ClientDetailsButton onOpen={openClientDrawer} />
+              <ClientDetailsButton onOpen={() => onOpenClient(client)} />
               {summary.primaryReason ? (
                 <span
-                  className={`min-w-0 truncate text-[11px] font-medium ${state === "offline" ? "text-rose-700" : state === "reconnecting" ? "text-sky-700" : "text-amber-700"}`}
+                  className={`min-w-0 select-text truncate text-[11px] font-medium ${state === "offline" ? "text-rose-700" : state === "reconnecting" ? "text-sky-700" : "text-amber-700"}`}
                   title={operationalReasonLabel(summary.primaryReason, t)}
                 >
                   {operationalReasonLabel(summary.primaryReason, t)}
                 </span>
               ) : null}
               {showRemoval ? (
-                <ClientRemovalSchedule removalAt={client.removalAt} className="text-[11px]" />
+                <ClientRemovalSchedule removalAt={client.removalAt} className="select-text text-[11px]" />
               ) : null}
               {/* The managing email shares the name row to keep the card short. The
                   span takes only the space left over (basis 0), so it truncates
                   before the name or the status reason; the title has it in full. */}
               {manager ? (
-                <span className="min-w-0 flex-1 basis-0 truncate text-xs text-muted-foreground" title={`${manager.role} ${manager.email}`}>
+                <span className="min-w-0 flex-1 basis-0 select-text truncate text-xs text-muted-foreground" title={`${manager.role} ${manager.email}`}>
                   {manager.email}
                 </span>
               ) : null}
@@ -546,23 +505,35 @@ function ClientCard({
             ) : null}
           </div>
 
-          <div className="flex items-center justify-end self-center pl-1">
-            <ClientCollapseIndicator collapsed={collapsed} />
-          </div>
+          <ClientHeaderInlineButton
+            aria-label={`${t(expanded ? "dashboard.collapseClient" : "dashboard.expandClient")} · ${identity}`}
+            aria-expanded={expanded}
+            aria-controls={sharesPanelId}
+            disabled={!onToggleExpanded}
+            onClick={onToggleExpanded}
+            className="inline-flex size-9 items-center justify-center justify-self-end self-center rounded-md text-slate-500 transition-colors enabled:hover:bg-slate-100 enabled:hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30 disabled:text-slate-300"
+          >
+            <ChevronDown
+              aria-hidden="true"
+              className={`h-[18px] w-[18px] stroke-[1.75] transition-transform duration-200 ease-out ${expanded ? "rotate-180" : ""}`}
+            />
+          </ClientHeaderInlineButton>
         </div>
 
-        {!collapsed ? (
-          <ShareScroller
-            shares={shares}
-            totalCount={allShares.length}
-            onOpenShare={onOpenShare}
-            onEditShare={onEditShare}
-            onConnectShare={onConnectShare}
-            routingShareById={routingShareById}
-            modelRoutesByShareId={modelRoutesByShareId}
-            onAddModelRoute={onAddModelRoute}
-          />
-        ) : null}
+        <div id={sharesPanelId} hidden={!expanded} className="min-w-0">
+          {expanded && (
+            <ShareScroller
+              shares={shares}
+              totalCount={allShares.length}
+              onOpenShare={onOpenShare}
+              onEditShare={onEditShare}
+              onConnectShare={onConnectShare}
+              routingShareById={routingShareById}
+              modelRoutesByShareId={modelRoutesByShareId}
+              onAddModelRoute={onAddModelRoute}
+            />
+          )}
+        </div>
       </Card.Content>
     </Card>
   );
@@ -573,7 +544,7 @@ function Metric({ label, value, title, tone = "default", preserveValue = false, 
   const valueClassName = `text-xs font-semibold ${preserveValue ? "font-mono whitespace-nowrap tabular-nums" : "truncate"} ${color}`;
   return (
     <div className="grid min-w-0 gap-1" title={title}>
-      <span className="font-mono text-[11px] uppercase tracking-[0.12em] text-muted-foreground">{label}</span>
+      <span className="select-text font-mono text-[11px] uppercase tracking-[0.12em] text-muted-foreground">{label}</span>
       {onValueClick ? (
         <button
           type="button"
@@ -589,7 +560,7 @@ function Metric({ label, value, title, tone = "default", preserveValue = false, 
           <strong className={valueClassName}>{value}</strong>
           <Copy className="h-3 w-3 shrink-0 text-slate-400" aria-hidden />
         </button>
-      ) : <strong className={valueClassName}>{value}</strong>}
+      ) : <strong className={`select-text ${valueClassName}`}>{value}</strong>}
     </div>
   );
 }
@@ -604,6 +575,7 @@ export function ClientBoard({
   onChanged?: () => Promise<void> | void;
 }) {
   const { locale, t } = useLocaleText();
+  const router = useRouter();
   const { session } = useAuth();
   const authed = !!session?.authenticated;
   const sessionEmail = normalizeEmail(session?.user?.email);
@@ -623,6 +595,7 @@ export function ClientBoard({
   const [rentableShareIds, setRentableShareIds] = React.useState<Set<string>>(new Set());
   const filtersRef = React.useRef<HTMLDivElement>(null);
   const [query, setQuery] = React.useState("");
+  const hasSearchTerm = query.trim().length > 0;
   const [statusFilterRaw, setStatusFilter] = usePersistentState<ClientListTab>("tokenswitch_router_client_status_v1", "all");
   const [urlMine, setUrlMine] = React.useState(false);
   const statusFilter = clientListTabFromQuery(
@@ -640,7 +613,6 @@ export function ClientBoard({
     null,
   );
   const lastLocatedFocusRef = React.useRef("");
-  const consumedModelRouteDeepLinkRef = React.useRef("");
 
   const selectClientListTab = React.useCallback((tab: ClientListTab, options?: { issuesOnly?: boolean }) => {
     if (options?.issuesOnly != null) setIssuesOnly(options.issuesOnly);
@@ -1003,50 +975,17 @@ export function ClientBoard({
     return () => window.removeEventListener("pointerdown", onPointerDown);
   }, [filtersOpen]);
 
-  const [hubForceExpanded, setHubForceExpanded] = React.useState(0);
-  const [hubFocusProtocol, setHubFocusProtocol] = React.useState<ModelRoutingProtocol | null>(null);
+  // Rules are edited on the gateway page; this view only reads them for the
+  // route badges on each Share card.
   const addModelRouteForShare = React.useCallback((shareId: string) => {
-    if (modelRouting.routes.length >= MAX_USER_MODEL_ROUTES) {
-      toast.danger(t("modelHub.validationTooMany"));
-      return;
-    }
-    const appType = modelRouting.addRouteForShare(shareId);
-    if (appType) setHubFocusProtocol(appType);
-    setHubForceExpanded(value => value + 1);
-    window.requestAnimationFrame(() => {
-      document.getElementById("model-hub")?.scrollIntoView({
-        behavior: preferredScrollBehavior(),
-        block: "start",
-      });
-    });
-  }, [modelRouting.addRouteForShare, modelRouting.routes.length, t]);
+    router.push(gatewayAddRouteHref(shareId));
+  }, [router]);
 
+  // Older `?tab=mine&action=add-route` links point here: forward them.
   React.useEffect(() => {
-    const searchString = windowSearchString();
-    const shareId = modelRouteDeepLinkShareId(searchString);
-    if (!shareId) {
-      consumedModelRouteDeepLinkRef.current = "";
-      return;
-    }
-    if (!modelRouting.profile) return;
-    const actionKey = `${shareId}:${searchString}`;
-    if (consumedModelRouteDeepLinkRef.current === actionKey) return;
-    consumedModelRouteDeepLinkRef.current = actionKey;
-    if (
-      modelRouting.profile.eligibleShares.some(
-        (share) => share.shareId === shareId,
-      )
-    ) {
-      addModelRouteForShare(shareId);
-    } else {
-      toast.danger(t("modelHub.targetUnavailable"));
-    }
-    replaceConsumedModelRouteDeepLink();
-  }, [
-    addModelRouteForShare,
-    modelRouting.profile,
-    t,
-  ]);
+    const shareId = modelRouteDeepLinkShareId(windowSearchString());
+    if (shareId) router.replace(gatewayAddRouteHref(shareId));
+  }, [router]);
 
   const routingShareById = React.useMemo(
     () => new Map(
@@ -1215,15 +1154,6 @@ export function ClientBoard({
         <ClientShareRecoveryCards knownShareIds={mineShares.map((share) => share.shareId)} />
       ) : null}
 
-      {statusFilter === "mine" ? (
-        <ModelHubPanel
-          key={sessionEmail}
-          controller={modelRouting}
-          forceExpanded={hubForceExpanded}
-          focusProtocol={hubFocusProtocol}
-        />
-      ) : null}
-
       <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4">
         {statusFilter === "mine" ? (
           visibleMineShares.length ? (
@@ -1269,8 +1199,8 @@ export function ClientBoard({
               onOpenShare={openShare}
               onEditShare={openEditShare}
               onConnectShare={openConnectShare}
-              collapsed={!query && !expandedClientIdSet.has(client.installation.id)}
-              onToggleCollapsed={() => toggleClientExpanded(client.installation.id)}
+              expanded={hasSearchTerm || expandedClientIdSet.has(client.installation.id)}
+              onToggleExpanded={hasSearchTerm ? undefined : () => toggleClientExpanded(client.installation.id)}
               onOpenTakeover={
                 takeoverSourcesFor(client).length
                   ? () => setTakeoverTargetId(client.installation.id)

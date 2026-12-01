@@ -585,35 +585,6 @@ textarea:-webkit-autofill:focus {
   box-shadow: none;
 }
 
-/* Topbar region label: title text + chevron, no chrome. */
-.region-switcher-trigger,
-.region-switcher-trigger.button {
-  --button-bg: transparent;
-  --button-bg-hover: transparent;
-  --button-bg-pressed: transparent;
-  --button-fg: rgb(100 116 139);
-  height: 2.75rem;
-  min-height: 2.75rem;
-  min-width: 2.75rem;
-  border: 0 !important;
-  background: transparent !important;
-  box-shadow: none !important;
-  padding: 0 !important;
-  font-family: var(--font-display) !important;
-  font-size: 1.25rem !important;
-  font-weight: 600 !important;
-  letter-spacing: 0;
-  color: rgb(100 116 139) !important;
-}
-
-.region-switcher-trigger:hover,
-.region-switcher-trigger[data-hovered="true"],
-.region-switcher-trigger[data-pressed="true"] {
-  background: transparent !important;
-  color: rgb(71 85 105) !important;
-  opacity: 1;
-}
-
 .button:focus-visible:not(:focus),
 .button[data-focus-visible="true"] {
   outline: 2px solid rgb(var(--router-accent) / 0.35);

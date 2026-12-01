@@ -110,7 +110,7 @@ try {
   await panel.getByText("contract-failed-filter", { exact: true }).waitFor();
   console.log("PASS server-side filtering, page reset and failed-read recovery");
 
-  await page.getByRole("button", { name: "Language", exact: true }).click();
+  await page.getByRole("group", { name: "Site preferences", exact: true }).getByRole("button", { name: "中文", exact: true }).click();
   await page.getByText("市场邮件投递", { exact: true }).waitFor();
   await page.getByText("已配置签名回调", { exact: false }).waitFor();
   admin = false;
@@ -225,7 +225,8 @@ try {
   assert.equal(typeof releaseFeed, "function");
   actor = "owner";
   await inbox.evaluate(() => window.dispatchEvent(new Event("router-auth-changed")));
-  await inbox.getByRole("button", { name: "owner@example.test", exact: true }).waitFor();
+  // The avatar menu trigger names the signed-in account.
+  await inbox.getByRole("button", { name: /^User menu · owner@example\.test/ }).waitFor();
   await bell().click();
   await center.getByText("FD pressure", { exact: true }).waitFor();
   releaseFeed();
@@ -233,7 +234,7 @@ try {
   assert.equal(await center.getByRole("link", { name: "View details", exact: true }).count(), 0,
     "Owner identity alone does not grant access to the administrator metrics page");
   assert.equal(await center.getByText(/^Client is offline/).count(), 0, "old-account response cannot repopulate the new inbox");
-  await inbox.getByRole("button", { name: "Language", exact: true }).click();
+  await inbox.getByRole("group", { name: "Site preferences", exact: true }).getByRole("button", { name: "中文", exact: true }).click();
   await inbox.getByRole("button", { name: /^通知，/ }).click();
   await inbox.getByRole("region", { name: "通知中心", exact: true }).getByText("FD 压力告警", { exact: true }).waitFor();
   actor = "";

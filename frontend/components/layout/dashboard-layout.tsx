@@ -2,7 +2,6 @@
 
 import { ClientChatProvider } from "@/components/chat/client-chat";
 import { ClientConsoleDock, ClientConsoleManagerProvider, ClientConsoleWindowLayer } from "@/components/dashboard/client-console";
-import { PresenceFooter } from "@/components/dashboard/data-tables";
 import { DashboardFocusProvider } from "@/components/dashboard/dashboard-focus";
 import { OperationVerificationProvider } from "@/components/dashboard/operation-verification";
 import { useDashboardData } from "@/components/dashboard/dashboard-data";
@@ -28,7 +27,6 @@ export function DashboardLayout({ children }: { children: React.ReactNode }) {
                   {loading ? t("common.loading") : error}
                 </div>
                 <div className="flex-1">{children}</div>
-                <PresenceFooter />
               </div>
               <ClientConsoleWindowLayer />
               <ClientConsoleDock />

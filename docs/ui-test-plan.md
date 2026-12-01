@@ -64,7 +64,7 @@ cd frontend && npm run dev     # /v1/* 代理到 TOKENSWITCH_ROUTER_DEV_API_TARG
 | 界面 | 匿名 | 普通 | 供给方 | 租客 | 管理员 |
 |---|:--:|:--:|:--:|:--:|:--:|
 | `/clients` 总览 + 地图 | ✅ 只读 | ✅ | ✅ | ✅ | ✅ |
-| `/clients/?tab=mine` 模型中枢 | ❌ | ✅ 可配置 | ✅ 可配置 | ✅ 可配置 | ✅ 无额外 Share 权限 |
+| `/gateway/` 网关(原模型中枢) | ❌ | ✅ 可配置 | ✅ 可配置 | ✅ 可配置 | ✅ 无额外 Share 权限 |
 | `/markets` | ↪ 跳转 `/share-market` | ↪ 跳转 `/share-market` | ↪ 跳转 `/share-market` | ↪ 跳转 `/share-market` | ↪ 跳转 `/share-market` |
 | `/share-market` | ✅ 只读 catalog | ✅ 租用/挂售 | ✅ | ✅ | ✅ 无特权 |
 | `/account/share` | ❌ | ✅ 只读监控 | ✅ | ✅ | ✅ 无特权 |
@@ -130,7 +130,8 @@ location.reload();
 | A-12 | 已登录 | 菜单 → 退出 | 回到未登录态,localStorage 认证键清空 |
 | A-13 | 任意 | 切换 EN / 中文 | 全站文案即时切换,刷新后保持 |
 | A-14 | 配置了多区域 | 点区域下拉 | 列出 `/v1/regions` 的区域;选择后跳转到该区域域名 |
-| A-15 | 窄屏 < 640px | 观察顶栏 | 区域切换器隐藏(`hidden sm:flex`),导航 tab 只剩图标 |
+| A-15 | 窄屏 < 640px / ≥ 1280px | 观察顶栏与页脚 | 窄屏：顶栏第一行只有 Logo、通知、余额、头像(访客为语言切换和登录)，导航 tab 落到第二行、可横向滚动、无页面横向溢出；≥ 1280px：导航 tab 在整行正中。地区、语言、货币在页脚「站点偏好」，访客同样可用 |
+| A-15a | 已登录 | 打开头像菜单 | 依次为邮箱、平台余额 / 我的租用 / 供应商设置(待处理数徽标)/ 用量 / 账户与安全 / 通知设置、登录密码；「偏好」下语言、货币二级菜单(汇率不可用时 CNY 禁用)；管理员另有「管理」三项(新标签页打开)；最后退出。有待处理访问申请时头像右上角出现红点，读屏名称含待处理数 |
 | A-16 | 公告已启用且未忽略 | 打开首页 | 弹出公告 |
 | A-17 | 承 A-16 | 点「今日不再提示」 | 关闭;当天刷新不再弹;次日再弹 |
 | A-18 | 承 A-16 | 点「不再提示」 | 关闭;刷新不再弹 |
@@ -164,8 +165,10 @@ location.reload();
 | C-09 | >1 个区域 | 使用区域多选 | 按国家码过滤;仅在多区域时出现该控件 |
 | C-10 | 有 client | 切换排序(问题/名称/最近/运行/Token/Share) | 顺序变化;持久化 |
 | C-11 | 筛选后无结果 | 观察空态 | 显示「清除筛选」链接,点击后恢复全量 |
-| C-12 | 有 client | **单击**卡片头 | 展开/收起;展开集合持久化 |
-| C-13 | 有 client | **双击**卡片头 | 打开详情抽屉 |
+| C-12 | 普通列表，详情侧栏已关闭 | 分别从展开和折叠开始，在同一卡头空白处或箭头上单击、快速点两下、快速点三下 | 每次点击立即切换一次。两下回到初态，三下与初态相反。侧栏始终关闭，URL 不新增 `drawerKind` 或 `drawerId`，刷新后保留最终收放状态 |
+| C-12a | 普通列表 | 用 Tab 聚焦箭头，分别按 Enter、空格。另行拖选卡头文字、复制 IP、点击日志或操作菜单 | 每次键盘激活仅切换一次，箭头的展开状态与该 Client 的 Share 区域一致。选字和其他控件均保留卡片的收放状态 |
+| C-12b | 已折叠一张 Client 卡片 | 搜索该 Client 的 ID，点命中卡片的卡头，再清空搜索 | 搜索期间卡片自动展开，箭头禁用。清空后卡片恢复折叠 |
+| C-13 | 有 Client，分别从展开和折叠开始 | 单击卡头的「详情」，复制当前 URL 并在新标签页打开，再关闭侧栏 | 两个标签页都显示 URL 中 `drawerId` 对应的 Client 详情。关闭后移除 `drawerKind` 和 `drawerId`，卡片保留原收放状态 |
 | C-14 | client 有 tunnel | 点外链图标 | 新标签打开 tunnel URL |
 | C-15 | client 有 tunnel | 点 Console | 打开内嵌 iframe 控制台面板 |
 | C-16 | `chatAvailable` | 点 Chat | 打开聊天面板;有未读时显示角标 |
@@ -185,9 +188,9 @@ location.reload();
 
 | ID | 前置 | 步骤 | 预期 |
 |---|---|---|---|
-| MH-01 | 已登录 | 打开 `/clients/?tab=mine` | URL 保留 `tab=mine`；「模型中枢」出现；切到其他状态分页时 URL 移除 `tab/shareId/action`，目标分页不被异步状态覆盖成「全部」 |
-| MH-02 | 匿名且关闭鉴权旁路 | 打开 `/clients/?tab=mine` | 降级到公开 Clients 视图，不加载用户 Key / 路由，不显示「我的」或模型中枢 |
-| MH-03 | 用户没有 route | 查看模型中枢和有权限的 Share 卡片 | 显示区域统一 URL、API Key、revision 0、空路由；Share 直连 URL 仍可复制且调用行为不变 |
+| MH-01 | 已登录 | 从顶部导航进入「网关」(`/gateway/`) | 页面无可见标题/副标题(只有屏幕阅读器标题)，直接显示统一入口、API Key、协议标签和规则；`/clients/?tab=mine` 只显示 Share 卡片的路由摘要，不再嵌入编辑器 |
+| MH-02 | 匿名且关闭鉴权旁路 | 打开 `/clients/?tab=mine` 与 `/gateway/` | 前者降级到公开 Clients 视图；顶部导航无「网关」；直接打开 `/gateway/` 只显示登录提示和登录按钮，不加载用户 Key / 路由 |
+| MH-03 | 用户没有 route | 查看网关页和有权限的 Share 卡片 | 显示区域统一 URL、API Key、revision 0、空路由；Share 直连 URL 仍可复制且调用行为不变 |
 | MH-04 | 同时拥有 Owner、有效 ShareTo、Free、已过期/撤销 grant 的 Shares | 打开「我的」 | Owner 与有效 ShareTo Client 属于「我的」；Free Share 只有被该用户显式映射时才扩展「我的」集合；失效 grant 和不可访问 route 不扩展集合 |
 | MH-05 | 至少一个可选 Share | 新增 route，选择 App、填写模型并保存 | 保存整组草稿，revision +1；刷新后精确恢复 `(App, model) → Share`，对应 Share 卡片出现映射摘要 |
 | MH-06 | 多个 Share 支持不同 App | 修改 route 的 App | 目标 Share 同步切到支持新 App 的可选项；下拉只列出当前有权限且开启该 App 的 Share，不留下不兼容目标 |
@@ -195,7 +198,7 @@ location.reload();
 | MH-08 | 任意 | 输入空白模型/空目标、超过 200 字符或尝试第 101 条 | 前后端分别拒绝；已保存配置不发生部分更新 |
 | MH-09 | 两个浏览器窗口载入同一 revision | A 保存后 B 保存 | B 收到 revision conflict，本地草稿保留；revision 标签提示版本，可显式重新加载最新配置 |
 | MH-10 | route 的 Share 被删除、ACL 撤销或 App 关闭 | 重新打开并编辑其他 route 后保存 | 旧目标以「不可用」保持可见且可删除；不允许把新/变更 route 指向它；原样保留旧 route 时其他修改仍可原子保存 |
-| MH-11 | 有 eligible Share ID | 打开 `/clients/?tab=mine&shareId=<id>&action=add-route` | 自动新增指向该 Share 的草稿、滚动到模型中枢，并只消费 `shareId/action`；其他 query 参数和 `tab=mine` 保留 |
+| MH-11 | 有 eligible Share ID | 点 Share 卡片「添加路由」，或打开旧链接 `/clients/?tab=mine&shareId=<id>&action=add-route` | 跳到 `/gateway/?action=add-route&shareId=<id>`，自动新增指向该 Share 的草稿并切到对应协议，只消费 `shareId/action`；有未保存草稿时点站内链接或头像菜单项先弹确认 |
 | MH-12 | Key 可见 | 显示/隐藏、复制并执行重置 | 默认脱敏；复制值可调用；重置前明确提示统一和所有 Share 直连都会失效，确认后旧 Key 立即 401、新 Key 生效，route 不变化 |
 | MH-13 | 分别配置 Claude/Codex/Gemini route | 查看并复制 curl | 示例使用区域统一 URL、对应认证 header/path/body 和精确模型；切换/新增 route 后示例与首条完整 route 一致 |
 | MH-14 | 无任何 route，但用户仍有 Share 权限 | 分别调用统一 URL 与 Share 直连 URL | 统一入口返回 `404 user_model_route_not_configured`；Share 直连继续成功，不创建隐式 route |
@@ -712,7 +715,7 @@ Clients 页的控制台和 Web Terminal 使用同一个窗口管理器和停靠�
 | `announcement/*` | A-16~A-19 |
 | `dashboard/live-map.tsx` | C-02~C-06 |
 | `dashboard/client-board.tsx` | C-07~C-16, C-22, MH-01~MH-06, MH-11, H-20, H-31, H-32 |
-| `dashboard/model-hub-panel.tsx` | MH-01~MH-13 |
+| `dashboard/model-hub-panel.tsx`、`dashboard/gateway-page.tsx` | MH-01~MH-13 |
 | `dashboard/share-card.tsx` | C-17~C-20, MH-03~MH-06 |
 | `dashboard/drawer-panels.tsx` | C-13, C-18, D-05, S-47~S-53, S-58 |
 | `app/(dashboard)/markets/page.tsx` | L-01 |
@@ -806,7 +809,7 @@ Clients 页的控制台和 Web Terminal 使用同一个窗口管理器和停靠�
 
 **冒烟子集**(每次提交前跑,约 15 分钟):
 
-`A-04`(登录)· `C-01`(总览渲染)· `MH-01`(我的分页)· `MH-05`(保存精确路由)· `MH-14`(直连兼容)· `H-01`(供给与健康)· `H-22`(在线 Client 上架)· `SM-16`(聊天室引导)· `R-12`(本人租约与历史)· `R-20`(退租确认)· `MB-04`(聚合账户)· `MB-09`(付款声明)· `Q-02`(自租与他租)· `Q-03`(报价重放)· `X-02`(设置表单)· `G-01`(中英文)
+`A-04`(登录)· `C-01`(总览渲染)· `MH-01`(网关页)· `MH-05`(保存精确路由)· `MH-14`(直连兼容)· `H-01`(供给与健康)· `H-22`(在线 Client 上架)· `SM-16`(聊天室引导)· `R-12`(本人租约与历史)· `R-20`(退租确认)· `MB-04`(聚合账户)· `MB-09`(付款声明)· `Q-02`(自租与他租)· `Q-03`(报价重放)· `X-02`(设置表单)· `G-01`(中英文)
 
 **建议按轮次记录结果**,而不是逐条打勾——失败项记 用例 ID + 实际现象 + 截图,便于回归定位。
 

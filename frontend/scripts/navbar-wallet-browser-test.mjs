@@ -173,11 +173,13 @@ try {
   responseMode = "ready";
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await expectAmount("$17.00");
-  await page.getByRole("button", { name: "Show prices in CNY" }).click();
+  // Currency and language live in the footer's site preferences.
+  const preferences = page.getByRole("group", { name: "Site preferences", exact: true });
+  await preferences.getByRole("button", { name: "CNY", exact: true }).click();
   await expectAmount("≈¥119.00");
-  await page.getByRole("button", { name: "Show prices in USD" }).click();
+  await preferences.getByRole("button", { name: "USD", exact: true }).click();
   await expectAmount("$17.00");
-  await page.getByRole("button", { name: "Language", exact: true }).click();
+  await preferences.getByRole("button", { name: "中文", exact: true }).click();
   assert.match(await balance.getAttribute("aria-label"), /平台余额/);
   console.log("PASS failed/malformed response recovery, USD/CNY conversion, and bilingual labels");
 
@@ -201,7 +203,8 @@ try {
     assert.ok(layout.nextLeft >= layout.right - 1 && layout.actionsRight <= width, `${width}px actions do not overlap`);
     assert.equal(layout.overflow, false, `${width}px no page overflow`);
   }
-  await page.getByRole("button", { name: /CNY/ }).focus();
+  // The avatar menu trigger follows the balance in the top bar.
+  await page.getByRole("button", { name: /^用户菜单/ }).focus();
   await page.keyboard.press("Shift+Tab");
   assert.ok(await balance.evaluate((link) => link === document.activeElement && getComputedStyle(link).outlineStyle !== "none"));
   console.log("PASS long/precise balances at seven viewport widths and keyboard focus");

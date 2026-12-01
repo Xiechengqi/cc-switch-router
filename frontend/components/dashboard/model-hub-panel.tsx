@@ -13,7 +13,6 @@ import {
   EyeOff,
   KeyRound,
   Loader2,
-  Network,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -275,20 +274,17 @@ function protocolStatusLabel(
 
 export function ModelHubPanel({
   controller,
-  forceExpanded = false,
+  focusRequest = 0,
   focusProtocol = null,
 }: {
   controller: ModelRoutingController;
-  forceExpanded?: boolean | number;
+  /** Bumped by each deep link so the same protocol can be focused again. */
+  focusRequest?: number;
   focusProtocol?: ModelRoutingProtocol | null;
 }) {
   const { locale, t } = useLocaleText();
   const [resetConfirmOpen, setResetConfirmOpen] = React.useState(false);
   const [reloadConfirmOpen, setReloadConfirmOpen] = React.useState(false);
-  const [persistedExpanded, setPersistedExpanded, expandedHydrated] = usePersistentState<boolean>(
-    "tokenswitch_router_model_hub_expanded_v1",
-    false,
-  );
   const [persistedProtocol, setPersistedProtocol, protocolHydrated] = usePersistentState<ModelRoutingProtocol | null>(
     "tokenswitch_router_model_hub_protocol_v1",
     null,
@@ -297,7 +293,6 @@ export function ModelHubPanel({
     "tokenswitch_router_model_hub_layer_v1",
     DEFAULT_MODEL_ROUTING_LAYER,
   );
-  const [expanded, setExpandedState] = React.useState(controller.dirty || !!forceExpanded);
   const [selectedProtocol, setActiveProtocolState] = React.useState<ModelRoutingProtocol>("codex");
   const [selectedLayer, setSelectedLayerState] = React.useState<ModelRoutingLayer>(DEFAULT_MODEL_ROUTING_LAYER);
   const [testModels, setTestModels] = React.useState<Record<ModelRoutingProtocol, string>>({
@@ -307,21 +302,11 @@ export function ModelHubPanel({
   });
   const [testOpen, setTestOpen] = React.useState(false);
   const protocolInitializedRef = React.useRef(false);
-  const lastFocusRequestRef = React.useRef<{ protocol: ModelRoutingProtocol; request: boolean | number } | null>(null);
+  const lastFocusRequestRef = React.useRef<{ protocol: ModelRoutingProtocol; request: number } | null>(null);
 
-  // Wrap setters to also persist user choices. One-shot overrides (dirty
-  // auto-expand, focusProtocol deep-link) call the raw state setters so they
-  // do not overwrite the stored preference.
-  const setExpanded = React.useCallback(
-    (value: boolean | ((open: boolean) => boolean)) => {
-      setExpandedState((open) => {
-        const next = typeof value === "function" ? value(open) : value;
-        setPersistedExpanded(next);
-        return next;
-      });
-    },
-    [setPersistedExpanded],
-  );
+  // Wrap setters to also persist user choices. One-shot overrides (the
+  // focusProtocol deep link) call the raw state setters so they do not
+  // overwrite the stored preference.
   const setActiveProtocol = React.useCallback(
     (value: ModelRoutingProtocol) => {
       setActiveProtocolState(value);
@@ -342,15 +327,6 @@ export function ModelHubPanel({
     layerHydratedRef.current = true;
     if (isModelRoutingLayer(persistedLayer)) setSelectedLayerState(persistedLayer);
   }, [layerHydrated, persistedLayer]);
-
-  // Restore persisted expanded state after hydration (dirty/forceExpanded can
-  // still force it open afterwards via the effect below).
-  const expandedHydratedRef = React.useRef(false);
-  React.useEffect(() => {
-    if (!expandedHydrated || expandedHydratedRef.current) return;
-    expandedHydratedRef.current = true;
-    if (persistedExpanded === true) setExpandedState(true);
-  }, [expandedHydrated, persistedExpanded]);
 
   // Restore persisted protocol before the default-protocol effect runs.
   React.useEffect(() => {
@@ -407,15 +383,11 @@ export function ModelHubPanel({
   const testModel = testModels[activeProtocol] || "";
 
   React.useEffect(() => {
-    if (controller.dirty || forceExpanded) setExpandedState(true);
-  }, [controller.dirty, forceExpanded]);
-
-  React.useEffect(() => {
-    if (focusProtocol && (lastFocusRequestRef.current?.protocol !== focusProtocol || lastFocusRequestRef.current.request !== forceExpanded)) {
+    if (focusProtocol && (lastFocusRequestRef.current?.protocol !== focusProtocol || lastFocusRequestRef.current.request !== focusRequest)) {
       // Deep links add default-layer rules, so show that layer.
       setSelectedLayerState(DEFAULT_MODEL_ROUTING_LAYER);
       setActiveProtocolState(focusProtocol);
-      lastFocusRequestRef.current = { protocol: focusProtocol, request: forceExpanded };
+      lastFocusRequestRef.current = { protocol: focusProtocol, request: focusRequest };
       protocolInitializedRef.current = true;
       return;
     }
@@ -425,7 +397,7 @@ export function ModelHubPanel({
     setActiveProtocolState(persistedProtocol && MODEL_ROUTING_PROTOCOLS.includes(persistedProtocol)
       ? persistedProtocol : defaultModelRoutingProtocol(controller.routes, profile.eligibleShares));
     protocolInitializedRef.current = true;
-  }, [controller.routes, focusProtocol, forceExpanded, profile, protocolHydrated, persistedProtocol]);
+  }, [controller.routes, focusProtocol, focusRequest, profile, protocolHydrated, persistedProtocol]);
 
   React.useEffect(() => {
     if (!profile) {
@@ -454,8 +426,8 @@ export function ModelHubPanel({
     }
   }, [t]);
 
-  // Plan P5-1: polled only while the hub is open; a new viewer starts empty.
-  const { traffic, status: trafficStatus } = useModelRoutingTraffic(expanded && !!profile, controller.actorKey);
+  // Plan P5-1: polled while the gateway page shows a profile; a new viewer starts empty.
+  const { traffic, status: trafficStatus } = useModelRoutingTraffic(!!profile, controller.actorKey);
   const trafficFor = (routeId?: string) => trafficStatus === "ready" && routeId && !routeId.startsWith("new:")
     ? routeShareTraffic(traffic.events, routeId, Date.now()) : undefined;
   const recentByAgent = React.useMemo(
@@ -483,11 +455,6 @@ export function ModelHubPanel({
     );
   }
 
-  const summary = defaultSlots.map((slot) => {
-    const mode = protocolSlotMode(slot);
-    const attention = protocolHasAttention(controller.routes, profile?.eligibleShares || [], slot.appType);
-    return `${t(PROTOCOL_TITLE_KEYS[slot.appType])} ${attention ? t("modelHub.status.attention") : protocolStatusLabel(mode, slot.exact.length, t)}`;
-  }).join(" · ");
   const mode = activeSlot ? protocolSlotMode(activeSlot) : "empty";
   const shares = sharesForProtocol(profile?.eligibleShares || [], activeProtocol);
   const totalRoutes = layered ? totalModelRouteCount(controller.routes, controller.agentLayers) : controller.routes.length;
@@ -499,44 +466,13 @@ export function ModelHubPanel({
 
   const busy = controller.busy || controller.loading;
   const iconAction = "inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors duration-200 hover:bg-secondary hover:text-foreground disabled:pointer-events-none disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring pointer-coarse:size-11";
-  const field = "flex h-11 min-w-0 items-center gap-1 rounded-lg border border-border bg-card pl-3 pr-1 shadow-[0_1px_3px_rgba(0,0,0,0.04)]";
-  const fieldLabel = "flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-[0.12em] text-muted-foreground";
+  const field = "flex h-9 min-w-0 items-center gap-1 rounded-md border border-slate-200 bg-white pl-2.5 pr-0.5 shadow-sm pointer-coarse:h-12";
+  const fieldLabel = "flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500";
 
   return (
-    <section id="model-hub" className="grid min-w-0 overflow-hidden rounded-2xl border border-border bg-card shadow-[0_4px_6px_rgba(0,0,0,0.07)]">
-      <header className="relative flex min-w-0 flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-5">
-        {/* Ambient accent glow: felt, not seen. */}
-        <span aria-hidden className="pointer-events-none absolute -left-16 -top-24 size-56 rounded-full bg-primary/[0.06] blur-3xl" />
-        <div className="relative flex min-w-0 items-center gap-3">
-          <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-accent to-accent-secondary text-primary-foreground shadow-[0_4px_14px_rgba(0,82,255,0.25)]">
-            <Network className="size-5" aria-hidden />
-          </span>
-          <div className="min-w-0">
-            <h2 className="text-base font-semibold tracking-[-0.01em] text-foreground">{t("modelHub.title")}</h2>
-            {/* Expanded, the protocol tabs carry the per-protocol status; do not repeat it here. */}
-            <p className="mt-0.5 min-w-0 truncate text-xs text-muted-foreground" title={expanded ? undefined : summary}>
-              {expanded ? t("modelHub.priorityHint") : summary}
-            </p>
-          </div>
-        </div>
-        <div className="relative flex items-center gap-2">
-          <button type="button" className={iconAction} disabled={busy} title={t("common.reload")} aria-label={t("common.reload")}
-            onClick={() => void controller.load()}>
-            <RefreshCw className={cn("size-4", controller.loading && "animate-spin")} aria-hidden />
-          </button>
-          <Button size="sm" variant="outline" onClick={() => setExpanded(open => !open)} aria-expanded={expanded}>
-            <ChevronDown className={cn("size-4 transition-transform duration-200", expanded && "rotate-180")} aria-hidden />
-            {expanded ? t("modelHub.collapseRoutes") : t("modelHub.expandRoutes")}
-          </Button>
-          <Button variant="primary" size="sm" isDisabled={!controller.dirty || busy || controller.conflict} onClick={() => void controller.save()}>
-            {controller.busy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Save className="size-4" aria-hidden />}
-            {t("common.save")}
-            {changes.length ? <span className="rounded-full bg-white/25 px-1.5 text-[11px] tabular-nums">{changes.length}</span> : null}
-          </Button>
-        </div>
-      </header>
-
-      <div className="grid min-w-0 gap-3 border-t border-border bg-secondary/40 px-4 py-3 sm:px-5 lg:grid-cols-2">
+    <section id="model-hub" className="grid min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-card shadow-sm">
+      {/* Connection strip: the one endpoint and key every client points at, plus the page actions. */}
+      <div className="grid min-w-0 gap-3 px-4 py-4 sm:px-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] lg:items-end">
         <div className="grid min-w-0 gap-1.5">
           <span className={fieldLabel}>{t("modelHub.endpoint")}</span>
           <div className={field}>
@@ -560,6 +496,18 @@ export function ModelHubPanel({
               <RotateCcw className="size-3.5" aria-hidden />
             </button>
           </div>
+        </div>
+        <div className="flex items-center justify-end gap-2">
+          <Button size="sm" variant="outline" isIconOnly className="h-9 w-9 pointer-coarse:h-11 pointer-coarse:w-11" isDisabled={busy}
+            aria-label={t("common.reload")} onClick={() => void controller.load()}>
+            <RefreshCw className={cn("size-4", controller.loading && "animate-spin")} aria-hidden />
+          </Button>
+          <Button variant={controller.dirty ? "primary" : "outline"} size="sm" className="h-9 pointer-coarse:h-11"
+            isDisabled={!controller.dirty || busy || controller.conflict} onClick={() => void controller.save()}>
+            {controller.busy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Save className="size-4" aria-hidden />}
+            {t("common.save")}
+            {changes.length ? <span className="rounded-full bg-slate-100 px-1.5 text-[11px] tabular-nums text-slate-600">{changes.length}</span> : null}
+          </Button>
         </div>
       </div>
 
@@ -595,108 +543,106 @@ export function ModelHubPanel({
         </div>
       ) : null}
 
-      {expanded ? (
-        <div className="grid min-w-0 gap-6 border-t border-border px-4 py-5 sm:px-5">
-          {layered ? <div className="grid min-w-0 gap-3">
-            <ModelHubLayerTabs value={activeLayer} onChange={setActiveLayer} defaultCount={controller.routes.length}
-              layers={controller.agentLayers || []} recent={recentByAgent} t={t} />
-            {agentLayer ? <ModelHubAgentToolbar layer={agentLayer}
-              protocols={layerProtocols(agentLayer.agentKey).map(app => t(PROTOCOL_TITLE_KEYS[app]))}
-              detectionMode={profile?.agentDetection?.mode || null} t={t} /> : null}
-          </div> : null}
-          <SegmentedControl
-            value={activeProtocol}
-            onChange={setActiveProtocol}
-            ariaLabel={t("modelHub.protocolTabs")}
-            fullWidth
-            size="lg"
-            items={tabSlots.map((slot) => {
-              const slotMode = protocolSlotMode(slot);
-              const slotAttention = protocolHasAttention(layerRoutes, profile?.eligibleShares || [], slot.appType);
-              const slotCandidates =
-                (slot.passthrough?.candidates?.length || 0) +
-                slot.exact.reduce((sum, route) => sum + (route.candidates?.length || 0), 0);
-              return {
-                id: slot.appType,
-                label: (
-                  <span className="inline-flex min-w-0 items-center justify-center gap-1.5">
-                    <ShareAppLogo app={slot.appType} size={14} />
-                    <span className="truncate">{t(PROTOCOL_TITLE_KEYS[slot.appType])}</span>
-                    <span className={cn(
-                      "hidden rounded-full px-1.5 py-px text-[10px] font-medium sm:inline",
-                      slotAttention ? "bg-amber-100 text-amber-800" : slotMode === "empty" ? "text-slate-400" : "bg-primary/10 text-primary",
-                    )}>
-                      {slotAttention ? t("modelHub.status.attention") : protocolStatusLabel(slotMode, slot.exact.length, t, slotCandidates)}
-                    </span>
+      <div className="grid min-w-0 gap-6 border-t border-border px-4 py-5 sm:px-5">
+        {layered ? <div className="grid min-w-0 gap-3">
+          <ModelHubLayerTabs value={activeLayer} onChange={setActiveLayer} defaultCount={controller.routes.length}
+            layers={controller.agentLayers || []} recent={recentByAgent} t={t} />
+          {agentLayer ? <ModelHubAgentToolbar layer={agentLayer}
+            protocols={layerProtocols(agentLayer.agentKey).map(app => t(PROTOCOL_TITLE_KEYS[app]))}
+            detectionMode={profile?.agentDetection?.mode || null} t={t} /> : null}
+        </div> : null}
+        <SegmentedControl
+          value={activeProtocol}
+          onChange={setActiveProtocol}
+          ariaLabel={t("modelHub.protocolTabs")}
+          fullWidth
+          size="lg"
+          items={tabSlots.map((slot) => {
+            const slotMode = protocolSlotMode(slot);
+            const slotAttention = protocolHasAttention(layerRoutes, profile?.eligibleShares || [], slot.appType);
+            const slotCandidates =
+              (slot.passthrough?.candidates?.length || 0) +
+              slot.exact.reduce((sum, route) => sum + (route.candidates?.length || 0), 0);
+            return {
+              id: slot.appType,
+              label: (
+                <span className="inline-flex min-w-0 items-center justify-center gap-1.5">
+                  <ShareAppLogo app={slot.appType} size={14} />
+                  <span className="truncate">{t(PROTOCOL_TITLE_KEYS[slot.appType])}</span>
+                  <span className={cn(
+                    "hidden rounded-full px-1.5 py-px text-[10px] font-medium sm:inline",
+                    slotAttention ? "bg-amber-100 text-amber-800" : slotMode === "empty" ? "text-slate-400" : "bg-primary/10 text-primary",
+                  )}>
+                    {slotAttention ? t("modelHub.status.attention") : protocolStatusLabel(slotMode, slot.exact.length, t, slotCandidates)}
                   </span>
-                ),
-                title: `${t(PROTOCOL_TITLE_KEYS[slot.appType])} · ${slotAttention ? t("modelHub.status.attention") : protocolStatusLabel(slotMode, slot.exact.length, t)}`,
-                className: slotAttention ? "text-amber-700" : undefined,
-              };
-            })}
-          />
+                </span>
+              ),
+              title: `${t(PROTOCOL_TITLE_KEYS[slot.appType])} · ${slotAttention ? t("modelHub.status.attention") : protocolStatusLabel(slotMode, slot.exact.length, t)}`,
+              className: slotAttention ? "text-amber-700" : undefined,
+            };
+          })}
+        />
 
-          {mode === "empty" && agentLayer ? (
-            <ModelHubLayerEmpty agentKey={agentLayer.agentKey} t={t} />
-          ) : mode === "empty" ? (
-            <p className="rounded-lg border border-dashed border-border px-3 py-2 text-xs text-muted-foreground">{t("modelHub.emptyProtocol")}</p>
-          ) : null}
+        {mode === "empty" && agentLayer ? (
+          <ModelHubLayerEmpty agentKey={agentLayer.agentKey} t={t} />
+        ) : mode === "empty" ? (
+          <p className="rounded-lg border border-dashed border-border px-3 py-2 text-xs text-muted-foreground">{t("modelHub.emptyProtocol")}</p>
+        ) : null}
 
-          <section className="grid min-w-0 gap-3" aria-labelledby="model-hub-traffic-heading">
-            <RouteBlockHeading id="model-hub-traffic-heading" label={t("modelHub.traffic.title")} hint={t("modelHub.traffic.scope")}
-              live={trafficStatus === "ready" && traffic.events.some(event => event.appType === activeProtocol && (event.phase === "routing" || event.phase === "streaming"))} />
-            <ModelHubTraffic events={traffic.events} app={activeProtocol} shares={profile?.eligibleShares || []}
-              status={trafficStatus} locale={locale} t={t}
-              showAgent={layered} captureUntil={profile?.agentCapture?.until ?? null} />
-          </section>
+        <section className="grid min-w-0 gap-3" aria-labelledby="model-hub-traffic-heading">
+          <RouteBlockHeading id="model-hub-traffic-heading" label={t("modelHub.traffic.title")} hint={t("modelHub.traffic.scope")}
+            live={trafficStatus === "ready" && traffic.events.some(event => event.appType === activeProtocol && (event.phase === "routing" || event.phase === "streaming"))} />
+          <ModelHubTraffic events={traffic.events} app={activeProtocol} shares={profile?.eligibleShares || []}
+            status={trafficStatus} locale={locale} t={t}
+            showAgent={layered} captureUntil={profile?.agentCapture?.until ?? null} />
+        </section>
 
-          <section className="grid min-w-0 gap-3" aria-labelledby="model-hub-default-heading">
-            <RouteBlockHeading id="model-hub-default-heading" label={t("modelHub.passthrough")} hint={t("modelHub.passthroughHint.none")} live={!!activeSlot?.passthrough} />
-            <ModelHubRuleEditor kind="default" route={activeSlot?.passthrough} app={activeProtocol} appLabel={t(PROTOCOL_TITLE_KEYS[activeProtocol])} shares={shares}
-              disabled={busy || !profile} traffic={trafficFor(activeSlot?.passthrough?.clientId)}
-              addBlockedReason={!activeSlot?.passthrough && addBlocked ? addBlockedMessage : undefined}
-              onAction={action => {
-                if (activeSlot?.passthrough) return !!controller.command({ ...action, clientId: activeSlot.passthrough.clientId }, inLayer({ focus: false }))?.changed;
-                return action.kind === "append_targets" && controller.setPassthroughTargets(activeProtocol, action.shareIds, inLayer({ focus: false }));
-              }} onTargets={ids => controller.setPassthroughTargets(activeProtocol, ids, inLayer())} locale={locale} t={t} />
-            {activeSlot?.passthrough ? <ModelHubRecentResult profile={controller.dirty ? null : profile} routeId={activeSlot.passthrough.clientId} layerLabel={layerLabel} locale={locale} t={t} /> : null}
-            {!activeSlot?.passthrough && shares.length === 1 ? <Button variant="outline" className="min-h-11 w-fit whitespace-nowrap"
-              isDisabled={busy || (layered && addBlocked)} onClick={() => controller.setPassthroughTargets(activeProtocol, [shares[0].shareId], inLayer())}>{t("modelHub.setDefault")}</Button> : null}
-          </section>
+        <section className="grid min-w-0 gap-3" aria-labelledby="model-hub-default-heading">
+          <RouteBlockHeading id="model-hub-default-heading" label={t("modelHub.passthrough")} hint={t("modelHub.passthroughHint.none")} live={!!activeSlot?.passthrough} />
+          <ModelHubRuleEditor kind="default" route={activeSlot?.passthrough} app={activeProtocol} appLabel={t(PROTOCOL_TITLE_KEYS[activeProtocol])} shares={shares}
+            disabled={busy || !profile} traffic={trafficFor(activeSlot?.passthrough?.clientId)}
+            addBlockedReason={!activeSlot?.passthrough && addBlocked ? addBlockedMessage : undefined}
+            onAction={action => {
+              if (activeSlot?.passthrough) return !!controller.command({ ...action, clientId: activeSlot.passthrough.clientId }, inLayer({ focus: false }))?.changed;
+              return action.kind === "append_targets" && controller.setPassthroughTargets(activeProtocol, action.shareIds, inLayer({ focus: false }));
+            }} onTargets={ids => controller.setPassthroughTargets(activeProtocol, ids, inLayer())} locale={locale} t={t} />
+          {activeSlot?.passthrough ? <ModelHubRecentResult profile={controller.dirty ? null : profile} routeId={activeSlot.passthrough.clientId} layerLabel={layerLabel} locale={locale} t={t} /> : null}
+          {!activeSlot?.passthrough && shares.length === 1 ? <Button variant="outline" className="min-h-11 w-fit whitespace-nowrap"
+            isDisabled={busy || (layered && addBlocked)} onClick={() => controller.setPassthroughTargets(activeProtocol, [shares[0].shareId], inLayer())}>{t("modelHub.setDefault")}</Button> : null}
+        </section>
 
-          <section className="grid min-w-0 gap-3" aria-labelledby="model-hub-exact-heading">
-            <RouteBlockHeading id="model-hub-exact-heading" label={t("modelHub.exactModels")} count={activeSlot?.exact.length || 0}
-              live={!!activeSlot?.exact.length}
-              action={<Button size="sm" variant="outline" isDisabled={busy || !profile || addBlocked}
-                data-add-model-route onClick={() => controller.addExactRoute(activeProtocol, undefined, editLayer)}>
-                <Plus className="size-3.5" aria-hidden />{t("modelHub.addRoute")}
-              </Button>} />
-            {activeSlot?.exact.length ? <div className="grid min-w-0 gap-3">{activeSlot.exact.map((route, index) => (
-              <div key={route.clientId} className="grid min-w-0 gap-2 rounded-xl border border-border bg-secondary/30 p-3 sm:p-4">
-                <ModelHubRuleEditor kind="exact" position={index + 1} route={route} app={activeProtocol} appLabel={t(PROTOCOL_TITLE_KEYS[activeProtocol])} shares={shares}
-                  disabled={busy} traffic={trafficFor(route.clientId)}
-                  duplicate={!!route.requestedModel.trim() && layerRoutes.some(other => other.clientId !== route.clientId && other.appType === route.appType && other.requestedModel.trim() === route.requestedModel.trim())}
-                  onAction={action => !!controller.command({ ...action, clientId: route.clientId }, inLayer({ focus: false }))?.changed}
-                  onTargets={shareIds => controller.command({ kind: "set_targets", clientId: route.clientId, shareIds }, inLayer())}
-                  onModel={value => controller.command({ kind: "set_model", clientId: route.clientId, value }, inLayer())}
-                  onRemove={() => controller.removeRoute(route.clientId, editLayer)} locale={locale} t={t} />
-                <ModelHubRecentResult profile={controller.dirty ? null : profile} routeId={route.clientId} layerLabel={layerLabel} locale={locale} t={t} />
-              </div>
-            ))}</div> : <p className="rounded-xl border border-dashed border-border px-4 py-5 text-center text-xs text-muted-foreground">{t("modelHub.exactEmpty")}</p>}
-          </section>
+        <section className="grid min-w-0 gap-3" aria-labelledby="model-hub-exact-heading">
+          <RouteBlockHeading id="model-hub-exact-heading" label={t("modelHub.exactModels")} count={activeSlot?.exact.length || 0}
+            live={!!activeSlot?.exact.length}
+            action={<Button size="sm" variant="outline" isDisabled={busy || !profile || addBlocked}
+              data-add-model-route onClick={() => controller.addExactRoute(activeProtocol, undefined, editLayer)}>
+              <Plus className="size-3.5" aria-hidden />{t("modelHub.addRoute")}
+            </Button>} />
+          {activeSlot?.exact.length ? <div className="grid min-w-0 gap-3">{activeSlot.exact.map((route, index) => (
+            <div key={route.clientId} className="grid min-w-0 gap-2 rounded-xl border border-border bg-secondary/30 p-3 sm:p-4">
+              <ModelHubRuleEditor kind="exact" position={index + 1} route={route} app={activeProtocol} appLabel={t(PROTOCOL_TITLE_KEYS[activeProtocol])} shares={shares}
+                disabled={busy} traffic={trafficFor(route.clientId)}
+                duplicate={!!route.requestedModel.trim() && layerRoutes.some(other => other.clientId !== route.clientId && other.appType === route.appType && other.requestedModel.trim() === route.requestedModel.trim())}
+                onAction={action => !!controller.command({ ...action, clientId: route.clientId }, inLayer({ focus: false }))?.changed}
+                onTargets={shareIds => controller.command({ kind: "set_targets", clientId: route.clientId, shareIds }, inLayer())}
+                onModel={value => controller.command({ kind: "set_model", clientId: route.clientId, value }, inLayer())}
+                onRemove={() => controller.removeRoute(route.clientId, editLayer)} locale={locale} t={t} />
+              <ModelHubRecentResult profile={controller.dirty ? null : profile} routeId={route.clientId} layerLabel={layerLabel} locale={locale} t={t} />
+            </div>
+          ))}</div> : <p className="rounded-xl border border-dashed border-border px-4 py-5 text-center text-xs text-muted-foreground">{t("modelHub.exactEmpty")}</p>}
+        </section>
 
-          {activeAgent ? <ModelHubInheritedRoutes agentKey={activeAgent} routes={inherited} shares={profile?.eligibleShares || []}
-            onOpen={openDefaultRoute} t={t} /> : null}
-          {activeAgent && profile?.apiBaseUrl ? <ModelHubAgentAccess agentKey={activeAgent} apiBaseUrl={profile.apiBaseUrl}
-            onCopy={value => void copy("snippet", value)} t={t} /> : null}
+        {activeAgent ? <ModelHubInheritedRoutes agentKey={activeAgent} routes={inherited} shares={profile?.eligibleShares || []}
+          onOpen={openDefaultRoute} t={t} /> : null}
+        {activeAgent && profile?.apiBaseUrl ? <ModelHubAgentAccess agentKey={activeAgent} apiBaseUrl={profile.apiBaseUrl}
+          onCopy={value => void copy("snippet", value)} t={t} /> : null}
 
-          <footer className="flex min-w-0 flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
-            <p className="min-w-0 flex-1 text-[11px] leading-5 text-muted-foreground">{t(LIST_MODE_KEYS[mode])}</p>
-            <Button variant="outline" className="min-h-11 whitespace-nowrap" isDisabled={!profile || controller.loading}
-              onClick={() => setTestOpen(true)}>{t("modelHub.test.open")}</Button>
-          </footer>
-        </div>
-      ) : null}
+        <footer className="flex min-w-0 flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
+          <p className="min-w-0 flex-1 text-[11px] leading-5 text-muted-foreground">{t(LIST_MODE_KEYS[mode])}</p>
+          <Button variant="outline" className="min-h-11 whitespace-nowrap" isDisabled={!profile || controller.loading}
+            onClick={() => setTestOpen(true)}>{t("modelHub.test.open")}</Button>
+        </footer>
+      </div>
       <ModelHubTestDrawer open={testOpen} onOpenChange={setTestOpen} actorKey={controller.actorKey} app={activeProtocol}
         profile={profile} disabled={controller.dirty || controller.conflict || controller.busy || controller.loading}
         model={testModel} onModel={value => setTestModels(current => ({ ...current, [activeProtocol]: value }))} onComplete={controller.refresh}
@@ -712,18 +658,18 @@ export function ModelHubPanel({
   );
 }
 
-/** Section label in the Router's pill style; the dot pulses once the block routes traffic. */
+/** Quiet dashboard section heading; the dot pulses once the block routes traffic. */
 function RouteBlockHeading({ id, label, hint, count, live, action }: {
   id: string; label: string; hint?: string; count?: number; live: boolean; action?: React.ReactNode;
 }) {
   return (
     <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-2">
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-        <h3 id={id} className="inline-flex items-center gap-2 rounded-full border border-primary/25 bg-primary/5 px-3 py-1 text-xs font-medium text-primary">
-          <span className={cn("model-route-dot", live ? "bg-primary model-route-dot-live" : "bg-primary/40")} aria-hidden />
+        <h2 id={id} className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap text-xs font-semibold uppercase tracking-wide text-slate-500">
+          <span className={cn("model-route-dot", live ? "bg-primary model-route-dot-live" : "bg-slate-300")} aria-hidden />
           {label}
-          {count ? <span className="font-mono text-[11px] tabular-nums text-primary/70">{count}</span> : null}
-        </h3>
+          {count ? <span className="tabular-nums text-slate-400">{count}</span> : null}
+        </h2>
         {hint ? <p className="min-w-0 text-xs text-muted-foreground">{hint}</p> : null}
       </div>
       {action}

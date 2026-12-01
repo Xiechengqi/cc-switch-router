@@ -743,13 +743,16 @@ export function windowSearchString(): string {
   return new URLSearchParams(window.location.search).toString();
 }
 
+/**
+ * The Share an `action=add-route` link asks the gateway to route to. The
+ * gateway reads it; home still recognises older `?tab=mine&…` links and
+ * forwards them there.
+ */
 export function modelRouteDeepLinkShareId(
   currentSearch: string,
 ): string | null {
   const params = new URLSearchParams(currentSearch);
-  if (params.get("tab") !== "mine" || params.get("action") !== "add-route") {
-    return null;
-  }
+  if (params.get("action") !== "add-route") return null;
   return params.get("shareId")?.trim() || null;
 }
 

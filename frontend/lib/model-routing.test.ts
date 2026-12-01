@@ -200,7 +200,11 @@ test("mine tab query state preserves unrelated dashboard parameters", () => {
   );
 });
 
-test("add-route deep links are consumed without removing the mine tab", () => {
+test("add-route deep links are consumed without removing other parameters", () => {
+  assert.equal(modelRouteDeepLinkShareId("action=add-route&shareId=share-claude"), "share-claude");
+  assert.equal(modelRouteDeepLinkShareId("shareId=share-claude"), null);
+  assert.equal(modelRouteDeepLinkShareId("action=add-route&shareId=%20"), null);
+  // Older home links carried `tab=mine`; home forwards them to the gateway.
   const search = "tab=mine&shareId=share-claude&action=add-route&region=jp";
   assert.equal(modelRouteDeepLinkShareId(search), "share-claude");
   const consumed = new URLSearchParams(consumeModelRouteDeepLink(search));

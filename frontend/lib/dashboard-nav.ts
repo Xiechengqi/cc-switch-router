@@ -2,6 +2,8 @@ export const DASHBOARD_CLIENTS_PATH = "/";
 export const DASHBOARD_SHARE_MARKET_PATH = "/share-market/";
 export const DASHBOARD_CLIENT_MARKET_PATH = "/client-market/";
 export const DASHBOARD_PROVIDERS_PATH = "/providers/";
+/** The signed-in user's unified model entry and its routing rules. */
+export const DASHBOARD_GATEWAY_PATH = "/gateway/";
 export const DASHBOARD_ACCOUNT_PATH = "/account/";
 export const DASHBOARD_ACCOUNT_WALLET_PATH = "/account/wallet/";
 /** The balance page section the navbar balance focuses when that page is open. */
@@ -84,6 +86,7 @@ export type DashboardRoute =
   | typeof DASHBOARD_SHARE_MARKET_PATH
   | typeof DASHBOARD_CLIENT_MARKET_PATH
   | typeof DASHBOARD_PROVIDERS_PATH
+  | typeof DASHBOARD_GATEWAY_PATH
   | typeof DASHBOARD_ACCOUNT_PATH
   | typeof DASHBOARD_ACCOUNT_WALLET_PATH
   | typeof DASHBOARD_ACCOUNT_RENTALS_PATH
@@ -91,7 +94,9 @@ export type DashboardRoute =
   | typeof DASHBOARD_ACCOUNT_USAGE_PATH
   | typeof DASHBOARD_ACCOUNT_SECURITY_PATH
   | typeof DASHBOARD_ACCOUNT_NOTIFICATIONS_PATH;
-export type DashboardShellActive = "clients" | "share-market" | "client-market" | "providers" | "account" | "settings" | "operations" | "metrics";
+export type DashboardShellActive =
+  | "clients" | "share-market" | "client-market" | "providers" | "gateway" | "account"
+  | "settings" | "operations" | "metrics";
 
 export function normalizeDashboardPath(pathname: string): DashboardRoute | null {
   if (pathname.startsWith("/account/wallet")) return DASHBOARD_ACCOUNT_WALLET_PATH;
@@ -109,6 +114,7 @@ export function normalizeDashboardPath(pathname: string): DashboardRoute | null 
   if (pathname === "/account" || pathname === DASHBOARD_ACCOUNT_PATH) return DASHBOARD_ACCOUNT_PATH;
   if (pathname.startsWith("/client-market")) return DASHBOARD_CLIENT_MARKET_PATH;
   if (pathname.startsWith("/providers")) return DASHBOARD_PROVIDERS_PATH;
+  if (pathname.startsWith("/gateway")) return DASHBOARD_GATEWAY_PATH;
   if (pathname.startsWith("/share-market")) return DASHBOARD_SHARE_MARKET_PATH;
   // Keep old Token Market bookmarks safe, but land them on the built-in
   // Share Market rather than exposing a retired registry state.
@@ -146,6 +152,7 @@ export function pathnameForDashboardShell(pathname: string): DashboardShellActiv
   if (pathname.startsWith("/account")) return "account";
   if (pathname.startsWith("/client-market")) return "client-market";
   if (pathname.startsWith("/providers")) return "providers";
+  if (pathname.startsWith("/gateway")) return "gateway";
   if (pathname.startsWith("/share-market")) return "share-market";
   if (pathname.startsWith("/markets")) return "share-market";
   if (pathname.startsWith("/clients")) return "clients";
@@ -240,6 +247,11 @@ export function clientMarketAddHostHref(installationId?:string) {
   return buildDashboardHref(DASHBOARD_CLIENT_MARKET_PATH,params);
 }
 
+/** Open the gateway with a new rule that sends models to this Share. */
+export function gatewayAddRouteHref(shareId: string) {
+  return buildDashboardHref(DASHBOARD_GATEWAY_PATH, new URLSearchParams({ action: "add-route", shareId }));
+}
+
 /** The public ranking with one Provider's detail open. */
 export function providerRankingHref(providerId?: string) {
   return providerId
@@ -269,4 +281,18 @@ export function shareMarketHref(options?: {
   if (options?.shareId) params.set("focus", options.shareId);
   if (options?.providerId) params.set("provider", options.providerId);
   return buildDashboardHref(DASHBOARD_SHARE_MARKET_PATH, params);
+}
+
+/**
+ * Fired (cancelable) before a programmatic in-app navigation, such as a menu
+ * item, so a page holding an unsaved draft can stop it and ask first. Links
+ * are caught by the page itself.
+ */
+export const ROUTER_BEFORE_NAVIGATE_EVENT = "router-before-navigate";
+export type RouterBeforeNavigateDetail = { href: string };
+
+/** Returns false when a page took over the navigation (e.g. to confirm). */
+export function allowDashboardNavigation(href: string) {
+  if (typeof window === "undefined") return true;
+  return window.dispatchEvent(new CustomEvent<RouterBeforeNavigateDetail>(ROUTER_BEFORE_NAVIGATE_EVENT, { cancelable: true, detail: { href } }));
 }

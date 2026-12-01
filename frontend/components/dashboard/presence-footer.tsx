@@ -3,7 +3,11 @@
 import * as React from "react";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 
-export function PresenceFooter() {
+/**
+ * Live page presence for the dashboard footer. Each open page reports itself
+ * every 15 seconds and reads back the totals.
+ */
+export function PresenceStats() {
   const { t } = useLocaleText();
   const [presence, setPresence] = React.useState<{
     onlineCount: number;
@@ -25,20 +29,21 @@ export function PresenceFooter() {
     return () => window.clearInterval(id);
   }, []);
   return (
-    <footer className="mx-auto mt-auto flex w-[calc(100%-2rem)] max-w-7xl shrink-0 flex-wrap items-center justify-center gap-2 py-6 font-mono text-[11px] uppercase tracking-[0.1em] text-muted-foreground">
-      <span>{t("dashboard.pageOnline")} <strong className="ml-1 text-foreground">{presence?.onlineCount ?? 0}</strong></span>
-      <span className="opacity-50">|</span>
-      <span>{t("dashboard.emailSent24h")} <strong className="ml-1 text-foreground">{presence?.emailSent24h ?? 0}</strong></span>
-      <span className="opacity-50">|</span>
-      <a href="https://github.com/Xiechengqi/tokenswitch-router" target="_blank" rel="noopener noreferrer" className="hover:text-primary">GitHub</a>
+    <>
+      <span className="inline-flex items-center gap-1.5">
+        <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden />
+        {t("dashboard.pageOnline")}
+        <strong className="font-semibold tabular-nums text-slate-700">{presence?.onlineCount ?? 0}</strong>
+      </span>
+      <span className="inline-flex items-center gap-1.5">
+        {t("dashboard.emailSent24h")}
+        <strong className="font-semibold tabular-nums text-slate-700">{presence?.emailSent24h ?? 0}</strong>
+      </span>
       {presence?.telegramUrl ? (
-        <>
-          <span className="opacity-50">|</span>
-          <a href={presence.telegramUrl} target="_blank" rel="noopener noreferrer" className="hover:text-primary">
-            Telegram
-          </a>
-        </>
+        <a href={presence.telegramUrl} target="_blank" rel="noopener noreferrer" className="rounded-sm transition-colors hover:text-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+          Telegram
+        </a>
       ) : null}
-    </footer>
+    </>
   );
 }

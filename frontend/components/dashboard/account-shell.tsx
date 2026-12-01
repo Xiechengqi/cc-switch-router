@@ -2,51 +2,21 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { BarChart3, Bell, Receipt, ShieldCheck, Store, WalletCards } from "lucide-react";
 import * as React from "react";
 import { useAuth } from "@/components/auth/auth-provider";
 import { PageSkeleton } from "@/components/common/page-skeleton";
 import { useLocaleText } from "@/components/i18n/locale-provider";
+import { ACCOUNT_NAV_ITEMS as NAV_ITEMS, pendingBadgeLabel } from "@/components/dashboard/account-nav-items";
 import {
   accountNavHrefFromPathname,
-  DASHBOARD_ACCOUNT_NOTIFICATIONS_PATH,
   DASHBOARD_ACCOUNT_PATH,
   DASHBOARD_ACCOUNT_PROVIDER_SETTINGS_PATH,
-  DASHBOARD_ACCOUNT_RENTALS_PATH,
-  DASHBOARD_ACCOUNT_SECURITY_PATH,
-  DASHBOARD_ACCOUNT_USAGE_PATH,
-  DASHBOARD_ACCOUNT_WALLET_PATH,
   legacyAccountHref,
   resolveAccountEntryHref,
   writeStoredAccountNavHref,
-  type AccountNavHref,
 } from "@/lib/dashboard-nav";
 import { useMarketAccessInboxSummary } from "@/lib/use-market-access-inbox-summary";
 import { cn } from "@/lib/utils";
-
-/**
- * Money and trades first, where most visits go; account housekeeping last.
- * Retired addresses map onto these through `accountNavHrefFromPathname`.
- */
-const NAV_ITEMS: {
-  href: AccountNavHref;
-  groupLabelKey: "account.nav.group.trading" | "account.nav.group.account";
-  labelKey:
-    | "account.nav.wallet"
-    | "account.nav.myRentals"
-    | "account.nav.providerSettings"
-    | "account.nav.usage"
-    | "account.nav.security"
-    | "account.nav.notifications";
-  icon: typeof Bell;
-}[] = [
-  { href: DASHBOARD_ACCOUNT_WALLET_PATH, groupLabelKey: "account.nav.group.trading", labelKey: "account.nav.wallet", icon: WalletCards },
-  { href: DASHBOARD_ACCOUNT_RENTALS_PATH, groupLabelKey: "account.nav.group.trading", labelKey: "account.nav.myRentals", icon: Receipt },
-  { href: DASHBOARD_ACCOUNT_PROVIDER_SETTINGS_PATH, groupLabelKey: "account.nav.group.trading", labelKey: "account.nav.providerSettings", icon: Store },
-  { href: DASHBOARD_ACCOUNT_USAGE_PATH, groupLabelKey: "account.nav.group.account", labelKey: "account.nav.usage", icon: BarChart3 },
-  { href: DASHBOARD_ACCOUNT_SECURITY_PATH, groupLabelKey: "account.nav.group.account", labelKey: "account.nav.security", icon: ShieldCheck },
-  { href: DASHBOARD_ACCOUNT_NOTIFICATIONS_PATH, groupLabelKey: "account.nav.group.account", labelKey: "account.nav.notifications", icon: Bell },
-];
 
 function isAccountIndexPath(pathname: string) {
   return pathname === "/account" || pathname === "/account/" || pathname === DASHBOARD_ACCOUNT_PATH;
@@ -109,7 +79,7 @@ export function AccountShell({ children }: { children: React.ReactNode }) {
                   <span className="whitespace-nowrap">{t(item.labelKey)}</span>
                   {item.href === DASHBOARD_ACCOUNT_PROVIDER_SETTINGS_PATH && pendingAccessRequests > 0 ? (
                     <span className="inline-flex min-w-5 items-center justify-center rounded-full bg-rose-100 px-1.5 text-[10px] font-semibold text-rose-700">
-                      {pendingAccessRequests > 99 ? "99+" : pendingAccessRequests}
+                      {pendingBadgeLabel(pendingAccessRequests)}
                     </span>
                   ) : null}
                 </Link>

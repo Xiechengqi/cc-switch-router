@@ -3,6 +3,7 @@ import test from "node:test";
 import { existsSync, readFileSync } from "node:fs";
 import {
   clientMarketHref,
+  gatewayAddRouteHref,
   normalizeDashboardPath,
   pathnameForDashboardShell,
   shareMarketHref,
@@ -32,6 +33,15 @@ test("Market Provider deep links use opaque query values without losing other sc
 test("Provider Rank is a first-class dashboard destination", () => {
   assert.equal(normalizeDashboardPath("/providers/"), "/providers/");
   assert.equal(pathnameForDashboardShell("/providers/?provider=mp_public"), "providers");
+});
+
+test("the gateway is its own dashboard destination with an add-rule deep link", () => {
+  assert.equal(normalizeDashboardPath("/gateway/"), "/gateway/");
+  assert.equal(pathnameForDashboardShell("/gateway/"), "gateway");
+  const href = new URL(gatewayAddRouteHref("share/one"), "https://router.test");
+  assert.equal(href.pathname, "/gateway/");
+  assert.equal(href.searchParams.get("action"), "add-route");
+  assert.equal(href.searchParams.get("shareId"), "share/one");
 });
 
 test("home entry settings stay inside the account security section", () => {

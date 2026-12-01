@@ -62,6 +62,13 @@ test("console and terminal need a tunnel address", () => {
 const board = readFileSync(new URL("./client-board.tsx", import.meta.url), "utf8");
 const menu = readFileSync(new URL("./client-ops-menu.tsx", import.meta.url), "utf8");
 
+test("the Client card has a dedicated Share disclosure and an explicit details button", () => {
+  const card = board.slice(board.indexOf("function ClientCard("), board.indexOf("function Metric("));
+  assert.match(card, /<ClientDetailsButton\s+onOpen=/);
+  assert.match(card, /<ClientHeaderInlineButton\b[^>]*\baria-controls=/);
+  assert.doesNotMatch(card, /\bonDoubleClick(?:Capture)?\s*=/);
+});
+
 test("the card groups operations behind Ops and keeps logs and chat public", () => {
   assert.match(board, /<ClientOpsMenu key=\{client\.rental\?\.controlId \|\| client\.installation\.id\} client=\{client\} onOpenTakeover=\{onOpenTakeover\} \/>/);
   assert.doesNotMatch(board, /ClientConsoleButton|ClientTerminalButton|ClientTakeoverButton|ClientUpgradeButton/);
