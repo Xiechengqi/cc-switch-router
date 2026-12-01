@@ -4,6 +4,7 @@
 // file does not match itself) may only appear where it names the external
 // upstream project for license attribution or provenance enforcement.
 
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
@@ -13,15 +14,6 @@ const repoRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "../..",
 );
-const ignoredDirectories = new Set([
-  ".git",
-  ".next",
-  "clients",
-  "node_modules",
-  "out",
-  "release-files",
-  "target",
-]);
 const retiredBrand = new RegExp(["c", "c[-_. ]?", "switch"].join(""), "i");
 
 // Files that must keep naming the upstream project.
@@ -30,19 +22,17 @@ const allowedFiles = new Set([
   "scripts/audit/source-provenance.test.mjs",
 ]);
 
-function walkFiles(root) {
-  const files = [];
-  const stack = [root];
-  while (stack.length > 0) {
-    const current = stack.pop();
-    for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
-      if (entry.isDirectory() && ignoredDirectories.has(entry.name)) continue;
-      const absolutePath = path.join(current, entry.name);
-      if (entry.isDirectory()) stack.push(absolutePath);
-      else if (entry.isFile()) files.push(absolutePath);
-    }
-  }
-  return files.sort();
+// Tracked and new files only: ignored build output and local binaries never
+// reach the repository.
+function repositoryFiles(root) {
+  return execFileSync(
+    "git",
+    ["-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+    { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+  )
+    .split("\0")
+    .filter((pathName) => pathName && fs.statSync(path.join(root, pathName), { throwIfNoEntry: false })?.isFile())
+    .sort();
 }
 
 export function brandViolations(pathName, source) {
@@ -61,9 +51,8 @@ export function brandViolations(pathName, source) {
 
 export function auditBrandName(root = repoRoot) {
   const violations = [];
-  for (const absolutePath of walkFiles(root)) {
-    const pathName = path.relative(root, absolutePath).replaceAll(path.sep, "/");
-    const content = fs.readFileSync(absolutePath);
+  for (const pathName of repositoryFiles(root)) {
+    const content = fs.readFileSync(path.join(root, pathName));
     const source = content.includes(0) ? null : content.toString("utf8");
     violations.push(...brandViolations(pathName, source));
   }
