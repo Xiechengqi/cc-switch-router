@@ -248,6 +248,26 @@ struct InstallationUpgradeStatusQuery {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct ProcessOperationStatusQuery {
+    operation_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ShutdownInstallationRequest {
+    #[serde(default)]
+    reason: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ProcessOperationStartedResponse {
+    ok: bool,
+    operation_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct ForceReleaseShareRequestsRequest {
     request_id: Option<String>,
     share_id: Option<String>,
@@ -373,6 +393,18 @@ pub fn router(state: ServerState) -> Router {
             get(upgrade_installation_status),
         )
         .route(
+            "/v1/installations/:installation_id/restart",
+            post(restart_installation),
+        )
+        .route(
+            "/v1/installations/:installation_id/restart/status",
+            get(restart_installation_status),
+        )
+        .route(
+            "/v1/installations/:installation_id/shutdown",
+            post(shutdown_installation),
+        )
+        .route(
             "/v1/client-tunnel/subdomain-availability",
             get(check_client_tunnel_subdomain_availability),
         )
@@ -397,8 +429,12 @@ pub fn router(state: ServerState) -> Router {
             post(claim_client_tunnel),
         )
         .route(
-            "/v1/installations/client-subdomain-takeover",
-            post(client_subdomain_takeover),
+            "/v1/installations/:installation_id/subdomain",
+            post(change_client_subdomain),
+        )
+        .route(
+            "/v1/installations/:installation_id/subdomain/preview",
+            get(preview_client_subdomain_change),
         )
         .route(
             "/v1/installations/client-subdomain-takeover/authorization",
@@ -1447,6 +1483,146 @@ async fn upgrade_installation(
     Ok(Json(UpgradeInstallationResponse { ok: true, task_id }))
 }
 
+/// Restarts the Client. Who may, and when, follows the upgrade rule.
+async fn restart_installation(
+    State(state): State<ServerState>,
+    headers: HeaderMap,
+    Path(installation_id): Path<String>,
+) -> Result<Json<ProcessOperationStartedResponse>, AppError> {
+    let session_email = require_session_email(&state, &headers).await?;
+    state
+        .store
+        .prepare_installation_restart(&state.config, &installation_id, &session_email)
+        .await?;
+    let operation_id = crate::online_client_market::start_process_restart(
+        &state,
+        &installation_id,
+        &session_email,
+        crate::store::process_operations::ProcessActorRole::ClientOwner,
+        None,
+        serde_json::json!({ "ownerEmail": session_email }),
+    )
+    .await?;
+    Ok(Json(ProcessOperationStartedResponse {
+        ok: true,
+        operation_id,
+    }))
+}
+
+async fn restart_installation_status(
+    State(state): State<ServerState>,
+    headers: HeaderMap,
+    Path(installation_id): Path<String>,
+    Query(query): Query<ProcessOperationStatusQuery>,
+) -> Result<Json<crate::store::process_operations::ProcessOperationStatus>, AppError> {
+    let session_email = require_session_email(&state, &headers).await?;
+    state
+        .store
+        .prepare_installation_restart(&state.config, &installation_id, &session_email)
+        .await?;
+    Ok(Json(
+        crate::online_client_market::process_restart_status(
+            &state,
+            &installation_id,
+            &query.operation_id,
+            serde_json::json!({ "ownerEmail": session_email }),
+        )
+        .await?,
+    ))
+}
+
+/// Stops the Client process for good: its service manager will not start it
+/// again until someone runs `tokenswitch-client resume` on the host. The
+/// verified owner may, and the Router owner may for any Client; nobody may
+/// while the Client is rented.
+async fn shutdown_installation(
+    State(state): State<ServerState>,
+    headers: HeaderMap,
+    Path(installation_id): Path<String>,
+    Json(input): Json<ShutdownInstallationRequest>,
+) -> Result<Json<ProcessOperationStartedResponse>, AppError> {
+    use crate::store::process_operations::{
+        MAX_SHUTDOWN_REASON_CHARS, NewProcessOperation, ProcessActorRole, ProcessOperationKind,
+        ProcessOperationOutcome,
+    };
+    let session_email = require_session_email(&state, &headers).await?;
+    let reason = input
+        .reason
+        .as_deref()
+        .map(str::trim)
+        .filter(|reason| !reason.is_empty());
+    if reason.is_some_and(|reason| reason.chars().count() > MAX_SHUTDOWN_REASON_CHARS) {
+        return Err(AppError::BadRequest(format!(
+            "reason must not exceed {MAX_SHUTDOWN_REASON_CHARS} characters"
+        )));
+    }
+    let actor_role = state
+        .store
+        .prepare_installation_shutdown(&state.config, &installation_id, &session_email)
+        .await?;
+    if actor_role == ProcessActorRole::RouterOwner && reason.is_none() {
+        return Err(AppError::BadRequest(
+            "a reason is required to shut down another owner's Client".into(),
+        ));
+    }
+    if state
+        .proxy
+        .active_client_route_for_installation(&installation_id)
+        .await
+        .is_none()
+    {
+        return Err(AppError::ServiceUnavailable("Client is offline".into()));
+    }
+    let operation_id = state
+        .store
+        .begin_installation_process_operation(NewProcessOperation {
+            installation_id: &installation_id,
+            kind: ProcessOperationKind::Shutdown,
+            actor_email: &session_email,
+            actor_role,
+            lease_id: None,
+            reason,
+            client_online: true,
+        })
+        .await?;
+    tracing::warn!(
+        installation_id,
+        operation_id,
+        actor_role = actor_role.as_str(),
+        "Client shutdown requested from the Router web"
+    );
+    let reply = crate::online_client_market::process_control::<serde_json::Value>(
+        &state,
+        &installation_id,
+        "/_ctl/process/shutdown",
+        serde_json::json!({
+            "requestId": operation_id,
+            "actorRole": actor_role.as_str(),
+            "actorEmail": session_email,
+            "reason": reason,
+        }),
+        15,
+    )
+    .await;
+    let failure = reply.as_ref().err().map(ToString::to_string);
+    let outcome = match (&reply, &failure) {
+        (Ok(reply), _) => ProcessOperationOutcome::Accepted {
+            strategy: reply["strategy"].as_str(),
+            client_operation_id: None,
+        },
+        (Err(_), failure) => ProcessOperationOutcome::Failed(failure.as_deref().unwrap_or("")),
+    };
+    state
+        .store
+        .finish_installation_process_operation(&operation_id, outcome)
+        .await?;
+    reply?;
+    Ok(Json(ProcessOperationStartedResponse {
+        ok: true,
+        operation_id,
+    }))
+}
+
 async fn upgrade_installation_status(
     State(state): State<ServerState>,
     headers: HeaderMap,
@@ -1771,14 +1947,34 @@ async fn update_client_tunnel(
     ))
 }
 
-async fn client_subdomain_takeover(
+async fn change_client_subdomain(
     State(state): State<ServerState>,
+    Path(installation_id): Path<String>,
     headers: HeaderMap,
-    Json(input): Json<crate::client_subdomain_takeover::ClientSubdomainTakeoverRequest>,
-) -> Result<Json<crate::client_subdomain_takeover::ClientSubdomainTakeoverResponse>, AppError> {
+    Json(input): Json<crate::client_subdomain_takeover::ClientSubdomainChangeRequest>,
+) -> Result<Json<crate::client_subdomain_takeover::ClientSubdomainChangeResponse>, AppError> {
     let owner_email = require_session_email(&state, &headers).await?;
     Ok(Json(
-        crate::client_subdomain_takeover::execute(state, &owner_email, input).await?,
+        crate::client_subdomain_takeover::execute(state, &owner_email, &installation_id, input)
+            .await?,
+    ))
+}
+
+async fn preview_client_subdomain_change(
+    State(state): State<ServerState>,
+    Path(installation_id): Path<String>,
+    Query(query): Query<crate::client_subdomain_takeover::ClientSubdomainChangePreviewQuery>,
+    headers: HeaderMap,
+) -> Result<Json<crate::client_subdomain_takeover::ClientSubdomainChangePreview>, AppError> {
+    let owner_email = require_session_email(&state, &headers).await?;
+    Ok(Json(
+        crate::client_subdomain_takeover::preview(
+            &state,
+            &owner_email,
+            &installation_id,
+            &query.subdomain,
+        )
+        .await?,
     ))
 }
 
@@ -4559,7 +4755,7 @@ mod tests {
         ));
         assert!(dashboard_cache_invalidating_write(
             &post,
-            "/v1/installations/client-subdomain-takeover"
+            "/v1/installations/inst-1/subdomain"
         ));
         assert!(dashboard_cache_invalidating_write(
             &patch,

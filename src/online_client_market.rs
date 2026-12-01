@@ -97,6 +97,14 @@ pub fn router() -> Router<ServerState> {
             "/v1/client-market/online/leases/:id/upgrade/status",
             get(upgrades::status),
         )
+        .route(
+            "/v1/client-market/online/leases/:id/restart",
+            post(upgrades::restart),
+        )
+        .route(
+            "/v1/client-market/online/leases/:id/restart/status",
+            get(upgrades::restart_status),
+        )
         .route("/v1/client-market/online/leases/:id/end", post(end))
         .route(
             "/v1/client-market/online/leases/:id/reclaim",
@@ -196,6 +204,151 @@ pub(crate) async fn control<T: serde::de::DeserializeOwned>(
     body: Value,
     timeout: u64,
 ) -> Result<T, AppError> {
+    control_with(s, id, path, body, timeout, |error| {
+        AppError::ServiceUnavailable(format!(
+            "Client did not confirm marketLeaseV1 operation: {error}"
+        ))
+    })
+    .await
+}
+
+/// `control` for the process operations (restart, shutdown). It keeps the
+/// Client's refusal so the person who asked learns why.
+pub(crate) async fn process_control<T: serde::de::DeserializeOwned>(
+    s: &ServerState,
+    id: &str,
+    path: &str,
+    body: Value,
+    timeout: u64,
+) -> Result<T, AppError> {
+    control_with(s, id, path, body, timeout, process_control_error).await
+}
+
+/// Asks the Client to restart. The caller has checked who may. Returns the
+/// Router's operation id, which the status endpoints take.
+pub(crate) async fn start_process_restart(
+    s: &ServerState,
+    id: &str,
+    actor_email: &str,
+    actor_role: crate::store::process_operations::ProcessActorRole,
+    lease_id: Option<&str>,
+    actor: Value,
+) -> Result<String, AppError> {
+    use crate::store::process_operations::{
+        NewProcessOperation, ProcessOperationKind, ProcessOperationOutcome,
+    };
+    if s.proxy
+        .active_client_route_for_installation(id)
+        .await
+        .is_none()
+    {
+        return Err(AppError::ServiceUnavailable("Client is offline".into()));
+    }
+    let operation = s
+        .store
+        .begin_installation_process_operation(NewProcessOperation {
+            installation_id: id,
+            kind: ProcessOperationKind::Restart,
+            actor_email,
+            actor_role,
+            lease_id,
+            reason: None,
+            client_online: true,
+        })
+        .await?;
+    let reply = process_control::<Value>(s, id, "/_ctl/market/restart", actor, 30).await;
+    let failure = reply.as_ref().err().map(ToString::to_string);
+    let outcome = match (&reply, &failure) {
+        (Ok(reply), _) => ProcessOperationOutcome::Accepted {
+            strategy: None,
+            client_operation_id: reply["operationId"].as_str(),
+        },
+        (Err(_), failure) => ProcessOperationOutcome::Failed(failure.as_deref().unwrap_or("")),
+    };
+    s.store
+        .finish_installation_process_operation(&operation, outcome)
+        .await?;
+    reply.map(|_| operation)
+}
+
+/// The restart's progress. While the Router has not seen the new process, a
+/// failure the Client recorded ends the wait early.
+pub(crate) async fn process_restart_status(
+    s: &ServerState,
+    id: &str,
+    operation_id: &str,
+    actor: Value,
+) -> Result<crate::store::process_operations::ProcessOperationStatus, AppError> {
+    use crate::store::process_operations::{ProcessOperationKind, ProcessOperationOutcome};
+    let status = s
+        .store
+        .installation_process_operation_status(id, operation_id, ProcessOperationKind::Restart)
+        .await?;
+    let Some(client_operation) = status
+        .client_operation_id
+        .as_deref()
+        .filter(|_| status.status == "pending")
+    else {
+        return Ok(status);
+    };
+    let mut query = actor;
+    query["operationId"] = json!(client_operation);
+    // The Client is often mid-restart here; no answer is not a failure.
+    let Ok(reply) = process_control::<Value>(s, id, "/_ctl/market/restart-status", query, 10).await
+    else {
+        return Ok(status);
+    };
+    let operation = &reply["operation"];
+    if operation["status"].as_str() != Some("failed") {
+        return Ok(status);
+    }
+    let message = operation["message"]
+        .as_str()
+        .filter(|message| !message.trim().is_empty())
+        .unwrap_or("The Client could not restart");
+    s.store
+        .finish_installation_process_operation(
+            operation_id,
+            ProcessOperationOutcome::Failed(message),
+        )
+        .await?;
+    s.store
+        .installation_process_operation_status(id, operation_id, ProcessOperationKind::Restart)
+        .await
+}
+
+fn process_control_error(error: crate::ctl_client::CtlError) -> AppError {
+    let detail = match &error {
+        crate::ctl_client::CtlError::Rejected {
+            message: Some(message),
+            ..
+        } => message.clone(),
+        _ => error.to_string(),
+    };
+    match (error.http_status(), error.error_code()) {
+        // Clients older than the process control paths answer 404 or 405.
+        (Some(404 | 405), _) => conflict(
+            "This Client version cannot be restarted or shut down remotely; upgrade it first",
+        ),
+        (Some(403), Some("workspace_leased")) => {
+            conflict("The Client is rented; end the lease first")
+        }
+        (Some(403), _) => AppError::Forbidden(format!("The Client refused the request: {detail}")),
+        (Some(409), _) => conflict(&format!("The Client is busy: {detail}")),
+        _ => {
+            AppError::ServiceUnavailable(format!("The Client did not confirm the request: {error}"))
+        }
+    }
+}
+
+async fn control_with<T: serde::de::DeserializeOwned>(
+    s: &ServerState,
+    id: &str,
+    path: &str,
+    body: Value,
+    timeout: u64,
+    map_error: fn(crate::ctl_client::CtlError) -> AppError,
+) -> Result<T, AppError> {
     let route = s
         .proxy
         .active_client_route_for_installation(id)
@@ -215,11 +368,7 @@ pub(crate) async fn control<T: serde::de::DeserializeOwned>(
         std::time::Duration::from_secs(timeout),
     )
     .await
-    .map_err(|error| {
-        AppError::ServiceUnavailable(format!(
-            "Client did not confirm marketLeaseV1 operation: {error}"
-        ))
-    })
+    .map_err(map_error)
 }
 fn stamp() -> i64 {
     Utc::now().timestamp()

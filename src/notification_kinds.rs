@@ -382,6 +382,16 @@ pub const KINDS: &[NoticeKind] = &[
         None,
         None,
     ),
+    attention(
+        "client_shutdown_by_router_owner",
+        NO_FLAP,
+        "Client shut down by the Router owner",
+        "Client 已被 Router 所有者关闭",
+        "The Router owner shut down Client {clientLabel}.",
+        "Router 所有者关闭了 Client {clientLabel}。",
+        Some("Run `tokenswitch-client resume` on the host to start it again."),
+        Some("在主机上运行 `tokenswitch-client resume` 重新启动。"),
+    ),
     record(
         "client_removed",
         NO_FLAP,

@@ -5,6 +5,28 @@ pub const DNS_LABEL_MAX_LEN: usize = 63;
 
 const RESERVED_LABELS: &[&str] = &["admin", "api", "cdn-cgi", "router", "www"];
 
+/// Names a Client may not take as its subdomain, on top of `RESERVED_LABELS`.
+/// Checked only when a name is newly chosen (setup or a subdomain change), so a
+/// Client that already holds one of these keeps working.
+const RESERVED_CLIENT_SUBDOMAINS: &[&str] = &[
+    "admin",
+    "api",
+    "cdn-cgi",
+    "dashboard",
+    "default",
+    "gateway",
+    "localhost",
+    "market",
+    "official",
+    "router",
+    "status",
+    "support",
+    "tokenswitch",
+    "www",
+];
+/// `retired-` is what the Router renames a retired Client's tunnel to.
+const RESERVED_CLIENT_SUBDOMAIN_PREFIXES: &[&str] = &["retired-", "system-", "internal-"];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PublicHostKind {
     Client,
@@ -20,6 +42,14 @@ pub struct ParsedShareLabel {
 
 pub fn normalize_client_subdomain(value: &str) -> Result<String, &'static str> {
     normalize_public_slug(value, "client subdomain")
+}
+
+/// Whether a new Client may not choose this (already normalized) subdomain.
+pub fn is_reserved_client_subdomain(value: &str) -> bool {
+    RESERVED_CLIENT_SUBDOMAINS.contains(&value)
+        || RESERVED_CLIENT_SUBDOMAIN_PREFIXES
+            .iter()
+            .any(|prefix| value.starts_with(prefix))
 }
 
 pub fn normalize_share_slug(value: &str) -> Result<String, &'static str> {
@@ -112,5 +142,14 @@ mod tests {
         assert!(normalize_client_subdomain("-edge-main").is_err());
         assert!(parse_share_label("shareonly").is_err());
         assert!(parse_share_label("share--client--extra").is_err());
+    }
+
+    #[test]
+    fn reserves_router_names_and_prefixes_for_new_clients() {
+        assert!(is_reserved_client_subdomain("gateway"));
+        assert!(is_reserved_client_subdomain("retired-abc123"));
+        assert!(is_reserved_client_subdomain("system-edge"));
+        assert!(!is_reserved_client_subdomain("edge-main"));
+        assert!(!is_reserved_client_subdomain("gateways-hk"));
     }
 }

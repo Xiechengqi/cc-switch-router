@@ -109,8 +109,9 @@ import type {
   MarketAccessDecision,
   MarketAccessPricingKind,
   MarketAccessProductKind,
-  ClientSubdomainTakeoverRequest,
-  ClientSubdomainTakeoverResponse,
+  ClientSubdomainChangePreview,
+  ClientSubdomainChangeRequest,
+  ClientSubdomainChangeResponse,
   ClientLogsResponse,
   ServerLogEventsResponse,
   ServerLogMeta,
@@ -329,9 +330,19 @@ export async function exportServerLogs(query: Omit<ServerLogQuery, "cursor" | "l
   return response.blob();
 }
 
-export async function takeOverClientSubdomain(input: ClientSubdomainTakeoverRequest) {
-  return parseJson<ClientSubdomainTakeoverResponse>(
-    await authFetch("/v1/installations/client-subdomain-takeover", {
+export async function previewClientSubdomainChange(installationId: string, subdomain: string, signal?: AbortSignal) {
+  const query = new URLSearchParams({ subdomain });
+  return parseJson<ClientSubdomainChangePreview>(
+    await authFetch(`/v1/installations/${encodeURIComponent(installationId)}/subdomain/preview?${query}`, {
+      cache: "no-store",
+      signal,
+    }),
+  );
+}
+
+export async function changeClientSubdomain(installationId: string, input: ClientSubdomainChangeRequest) {
+  return parseJson<ClientSubdomainChangeResponse>(
+    await authFetch(`/v1/installations/${encodeURIComponent(installationId)}/subdomain`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(input),
@@ -967,6 +978,53 @@ export async function upgradeClientInstallation(
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(leaseOperationId ? { operationId: leaseOperationId } : { restartAfter }),
+      signal,
+    }),
+  );
+}
+
+/** Restart a Client: the owner through the installation, the tenant through the lease. */
+export async function restartClientInstallation(id: string, leased: boolean, signal?: AbortSignal) {
+  return parseJson<{ ok: boolean; operationId: string }>(
+    await authFetch(`/v1/${leased ? "client-market/online/leases" : "installations"}/${id}/restart`, {
+      method: "POST",
+      signal,
+    }),
+  );
+}
+
+export type ClientProcessOperationStatus = {
+  operationId: string;
+  kind: "shutdown" | "restart";
+  status: "pending" | "completed" | "failed";
+  error?: string;
+  clientOperationId?: string;
+  requestedAt: string;
+  updatedAt: string;
+};
+
+export async function getClientRestartStatus(id: string, operationId: string, leased: boolean, signal?: AbortSignal) {
+  const query = new URLSearchParams({ operationId }).toString();
+  return parseJson<ClientProcessOperationStatus>(
+    await authFetch(`/v1/${leased ? "client-market/online/leases" : "installations"}/${id}/restart/status?${query}`, {
+      cache: "no-store",
+      signal,
+    }),
+  );
+}
+
+/**
+ * Ask a Client to exit gracefully and stay stopped until `tokenswitch-client
+ * resume` runs on its host. The Router owner must give a reason for a Client
+ * they do not own.
+ */
+export async function shutdownClientInstallation(installationId: string, reason?: string, signal?: AbortSignal) {
+  const trimmed = reason?.trim();
+  return parseJson<{ ok: boolean; operationId: string }>(
+    await authFetch(`/v1/installations/${installationId}/shutdown`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(trimmed ? { reason: trimmed } : {}),
       signal,
     }),
   );

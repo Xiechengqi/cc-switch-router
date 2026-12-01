@@ -111,9 +111,11 @@ mod browser_sessions;
 mod client_identities;
 pub use client_identities::ClientIdentityRecoveryRequest;
 pub(crate) mod client_chat;
+pub(crate) mod client_subdomain_change;
 pub(crate) mod client_web_sessions;
 pub(crate) mod model_health;
 pub(crate) mod password_auth;
+pub(crate) mod process_operations;
 pub(crate) mod share_value_quotas;
 
 const SHARE_REQUEST_LOG_RECOVERY_LIMIT: usize = 10;
@@ -1603,11 +1605,12 @@ pub struct ClientTunnelRouteTarget {
 pub struct ClientSubdomainTakeoverPlan {
     pub id: String,
     pub target_installation_id: String,
-    pub source_installation_id: String,
+    /// The offline Client whose name is adopted; `None` for a free name.
+    pub source_installation_id: Option<String>,
     pub owner_email: String,
     pub target_original_subdomain: String,
     pub adopted_subdomain: String,
-    pub source_retired_subdomain: String,
+    pub source_retired_subdomain: Option<String>,
     pub activate_at_ms: i64,
     pub control_secret: String,
 }
@@ -1616,7 +1619,7 @@ pub struct ClientSubdomainTakeoverPlan {
 pub struct ClientSubdomainTakeoverCommit {
     pub id: String,
     pub target_installation_id: String,
-    pub source_installation_id: String,
+    pub source_installation_id: Option<String>,
     pub target_original_subdomain: String,
     pub adopted_subdomain: String,
     pub old_routes: Vec<String>,
@@ -1686,6 +1689,8 @@ struct ClientPresenceScanRow {
     country_code: Option<String>,
     created_at: DateTime<Utc>,
     tunnel_subdomain: Option<String>,
+    /// The Client was shut down or restarted from the Router web.
+    intentional_stop: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -2810,149 +2815,6 @@ impl AppStore {
         Ok(secret)
     }
 
-    pub async fn begin_client_subdomain_takeover(
-        &self,
-        actor_email: &str,
-        target_installation_id: &str,
-        source_installation_id: &str,
-        activate_at_ms: i64,
-    ) -> Result<ClientSubdomainTakeoverPlan, AppError> {
-        let actor_email = normalize_email(actor_email)?;
-        let target_installation_id = target_installation_id.trim();
-        let source_installation_id = source_installation_id.trim();
-        if target_installation_id.is_empty() || source_installation_id.is_empty() {
-            return Err(AppError::BadRequest(
-                "targetInstallationId and sourceInstallationId are required".into(),
-            ));
-        }
-        if target_installation_id == source_installation_id {
-            return Err(AppError::BadRequest(
-                "target and source Client must differ".into(),
-            ));
-        }
-
-        let conn = self.conn.lock().await;
-        let tx = conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(|error| {
-                AppError::Internal(format!("begin Client subdomain takeover failed: {error}"))
-            })?;
-        let target = get_installation(&tx, target_installation_id)?
-            .ok_or_else(|| AppError::NotFound("target Client not found".into()))?;
-        let source = get_installation(&tx, source_installation_id)?
-            .ok_or_else(|| AppError::NotFound("source Client not found".into()))?;
-        let target_owner = verified_installation_owner_email(&target)?;
-        let source_owner = verified_installation_owner_email(&source)?;
-        if target_owner != actor_email || source_owner != actor_email {
-            return Err(AppError::Forbidden(
-                "both Clients must belong to the authenticated owner".into(),
-            ));
-        }
-        let target_tunnel = get_client_tunnel_by_installation(&tx, target_installation_id)?
-            .ok_or_else(|| AppError::Conflict("target Client has no claimed subdomain".into()))?;
-        let source_tunnel = get_client_tunnel_by_installation(&tx, source_installation_id)?
-            .ok_or_else(|| AppError::Conflict("source Client has no claimed subdomain".into()))?;
-        validate_takeover_tunnel_owners(&target_tunnel, &source_tunnel, &actor_email)?;
-        if !target_tunnel.enabled {
-            return Err(AppError::Conflict(
-                "target Client tunnel must be enabled".into(),
-            ));
-        }
-        if target_tunnel.subdomain == source_tunnel.subdomain {
-            return Err(AppError::Conflict(
-                "target and source Client already use the same subdomain".into(),
-            ));
-        }
-        let active_takeover = tx
-            .query_row(
-                "SELECT id FROM client_subdomain_takeovers
-                 WHERE status NOT IN ('completed', 'failed')
-                   AND (
-                       target_installation_id IN (?1, ?2)
-                       OR source_installation_id IN (?1, ?2)
-                   )
-                 LIMIT 1",
-                params![target_installation_id, source_installation_id],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()
-            .map_err(|error| {
-                AppError::Internal(format!("check active Client takeover failed: {error}"))
-            })?;
-        if active_takeover.is_some() {
-            return Err(AppError::Conflict(
-                "one of the Clients already has an active subdomain takeover".into(),
-            ));
-        }
-        ensure_takeover_client_market_ready_tx(
-            &tx,
-            target_installation_id,
-            source_installation_id,
-        )?;
-        validate_takeover_share_labels_tx(
-            &tx,
-            target_installation_id,
-            source_installation_id,
-            &target_tunnel.subdomain,
-            &source_tunnel.subdomain,
-        )?;
-        let control_secret = tx
-            .query_row(
-                "SELECT control_secret_b64 FROM installations
-                 WHERE id = ?1 AND lifecycle = 'active'",
-                params![target_installation_id],
-                |row| row.get::<_, Option<String>>(0),
-            )
-            .optional()
-            .map_err(|error| {
-                AppError::Internal(format!("read takeover control secret failed: {error}"))
-            })?
-            .flatten()
-            .filter(|value| !value.trim().is_empty())
-            .ok_or_else(|| {
-                AppError::UnprocessableEntity("target Client control secret is unavailable".into())
-            })?;
-
-        let id = Uuid::new_v4().to_string();
-        let source_retired_subdomain = retired_takeover_subdomain(source_installation_id, &id);
-        let now = Utc::now().to_rfc3339();
-        tx.execute(
-            "INSERT INTO client_subdomain_takeovers (
-                id, target_installation_id, source_installation_id, owner_email,
-                target_original_subdomain, adopted_subdomain, source_retired_subdomain,
-                status, activate_at_ms, created_at, updated_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'preparing', ?8, ?9, ?9)",
-            params![
-                id,
-                target_installation_id,
-                source_installation_id,
-                actor_email,
-                target_tunnel.subdomain,
-                source_tunnel.subdomain,
-                source_retired_subdomain,
-                activate_at_ms,
-                now,
-            ],
-        )
-        .map_err(|error| {
-            AppError::Internal(format!("create Client subdomain takeover failed: {error}"))
-        })?;
-        tx.commit().map_err(|error| {
-            AppError::Internal(format!("commit Client takeover prepare failed: {error}"))
-        })?;
-        Ok(ClientSubdomainTakeoverPlan {
-            id,
-            target_installation_id: target_installation_id.to_string(),
-            source_installation_id: source_installation_id.to_string(),
-            owner_email: actor_email,
-            target_original_subdomain: target_tunnel.subdomain,
-            adopted_subdomain: source_tunnel.subdomain,
-            source_retired_subdomain,
-            activate_at_ms,
-            control_secret,
-        })
-    }
-
     pub async fn mark_client_subdomain_takeover_server_prepared(
         &self,
         takeover_id: &str,
@@ -3065,40 +2927,84 @@ impl AppStore {
 
         let target = get_installation(&tx, &row.target_installation_id)?
             .ok_or_else(|| AppError::Conflict("target Client is no longer active".into()))?;
-        let source = get_installation(&tx, &row.source_installation_id)?
-            .ok_or_else(|| AppError::Conflict("source Client is no longer active".into()))?;
-        let target_owner = verified_installation_owner_email(&target)?;
-        let source_owner = verified_installation_owner_email(&source)?;
-        if target_owner != row.owner_email || source_owner != row.owner_email {
+        if verified_installation_owner_email(&target)? != row.owner_email {
             return Err(AppError::Conflict(
                 "Client ownership changed during subdomain takeover".into(),
             ));
         }
         let target_tunnel = get_client_tunnel_by_installation(&tx, &row.target_installation_id)?
             .ok_or_else(|| AppError::Conflict("target Client tunnel disappeared".into()))?;
-        let source_tunnel = get_client_tunnel_by_installation(&tx, &row.source_installation_id)?
-            .ok_or_else(|| AppError::Conflict("source Client tunnel disappeared".into()))?;
-        validate_takeover_tunnel_owners(&target_tunnel, &source_tunnel, &row.owner_email)?;
-        if target_tunnel.subdomain != row.target_original_subdomain
-            || source_tunnel.subdomain != row.adopted_subdomain
-        {
+        if target_tunnel.subdomain != row.target_original_subdomain {
             return Err(AppError::Conflict(
                 "Client subdomain changed during takeover".into(),
             ));
         }
+        // The retired Client, only when an offline Client's name is adopted.
+        let source = match row.source_installation_id.as_deref() {
+            Some(source_installation_id) => {
+                let source = get_installation(&tx, source_installation_id)?.ok_or_else(|| {
+                    AppError::Conflict("source Client is no longer active".into())
+                })?;
+                if verified_installation_owner_email(&source)? != row.owner_email {
+                    return Err(AppError::Conflict(
+                        "Client ownership changed during subdomain takeover".into(),
+                    ));
+                }
+                let source_tunnel = get_client_tunnel_by_installation(&tx, source_installation_id)?
+                    .ok_or_else(|| AppError::Conflict("source Client tunnel disappeared".into()))?;
+                validate_takeover_tunnel_owners(&target_tunnel, &source_tunnel, &row.owner_email)?;
+                if source_tunnel.subdomain != row.adopted_subdomain {
+                    return Err(AppError::Conflict(
+                        "Client subdomain changed during takeover".into(),
+                    ));
+                }
+                let retired_subdomain = row.source_retired_subdomain.clone().ok_or_else(|| {
+                    AppError::Internal("subdomain takeover has no retired name".into())
+                })?;
+                Some((
+                    source_installation_id.to_string(),
+                    source.public_key,
+                    retired_subdomain,
+                ))
+            }
+            None => {
+                if get_client_tunnel_by_subdomain(&tx, &row.adopted_subdomain)?.is_some()
+                    || client_subdomain_change::label_held_without_tunnel(
+                        &tx,
+                        &row.adopted_subdomain,
+                    )?
+                {
+                    return Err(AppError::Conflict(
+                        "the subdomain was taken before the change finished".into(),
+                    ));
+                }
+                None
+            }
+        };
+        let source_installation_id = source.as_ref().map(|(id, _, _)| id.as_str());
         ensure_takeover_client_market_ready_tx(
             &tx,
             &row.target_installation_id,
-            &row.source_installation_id,
+            source_installation_id,
         )?;
+        if client_subdomain_change::active_share_tenants(&tx, &row.target_installation_id)? > 0 {
+            return Err(AppError::Conflict(
+                "end the Share Market rentals on this Client before changing its subdomain".into(),
+            ));
+        }
 
         let target_shares = takeover_share_routes_tx(&tx, &row.target_installation_id)?;
-        let source_shares = takeover_share_routes_tx(&tx, &row.source_installation_id)?;
-        let source_share_ids = takeover_share_ids_tx(&tx, &row.source_installation_id)?;
+        let (source_shares, source_share_ids) = match source_installation_id {
+            Some(source_installation_id) => (
+                takeover_share_routes_tx(&tx, source_installation_id)?,
+                takeover_share_ids_tx(&tx, source_installation_id)?,
+            ),
+            None => (Vec::new(), Vec::new()),
+        };
         let target_new_routes = validate_takeover_share_labels_tx(
             &tx,
             &row.target_installation_id,
-            &row.source_installation_id,
+            source_installation_id,
             &row.target_original_subdomain,
             &row.adopted_subdomain,
         )?;
@@ -3114,7 +3020,9 @@ impl AppStore {
             .iter()
             .map(|(route_id, _)| route_id.clone())
             .collect::<Vec<_>>();
-        takeover_route_ids.push(format!("client:{}", row.source_installation_id));
+        if let Some(source_installation_id) = source_installation_id {
+            takeover_route_ids.push(format!("client:{source_installation_id}"));
+        }
         takeover_route_ids.extend(
             source_share_ids
                 .iter()
@@ -3123,26 +3031,24 @@ impl AppStore {
         takeover_route_ids.sort();
         takeover_route_ids.dedup();
         let now = Utc::now().to_rfc3339();
-        crate::share_market::terminate_installation_for_takeover_tx(
-            &tx,
-            &row.source_installation_id,
-            "client_subdomain_takeover",
-            &now,
-        )?;
-        quiesce_fenced_installation_notifications_tx(&tx, &row.source_installation_id, Utc::now())?;
-        client_chat::archive_room_for_installation_tx(
-            &tx,
-            &row.source_installation_id,
-            Utc::now(),
-        )?;
-        client_chat::suppress_pending_system_events_for_installation_tx(
-            &tx,
-            &row.source_installation_id,
-            "suppressed because the Client was permanently fenced by subdomain takeover",
-            Utc::now(),
-        )?;
-        for share_id in &source_share_ids {
-            retire_share_tx(&tx, share_id, &row.source_installation_id)?;
+        if let Some(source_installation_id) = source_installation_id {
+            crate::share_market::terminate_installation_for_takeover_tx(
+                &tx,
+                source_installation_id,
+                "client_subdomain_takeover",
+                &now,
+            )?;
+            quiesce_fenced_installation_notifications_tx(&tx, source_installation_id, Utc::now())?;
+            client_chat::archive_room_for_installation_tx(&tx, source_installation_id, Utc::now())?;
+            client_chat::suppress_pending_system_events_for_installation_tx(
+                &tx,
+                source_installation_id,
+                "suppressed because the Client was permanently fenced by subdomain takeover",
+                Utc::now(),
+            )?;
+            for share_id in &source_share_ids {
+                retire_share_tx(&tx, share_id, source_installation_id)?;
+            }
         }
 
         crate::public_hosts::tombstone_subject(
@@ -3156,19 +3062,17 @@ impl AppStore {
                 .map_err(map_public_host_error)?;
         }
 
-        tx.execute(
-            "UPDATE installation_client_tunnels
-             SET subdomain = ?2, enabled = 0, updated_at = ?3
-             WHERE installation_id = ?1",
-            params![
-                row.source_installation_id,
-                row.source_retired_subdomain,
-                now
-            ],
-        )
-        .map_err(|error| {
-            AppError::Internal(format!("retire source Client tunnel failed: {error}"))
-        })?;
+        if let Some((source_installation_id, _, retired_subdomain)) = source.as_ref() {
+            tx.execute(
+                "UPDATE installation_client_tunnels
+                 SET subdomain = ?2, enabled = 0, updated_at = ?3
+                 WHERE installation_id = ?1",
+                params![source_installation_id, retired_subdomain, now],
+            )
+            .map_err(|error| {
+                AppError::Internal(format!("retire source Client tunnel failed: {error}"))
+            })?;
+        }
         tx.execute(
             "UPDATE installation_client_tunnels
              SET subdomain = ?2, enabled = 1, updated_at = ?3
@@ -3185,6 +3089,14 @@ impl AppStore {
             Utc::now(),
         )?;
 
+        // Labels left tombstoned by an earlier holder are released, so the
+        // catalog row can be taken over.
+        crate::public_hosts::release_tombstoned_label(
+            &tx,
+            &row.adopted_subdomain,
+            "client_subdomain_reused",
+        )
+        .map_err(map_public_host_error)?;
         crate::public_hosts::takeover_rebind(
             &tx,
             crate::public_hosts::NewPublicHost {
@@ -3195,11 +3107,17 @@ impl AppStore {
                 installation_id: Some(&row.target_installation_id),
                 target_lane_id: &row.target_installation_id,
             },
-            &row.source_installation_id,
+            source_installation_id,
         )
         .map_err(map_public_host_error)?;
         for ((share_id, _), new_subdomain) in target_shares.iter().zip(&target_new_routes) {
             let route_id = format!("share:{share_id}");
+            crate::public_hosts::release_tombstoned_label(
+                &tx,
+                new_subdomain,
+                "client_subdomain_reused",
+            )
+            .map_err(map_public_host_error)?;
             crate::public_hosts::takeover_rebind(
                 &tx,
                 crate::public_hosts::NewPublicHost {
@@ -3210,7 +3128,7 @@ impl AppStore {
                     installation_id: Some(&row.target_installation_id),
                     target_lane_id: &row.target_installation_id,
                 },
-                &row.source_installation_id,
+                source_installation_id,
             )
             .map_err(map_public_host_error)?;
             tx.execute(
@@ -3223,29 +3141,33 @@ impl AppStore {
             })?;
         }
 
-        tx.execute(
-            "INSERT INTO installation_fences (
-                public_key, installation_id, takeover_id, reason, created_at
-             ) VALUES (?1, ?2, ?3, 'client_subdomain_takeover', ?4)
-             ON CONFLICT(public_key) DO NOTHING",
-            params![source.public_key, row.source_installation_id, row.id, now],
-        )
-        .map_err(|error| AppError::Internal(format!("fence source Client failed: {error}")))?;
-        tx.execute(
-            "UPDATE installations
-             SET lifecycle = 'fenced', fenced_at = ?2, fence_reason = 'client_subdomain_takeover'
-             WHERE id = ?1 AND lifecycle = 'active'",
-            params![row.source_installation_id, now],
-        )
-        .map_err(|error| {
-            AppError::Internal(format!("disable source installation failed: {error}"))
-        })?;
+        if let Some((source_installation_id, source_public_key, _)) = source.as_ref() {
+            tx.execute(
+                "INSERT INTO installation_fences (
+                    public_key, installation_id, takeover_id, reason, created_at
+                 ) VALUES (?1, ?2, ?3, 'client_subdomain_takeover', ?4)
+                 ON CONFLICT(public_key) DO NOTHING",
+                params![source_public_key, source_installation_id, row.id, now],
+            )
+            .map_err(|error| AppError::Internal(format!("fence source Client failed: {error}")))?;
+            tx.execute(
+                "UPDATE installations
+                 SET lifecycle = 'fenced', fenced_at = ?2, fence_reason = 'client_subdomain_takeover'
+                 WHERE id = ?1 AND lifecycle = 'active'",
+                params![source_installation_id, now],
+            )
+            .map_err(|error| {
+                AppError::Internal(format!("disable source installation failed: {error}"))
+            })?;
+        }
+        // Without a source, `?2` repeats the target so the queries stay simple.
+        let retired_installation_id = source_installation_id.unwrap_or(&row.target_installation_id);
         tx.execute(
             "DELETE FROM tunnel_route_heads
              WHERE route_id IN (
                  SELECT route_id FROM leases WHERE installation_id IN (?1, ?2)
              )",
-            params![row.target_installation_id, row.source_installation_id],
+            params![row.target_installation_id, retired_installation_id],
         )
         .map_err(|error| AppError::Internal(format!("retire route heads failed: {error}")))?;
         for route_id in &takeover_route_ids {
@@ -3262,14 +3184,15 @@ impl AppStore {
             "UPDATE leases
              SET state = 'retired', retired_at = COALESCE(retired_at, ?3)
              WHERE installation_id IN (?1, ?2) AND retired_at IS NULL",
-            params![row.target_installation_id, row.source_installation_id, now],
+            params![row.target_installation_id, retired_installation_id, now],
         )
         .map_err(|error| AppError::Internal(format!("retire takeover leases failed: {error}")))?;
 
-        let mut old_routes = vec![
-            row.target_original_subdomain.clone(),
-            row.adopted_subdomain.clone(),
-        ];
+        // Routes the Router stops serving. A free name was never routed.
+        let mut old_routes = vec![row.target_original_subdomain.clone()];
+        if source.is_some() {
+            old_routes.push(row.adopted_subdomain.clone());
+        }
         old_routes.extend(target_shares.iter().map(|(_, route)| route.clone()));
         old_routes.extend(source_shares.iter().map(|(_, route)| route.clone()));
         old_routes.sort();
@@ -3388,11 +3311,11 @@ impl AppStore {
                 Ok((
                     row.get::<_, String>(0)?,
                     row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<String>>(2)?,
                     row.get::<_, String>(3)?,
                     row.get::<_, String>(4)?,
                     row.get::<_, String>(5)?,
-                    row.get::<_, String>(6)?,
+                    row.get::<_, Option<String>>(6)?,
                     row.get::<_, String>(7)?,
                     row.get::<_, i64>(8)?,
                     row.get::<_, String>(9)?,
@@ -3510,6 +3433,21 @@ impl AppStore {
             status.as_str(),
             "router_committed" | "server_committed" | "completed"
         );
+        if authorized {
+            // The Client learned the change by polling: its old name no longer
+            // needs to be held for it.
+            tx.execute(
+                "UPDATE client_subdomain_takeovers
+                 SET server_committed_at = COALESCE(server_committed_at, ?2)
+                 WHERE id = ?1",
+                params![takeover_id, Utc::now().to_rfc3339()],
+            )
+            .map_err(|error| {
+                AppError::Internal(format!(
+                    "record Client takeover authorization failed: {error}"
+                ))
+            })?;
+        }
         tx.commit().map_err(|error| {
             AppError::Internal(format!(
                 "commit Client takeover authorization failed: {error}"
@@ -3733,6 +3671,12 @@ impl AppStore {
             &installation,
             now,
             Some(&input.payload.boot_id),
+        )?;
+        process_operations::clear_process_operations_on_heartbeat_tx(
+            &tx,
+            &input.installation_id,
+            &input.payload.boot_id,
+            now,
         )?;
         tx.execute(
             "UPDATE installations
@@ -4468,27 +4412,30 @@ impl AppStore {
 
         let states = {
             let mut statement = tx
-                .prepare(
+                .prepare(&format!(
                     "SELECT ns.installation_id, ns.presence_state,
                             ns.last_heartbeat_at, ns.recovery_candidate_since,
                             ns.offline_episode, ns.last_offline_event_at,
                             i.platform, i.app_version, i.owner_email,
                             i.owner_verified_at, i.country_code, i.created_at,
-                            ict.subdomain
+                            ict.subdomain, {intentional_stop}
                      FROM installation_notification_state ns
                      INNER JOIN installations i ON i.id = ns.installation_id
                      LEFT JOIN installation_client_tunnels ict
                        ON ict.installation_id = ns.installation_id
                      WHERE ns.monitoring_enabled = 1
                        AND i.client_activated_at IS NOT NULL",
-                )
+                    intentional_stop = process_operations::INTENTIONAL_STOP_SQL,
+                ))
                 .map_err(|error| {
                     AppError::Internal(format!(
                         "prepare notification presence scan failed: {error}"
                     ))
                 })?;
+            let restart_window_start =
+                (now - Duration::seconds(process_operations::RESTART_WINDOW_SECS)).to_rfc3339();
             let rows = statement
-                .query_map([], |row| {
+                .query_map(params![restart_window_start], |row| {
                     Ok(ClientPresenceScanRow {
                         installation_id: row.get(0)?,
                         presence_state: row.get(1)?,
@@ -4512,6 +4459,7 @@ impl AppStore {
                         country_code: row.get(10)?,
                         created_at: parse_dt_sql(&row.get::<_, String>(11)?)?,
                         tunnel_subdomain: row.get(12)?,
+                        intentional_stop: row.get(13)?,
                     })
                 })
                 .map_err(|error| {
@@ -4537,7 +4485,9 @@ impl AppStore {
                         state.last_offline_event_at.is_none_or(|last| {
                             now - last >= Duration::seconds(policy.cooldown_secs.max(1))
                         });
-                    let event_status = if !policy.enabled {
+                    let event_status = if state.intentional_stop {
+                        "suppressed_intentional"
+                    } else if !policy.enabled {
                         "suppressed_disabled"
                     } else if !event_allowed_by_cooldown {
                         "suppressed_cooldown"
@@ -4547,6 +4497,7 @@ impl AppStore {
                     let suppression_reason = match event_status {
                         "suppressed_disabled" => Some("notifications disabled"),
                         "suppressed_cooldown" => Some("client notification cooldown"),
+                        "suppressed_intentional" => Some("client stopped on purpose"),
                         _ => None,
                     };
                     let timestamp = now.to_rfc3339();
@@ -4573,20 +4524,28 @@ impl AppStore {
                         .owner_verified_at
                         .as_ref()
                         .and_then(|_| state.owner_email.as_deref());
-                    enqueue_client_offline_chat_event_tx(
-                        &tx,
-                        &state.installation_id,
-                        verified_owner_email,
-                        episode,
-                        &last_seen_timestamp,
-                        &now,
-                    )?;
+                    // The owner asked for this stop (or was told when the
+                    // Router owner forced it), so no offline message.
+                    if !state.intentional_stop {
+                        enqueue_client_offline_chat_event_tx(
+                            &tx,
+                            &state.installation_id,
+                            verified_owner_email,
+                            episode,
+                            &last_seen_timestamp,
+                            &now,
+                        )?;
+                    }
                     enqueue_client_presence_operator_signal_tx(
                         &tx,
                         &state.installation_id,
                         episode,
                         "firing",
-                        "heartbeat_timeout",
+                        if state.intentional_stop {
+                            INTENTIONAL_STOP_REASON
+                        } else {
+                            "heartbeat_timeout"
+                        },
                         &state.platform,
                         &state.app_version,
                         state.tunnel_subdomain.as_deref(),
@@ -4656,12 +4615,35 @@ impl AppStore {
                             AppError::Internal(format!("confirm client recovery failed: {error}"))
                         })?;
                         let recovered_last_seen = last_seen.to_rfc3339();
+                        // A Client resumed after an intentional stop got no
+                        // offline notice, so it gets no recovery notice either.
+                        let stopped_on_purpose = tx
+                            .query_row(
+                                "SELECT EXISTS(
+                                    SELECT 1 FROM client_notification_events
+                                    WHERE dedupe_key = ?1 AND status = 'suppressed_intentional'
+                                 )",
+                                params![format!(
+                                    "offline:{}:{}",
+                                    state.installation_id, state.offline_episode
+                                )],
+                                |row| row.get::<_, bool>(0),
+                            )
+                            .map_err(|error| {
+                                AppError::Internal(format!(
+                                    "read intentional stop for recovery failed: {error}"
+                                ))
+                            })?;
                         enqueue_client_presence_operator_signal_tx(
                             &tx,
                             &state.installation_id,
                             state.offline_episode,
                             "resolved",
-                            "stable_heartbeats",
+                            if stopped_on_purpose {
+                                INTENTIONAL_STOP_REASON
+                            } else {
+                                "stable_heartbeats"
+                            },
                             &state.platform,
                             &state.app_version,
                             state.tunnel_subdomain.as_deref(),
@@ -6326,13 +6308,47 @@ impl AppStore {
         installation_id: &str,
         session_email: &str,
     ) -> Result<(String, String), AppError> {
+        self.prepare_delegated_installation_operation(
+            config,
+            installation_id,
+            session_email,
+            "only installation owner can trigger upgrade",
+        )
+        .await
+    }
+
+    /// Restart follows the upgrade rule: the verified owner of an unrented
+    /// Client that lets the Router run upgrades for it.
+    pub async fn prepare_installation_restart(
+        &self,
+        config: &Config,
+        installation_id: &str,
+        session_email: &str,
+    ) -> Result<(), AppError> {
+        self.prepare_delegated_installation_operation(
+            config,
+            installation_id,
+            session_email,
+            "only installation owner can restart the Client",
+        )
+        .await
+        .map(|_| ())
+    }
+
+    async fn prepare_delegated_installation_operation(
+        &self,
+        config: &Config,
+        installation_id: &str,
+        session_email: &str,
+        owner_error: &str,
+    ) -> Result<(String, String), AppError> {
         let conn = self.conn.lock().await;
         let (installation, tunnel_url) = Self::installation_upgrade_context(
             &conn,
             config,
             installation_id,
             session_email,
-            "only installation owner can trigger upgrade",
+            owner_error,
         )?;
         if !installation
             .delegate_upgrade_to_router_owner
@@ -7619,44 +7635,18 @@ impl AppStore {
         normalize_client_subdomain(&subdomain)
             .map_err(|message| AppError::BadRequest(message.into()))?;
         ensure_subdomain_allowed(&subdomain)?;
+        let installation_id = installation_id
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
         let conn = self.conn.lock().await;
-        ensure_subdomain_not_claimed_by_share(&conn, &subdomain)?;
-        if let Some(existing) = get_client_tunnel_by_subdomain(&conn, &subdomain)? {
-            if installation_id
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .is_some_and(|value| value == existing.installation_id)
-            {
-                return Ok(SubdomainAvailabilityResponse {
-                    available: true,
-                    reason: None,
-                });
-            }
-            return Ok(SubdomainAvailabilityResponse {
-                available: false,
-                reason: Some("already_claimed".into()),
-            });
-        }
-        if let Some(host) =
-            crate::public_hosts::get_by_label(&conn, &subdomain).map_err(map_public_host_error)?
-        {
-            if host.kind == PublicHostKind::Client
-                && host.lifecycle != crate::public_hosts::PublicHostLifecycle::Tombstoned
-                && installation_id.is_some_and(|id| id == host.subject_id)
-            {
-                return Ok(SubdomainAvailabilityResponse {
-                    available: true,
-                    reason: None,
-                });
-            }
-            return Ok(SubdomainAvailabilityResponse {
-                available: false,
-                reason: Some("previously_claimed".into()),
-            });
-        }
+        let reason = client_subdomain_change::setup_subdomain_unavailable_reason(
+            &conn,
+            &subdomain,
+            installation_id,
+        )?;
         Ok(SubdomainAvailabilityResponse {
-            available: true,
-            reason: None,
+            available: reason.is_none(),
+            reason: reason.map(str::to_string),
         })
     }
 
@@ -7731,6 +7721,18 @@ impl AppStore {
             }
             normalize_client_subdomain(&subdomain)
                 .map_err(|message| AppError::BadRequest(message.into()))?;
+            let first_claim = get_client_tunnel_by_installation(&conn, &installation_id)?.is_none();
+            if first_claim {
+                if let Some(reason) = client_subdomain_change::setup_subdomain_unavailable_reason(
+                    &conn,
+                    &subdomain,
+                    Some(&installation_id),
+                )? {
+                    return Err(AppError::Conflict(format!(
+                        "subdomain already claimed ({reason})"
+                    )));
+                }
+            }
             let should_refresh_geo =
                 should_refresh_installation_geo(&installation, metadata.ip.as_deref());
             touch_installation_activity(&conn, &installation_id, &metadata, now)?;
@@ -7745,6 +7747,15 @@ impl AppStore {
                 installation_id: Some(&installation_id),
                 target_lane_id: &installation_id,
             };
+            if first_claim {
+                // A name given up by an earlier Client is free again.
+                crate::public_hosts::release_tombstoned_label(
+                    &tx,
+                    &subdomain,
+                    "client_subdomain_reused",
+                )
+                .map_err(map_public_host_error)?;
+            }
             crate::public_hosts::claim(&tx, host_claim).map_err(map_public_host_error)?;
             crate::public_hosts::set_lifecycle(
                 &tx,
@@ -13128,6 +13139,7 @@ impl AppStore {
             .into_iter()
             .map(|tunnel| (tunnel.installation_id.clone(), tunnel))
             .collect::<HashMap<_, _>>();
+        let mut process_operations = self.open_installation_process_operations().await?;
         let logs_by_share = recent_logs.into_iter().fold(
             HashMap::<String, Vec<ShareRequestLogEntry>>::new(),
             |mut acc, log| {
@@ -13506,8 +13518,27 @@ impl AppStore {
                         .upgrade
                         .as_ref()
                         .is_none_or(|u| u.upgrade_capable);
+                let process_operation = process_operations.remove(&installation.id).filter(|op| {
+                    crate::store::process_operations::process_operation_is_live(
+                        &op.kind,
+                        &op.status,
+                        &op.requested_at,
+                        client_tunnel_online,
+                        Utc::now(),
+                    )
+                });
+                // Nobody shuts down a rented Client, and the request needs a
+                // live route to reach it.
+                let can_shutdown = rental.is_none()
+                    && client_tunnel_online
+                    && process_operation.is_none()
+                    && AppStore::viewer_may_shut_down(config, &installation, viewer_email);
+                let sees_process_operation = owner || viewer_sees_full_client_ip || can_upgrade;
                 let mut view = DashboardClientView {
                     can_upgrade,
+                    can_restart: can_upgrade,
+                    can_shutdown,
+                    process_operation: process_operation.filter(|_| sees_process_operation),
                     chat_available: installation.owner_email.is_some(),
                     // Logs stay public while the Client is rented.
                     log_collection_enabled: log_collection_by_installation
@@ -21187,6 +21218,10 @@ pub(crate) fn enqueue_operator_alert_signal_tx(
     Ok(())
 }
 
+/// Presence reason for a Client that was shut down or restarted on purpose.
+/// The operator still gets the signal; the owner gets no offline notice.
+const INTENTIONAL_STOP_REASON: &str = "intentional_stop";
+
 fn enqueue_client_presence_operator_signal_tx(
     conn: &Connection,
     installation_id: &str,
@@ -21199,19 +21234,21 @@ fn enqueue_client_presence_operator_signal_tx(
     last_heartbeat_at: Option<&str>,
     occurred_at: DateTime<Utc>,
 ) -> Result<(), AppError> {
-    crate::user_notifications::client_event_tx(
-        conn,
-        installation_id,
-        if reason == "installation_removed" {
-            "client_removed"
-        } else if transition == "firing" {
-            "client_offline"
-        } else {
-            "client_recovered"
-        },
-        episode,
-        occurred_at,
-    )?;
+    if reason != INTENTIONAL_STOP_REASON {
+        crate::user_notifications::client_event_tx(
+            conn,
+            installation_id,
+            if reason == "installation_removed" {
+                "client_removed"
+            } else if transition == "firing" {
+                "client_offline"
+            } else {
+                "client_recovered"
+            },
+            episode,
+            occurred_at,
+        )?;
+    }
     let state = if transition == "firing" {
         "offline"
     } else {
@@ -27526,11 +27563,11 @@ struct ClientTunnelRecord {
 struct ClientSubdomainTakeoverJobRow {
     id: String,
     target_installation_id: String,
-    source_installation_id: String,
+    source_installation_id: Option<String>,
     owner_email: String,
     target_original_subdomain: String,
     adopted_subdomain: String,
-    source_retired_subdomain: String,
+    source_retired_subdomain: Option<String>,
     status: String,
     old_routes_json: String,
     new_routes_json: String,
@@ -27739,7 +27776,7 @@ fn takeover_share_ids_tx(
 fn validate_takeover_share_labels_tx(
     conn: &Connection,
     target_installation_id: &str,
-    source_installation_id: &str,
+    source_installation_id: Option<&str>,
     target_subdomain: &str,
     adopted_subdomain: &str,
 ) -> Result<Vec<String>, AppError> {
@@ -27766,7 +27803,9 @@ fn validate_takeover_share_labels_tx(
         }
         if let Some(existing) =
             crate::public_hosts::get_by_label(conn, &next_label).map_err(map_public_host_error)?
-            && existing.installation_id.as_deref() != Some(source_installation_id)
+            && existing.lifecycle != crate::public_hosts::PublicHostLifecycle::Tombstoned
+            && (source_installation_id.is_none()
+                || existing.installation_id.as_deref() != source_installation_id)
             && !(existing.kind == PublicHostKind::Share && existing.subject_id == share_id)
         {
             return Err(AppError::Conflict(format!(
@@ -27778,7 +27817,11 @@ fn validate_takeover_share_labels_tx(
                 "SELECT installation_id FROM shares
                  WHERE subdomain = ?1 AND installation_id NOT IN (?2, ?3)
                  LIMIT 1",
-                params![next_label, target_installation_id, source_installation_id],
+                params![
+                    next_label,
+                    target_installation_id,
+                    source_installation_id.unwrap_or(target_installation_id)
+                ],
                 |row| row.get::<_, String>(0),
             )
             .optional()
@@ -27798,12 +27841,20 @@ fn validate_takeover_share_labels_tx(
 fn ensure_takeover_client_market_ready_tx(
     conn: &Connection,
     target_installation_id: &str,
-    source_installation_id: &str,
+    source_installation_id: Option<&str>,
 ) -> Result<(), AppError> {
-    let listed: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM online_client_protection WHERE installation_id IN (?1,?2)) OR EXISTS(SELECT 1 FROM online_client_listings WHERE installation_id IN (?1,?2) AND unlist_pending=1)",
-        params![target_installation_id,source_installation_id], |row| row.get(0),
-    ).map_err(|error| AppError::Internal(format!("check listed Client identity: {error}")))?;
+    let source_installation_id = source_installation_id.unwrap_or(target_installation_id);
+    let listed: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM online_client_protection WHERE installation_id IN (?1, ?2))
+                 OR EXISTS(SELECT 1 FROM online_client_listings
+                           WHERE installation_id IN (?1, ?2) AND unlist_pending = 1)
+                 OR EXISTS(SELECT 1 FROM online_client_leases
+                           WHERE installation_id IN (?1, ?2) AND released_at IS NULL)",
+            params![target_installation_id, source_installation_id],
+            |row| row.get(0),
+        )
+        .map_err(|error| AppError::Internal(format!("check listed Client identity: {error}")))?;
     if listed {
         return Err(AppError::Conflict(
             "unlist the Client before a subdomain takeover".into(),

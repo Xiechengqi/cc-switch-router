@@ -13,11 +13,11 @@ function client(overrides: Partial<DashboardClient> = {}): DashboardClient {
   } as DashboardClient;
 }
 
-const none = { console: false, terminal: false, upgrade: false, takeover: false };
+const none = { console: false, terminal: false, upgrade: false, restart: false, changeSubdomain: false, shutdown: false };
 
 test("the owner of an unrented Client gets every operation", () => {
-  const owner = client({ canOpenClientConsole: true, canOpenClientTerminal: true, canUpgrade: true });
-  assert.deepEqual(clientOpsAccess(owner, true), { console: true, terminal: true, upgrade: true, takeover: true });
+  const owner = client({ canOpenClientConsole: true, canOpenClientTerminal: true, canUpgrade: true, canRestart: true, canShutdown: true });
+  assert.deepEqual(clientOpsAccess(owner, true), { console: true, terminal: true, upgrade: true, restart: true, changeSubdomain: true, shutdown: true });
 });
 
 test("visitors get no operations, so the card shows no Ops button", () => {
@@ -33,8 +33,11 @@ test("the tenant gets the console and upgrade but never the terminal", () => {
     // Even a stray flag from the Router must not show the seller's shell.
     canOpenClientTerminal: true,
     canUpgrade: true,
+    canRestart: true,
+    // Nobody shuts down a rented Client, whatever the flag says.
+    canShutdown: true,
   });
-  assert.deepEqual(clientOpsAccess(tenant, true), { console: true, terminal: false, upgrade: true, takeover: false });
+  assert.deepEqual(clientOpsAccess(tenant, true), { console: true, terminal: false, upgrade: true, restart: true, changeSubdomain: false, shutdown: false });
 });
 
 test("the owner sees no operations while the Client is rented out", () => {
@@ -43,14 +46,20 @@ test("the owner sees no operations while the Client is rented out", () => {
     canOpenClientConsole: true,
     canOpenClientTerminal: true,
     canUpgrade: true,
+    canRestart: true,
+    canShutdown: true,
   });
   assert.deepEqual(clientOpsAccess(rentedOut, true), none);
 });
 
 test("the subdomain switch follows the Router's owner check, not the email match alone", () => {
   // The tunnel email matches the viewer, but the Router does not treat them as the owner.
-  assert.equal(clientOpsAccess(client({ canOpenClientConsole: false }), true).takeover, false);
-  assert.equal(clientOpsAccess(client({ canOpenClientConsole: true }), true).takeover, true);
+  assert.equal(clientOpsAccess(client({ canOpenClientConsole: false }), true).changeSubdomain, false);
+  assert.equal(clientOpsAccess(client({ canOpenClientConsole: true }), true).changeSubdomain, true);
+});
+
+test("the Router owner of somebody else's Client gets only the shutdown", () => {
+  assert.deepEqual(clientOpsAccess(client({ canShutdown: true }), false), { ...none, shutdown: true });
 });
 
 test("console and terminal need a tunnel address", () => {
@@ -70,7 +79,7 @@ test("the Client card has a dedicated Share disclosure and an explicit details b
 });
 
 test("the card groups operations behind Ops and keeps logs and chat public", () => {
-  assert.match(board, /<ClientOpsMenu key=\{client\.rental\?\.controlId \|\| client\.installation\.id\} client=\{client\} onOpenTakeover=\{onOpenTakeover\} \/>/);
+  assert.match(board, /<ClientOpsMenu key=\{client\.rental\?\.controlId \|\| client\.installation\.id\} client=\{client\} onOpenSubdomainChange=\{onOpenSubdomainChange\} \/>/);
   assert.doesNotMatch(board, /ClientConsoleButton|ClientTerminalButton|ClientTakeoverButton|ClientUpgradeButton/);
   assert.match(board, /<ClientLogsButton onOpen=\{onOpenLogs\} \/>/);
   assert.match(board, /<ClientChatButton client=\{client\} \/>/);
@@ -84,7 +93,10 @@ test("the name row shows only who manages the Client: the tenant while rented, e
 });
 
 test("the Ops button renders only when an operation is allowed", () => {
-  assert.match(menu, /if \(!access\.console && !access\.terminal && !showUpgrade && !access\.takeover\) return upgrade\.dialog;/);
+  assert.match(menu, /const showMain = access\.console \|\| access\.terminal \|\| showUpgrade \|\| showRestart \|\| access\.changeSubdomain;/);
+  assert.match(menu, /if \(!showMain && !access\.shutdown\) return dialogs;/);
+  // Shutdown sits in its own section after everything else.
+  assert.match(menu, /<Dropdown\.Section>\s*<Dropdown\.Item\s+id="shutdown"/);
   // Hover would end at once under a modal popover's underlay.
   assert.match(menu, /<Dropdown\.Popover[^>]*isNonModal/);
   // Clicks inside the portaled menu must not collapse the card header.

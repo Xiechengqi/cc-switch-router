@@ -1,19 +1,20 @@
 "use client";
 /*
- * The card's "Ops" (运维) button: console, terminal, upgrade and subdomain
- * switch behind one entry. It renders only when the viewer may use at least one
- * of them (`clientOpsAccess`), so visitors see the card's public actions (logs,
- * chat) and nothing else.
+ * The card's "Ops" (运维) button: console, terminal, upgrade, restart, subdomain
+ * switch and, set apart at the end, shutdown, behind one entry. It renders only
+ * when the viewer may use at least one of them (`clientOpsAccess`), so visitors
+ * see the card's public actions (logs, chat) and nothing else.
  *
  * The menu opens on hover with a mouse and on click or tap everywhere. The
  * popover is non-modal: a modal one lays an underlay over the trigger, which
  * ends the hover the moment the menu opens.
  */
 import { Dropdown } from "@heroui/react";
-import { ArrowRightLeft, ChevronDown, Terminal, Wrench } from "lucide-react";
+import { ChevronDown, Loader2, PencilLine, Power, RotateCw, Terminal, Wrench } from "lucide-react";
 import * as React from "react";
 import { useClientConsole } from "@/components/dashboard/client-console";
 import { clientOpsAccess } from "@/components/dashboard/client-ops";
+import { useClientRestart, useClientShutdown } from "@/components/dashboard/client-process-ops";
 import { clientUpgradeInput, UpgradeStateIcon, useClientUpgrade } from "@/components/dashboard/client-upgrade-button";
 import { clientTunnelDisplayUrl } from "@/components/dashboard/data-tables";
 import { useLocaleText } from "@/components/i18n/locale-provider";
@@ -126,19 +127,31 @@ function useHoverMenu() {
   };
 }
 
-export function ClientOpsMenu({ client, onOpenTakeover }: { client: DashboardClient; onOpenTakeover?: () => void }) {
+export function ClientOpsMenu({ client, onOpenSubdomainChange }: { client: DashboardClient; onOpenSubdomainChange?: () => void }) {
   const { t } = useLocaleText();
   const { openConsole } = useClientConsole();
-  const access = clientOpsAccess(client, !!onOpenTakeover);
+  const access = clientOpsAccess(client, !!onOpenSubdomainChange);
   // Mounted with the card, not the menu, so a running upgrade keeps being
   // tracked and its confirm dialog survives the menu closing.
   const upgrade = useClientUpgrade(clientUpgradeInput(client));
+  const restart = useClientRestart(client, access.restart);
+  const shutdown = useClientShutdown(client, access.shutdown);
   const menu = useHoverMenu();
   const tunnelUrl = clientTunnelDisplayUrl(client.clientTunnel?.tunnelUrl);
   // Without a tunnel nothing can be upgraded; only an upgrade already under way
   // (not the silent status check every card starts with) keeps the item.
   const showUpgrade = access.upgrade && upgrade.visible && (!!tunnelUrl || upgrade.attention);
-  if (!access.console && !access.terminal && !showUpgrade && !access.takeover) return upgrade.dialog;
+  // Restart needs the Client online; one under way or failed stays visible.
+  const showRestart = access.restart && (client.clientTunnel?.online === true || restart.attention);
+  const dialogs = (
+    <>
+      {upgrade.dialog}
+      {restart.dialog}
+      {shutdown.dialog}
+    </>
+  );
+  const showMain = access.console || access.terminal || showUpgrade || showRestart || access.changeSubdomain;
+  if (!showMain && !access.shutdown) return dialogs;
 
   const title = client.clientTunnel?.subdomain || tunnelUrl;
   const upgradeIconTone = upgrade.state.phase === "failed"
@@ -146,6 +159,7 @@ export function ClientOpsMenu({ client, onOpenTakeover }: { client: DashboardCli
     : upgrade.state.statusUnavailable || upgrade.state.phase === "recovering" ? "text-amber-600" : "text-violet-600";
   const label = t("dashboard.clientOps");
   const flagged = showUpgrade && upgrade.attention;
+  const restartIconTone = restart.state.phase === "failed" ? "text-rose-600" : "text-sky-600";
 
   return (
     <>
@@ -175,74 +189,114 @@ export function ClientOpsMenu({ client, onOpenTakeover }: { client: DashboardCli
                 // opens it the React Aria way (ArrowUp focuses the last item).
                 {...(menu.pressed ? {} : { autoFocus: false })}
               >
-                {access.console ? (
-                  <Dropdown.Item
-                    id="console"
-                    textValue={t("dashboard.clientConsole")}
-                    className="gap-2 text-sm font-medium"
-                    onAction={() => openConsole({
-                      clientId: client.rental?.controlId || client.installation.id,
-                      kind: "console",
-                      url: tunnelUrl,
-                      title,
-                    })}
-                  >
-                    <ClientConsoleIcon className="h-3.5 w-3.5 shrink-0 text-sky-600" />
-                    {t("dashboard.clientConsole")}
-                  </Dropdown.Item>
+                {showMain ? (
+                  <Dropdown.Section>
+                    {access.console ? (
+                      <Dropdown.Item
+                        id="console"
+                        textValue={t("dashboard.clientConsole")}
+                        className="gap-2 text-sm font-medium"
+                        onAction={() => openConsole({
+                          clientId: client.rental?.controlId || client.installation.id,
+                          kind: "console",
+                          url: tunnelUrl,
+                          title,
+                        })}
+                      >
+                        <ClientConsoleIcon className="h-3.5 w-3.5 shrink-0 text-sky-600" />
+                        {t("dashboard.clientConsole")}
+                      </Dropdown.Item>
+                    ) : null}
+                    {access.terminal ? (
+                      <Dropdown.Item
+                        id="terminal"
+                        textValue={t("dashboard.clientTerminal")}
+                        className="gap-2 text-sm font-medium"
+                        onAction={() => openConsole({
+                          clientId: client.installation.id,
+                          kind: "terminal",
+                          url: clientWebTerminalUrl(tunnelUrl),
+                          title: t("dashboard.clientTerminalTitle", { target: title }),
+                        })}
+                      >
+                        <Terminal className="h-3.5 w-3.5 shrink-0 text-emerald-600" aria-hidden />
+                        {t("dashboard.clientTerminal")}
+                      </Dropdown.Item>
+                    ) : null}
+                    {showUpgrade ? (
+                      <Dropdown.Item
+                        id="upgrade"
+                        textValue={upgrade.label}
+                        aria-label={upgrade.ariaLabel}
+                        isDisabled={upgrade.disabled}
+                        className="items-start gap-2 text-sm font-medium"
+                        onAction={upgrade.request}
+                      >
+                        <span className={cn("mt-0.5", upgradeIconTone)}><UpgradeStateIcon state={upgrade.state} /></span>
+                        <span className="grid min-w-0 gap-0.5">
+                          <span>{upgrade.label}</span>
+                          {/* No hover on touch screens: show why the upgrade failed. */}
+                          {upgrade.errorMessage ? (
+                            <span className="line-clamp-2 max-w-[16rem] text-xs font-normal text-slate-500">{upgrade.errorMessage}</span>
+                          ) : null}
+                        </span>
+                      </Dropdown.Item>
+                    ) : null}
+                    {showRestart ? (
+                      <Dropdown.Item
+                        id="restart"
+                        textValue={restart.label}
+                        isDisabled={restart.disabled}
+                        className="items-start gap-2 text-sm font-medium"
+                        onAction={restart.request}
+                      >
+                        <span className={cn("mt-0.5", restartIconTone)}>
+                          {restart.busy
+                            ? <Loader2 className="h-3.5 w-3.5 shrink-0 motion-safe:animate-spin" aria-hidden />
+                            : <RotateCw className="h-3.5 w-3.5 shrink-0" aria-hidden />}
+                        </span>
+                        <span className="grid min-w-0 gap-0.5">
+                          <span>{restart.label}</span>
+                          {restart.errorMessage ? (
+                            <span className="line-clamp-2 max-w-[16rem] text-xs font-normal text-slate-500">{restart.errorMessage}</span>
+                          ) : null}
+                        </span>
+                      </Dropdown.Item>
+                    ) : null}
+                    {access.changeSubdomain && onOpenSubdomainChange ? (
+                      <Dropdown.Item
+                        id="change-subdomain"
+                        textValue={t("dashboard.subdomainChange.action")}
+                        className="gap-2 text-sm font-medium"
+                        onAction={onOpenSubdomainChange}
+                      >
+                        <PencilLine className="h-3.5 w-3.5 shrink-0 text-slate-500" aria-hidden />
+                        {t("dashboard.subdomainChange.action")}
+                      </Dropdown.Item>
+                    ) : null}
+                  </Dropdown.Section>
                 ) : null}
-                {access.terminal ? (
-                  <Dropdown.Item
-                    id="terminal"
-                    textValue={t("dashboard.clientTerminal")}
-                    className="gap-2 text-sm font-medium"
-                    onAction={() => openConsole({
-                      clientId: client.installation.id,
-                      kind: "terminal",
-                      url: clientWebTerminalUrl(tunnelUrl),
-                      title: t("dashboard.clientTerminalTitle", { target: title }),
-                    })}
-                  >
-                    <Terminal className="h-3.5 w-3.5 shrink-0 text-emerald-600" aria-hidden />
-                    {t("dashboard.clientTerminal")}
-                  </Dropdown.Item>
-                ) : null}
-                {showUpgrade ? (
-                  <Dropdown.Item
-                    id="upgrade"
-                    textValue={upgrade.label}
-                    aria-label={upgrade.ariaLabel}
-                    isDisabled={upgrade.disabled}
-                    className="items-start gap-2 text-sm font-medium"
-                    onAction={upgrade.request}
-                  >
-                    <span className={cn("mt-0.5", upgradeIconTone)}><UpgradeStateIcon state={upgrade.state} /></span>
-                    <span className="grid min-w-0 gap-0.5">
-                      <span>{upgrade.label}</span>
-                      {/* No hover on touch screens: show why the upgrade failed. */}
-                      {upgrade.errorMessage ? (
-                        <span className="line-clamp-2 max-w-[16rem] text-xs font-normal text-slate-500">{upgrade.errorMessage}</span>
-                      ) : null}
-                    </span>
-                  </Dropdown.Item>
-                ) : null}
-                {access.takeover && onOpenTakeover ? (
-                  <Dropdown.Item
-                    id="takeover"
-                    textValue={t("dashboard.subdomainTakeover.action")}
-                    className="gap-2 text-sm font-medium"
-                    onAction={onOpenTakeover}
-                  >
-                    <ArrowRightLeft className="h-3.5 w-3.5 shrink-0 text-amber-600" aria-hidden />
-                    {t("dashboard.subdomainTakeover.action")}
-                  </Dropdown.Item>
+                {/* Set apart: the one operation that does not come back by itself. */}
+                {access.shutdown ? (
+                  <Dropdown.Section>
+                    <Dropdown.Item
+                      id="shutdown"
+                      textValue={t("dashboard.clientShutdown")}
+                      isDisabled={shutdown.disabled}
+                      className="gap-2 text-sm font-medium text-rose-700"
+                      onAction={shutdown.request}
+                    >
+                      <Power className="h-3.5 w-3.5 shrink-0 text-rose-600" aria-hidden />
+                      {t("dashboard.clientShutdown")}
+                    </Dropdown.Item>
+                  </Dropdown.Section>
                 ) : null}
               </Dropdown.Menu>
             </div>
           </Dropdown.Popover>
         </Dropdown>
       </span>
-      {upgrade.dialog}
+      {dialogs}
     </>
   );
 }

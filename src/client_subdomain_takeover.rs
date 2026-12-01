@@ -4,7 +4,9 @@ use serde::{Deserialize, Serialize};
 use tracing::{error, warn};
 
 use crate::error::AppError;
+use crate::proxy::RouteAvailability;
 use crate::server_state::ServerState;
+use crate::store::client_subdomain_change::SubdomainOccupancy;
 use crate::store::{
     ClientSubdomainTakeoverCommit, ClientSubdomainTakeoverPlan, ClientSubdomainTakeoverRecovery,
 };
@@ -14,27 +16,6 @@ const PREPARING_RECOVERY_WINDOW_MS: i64 = 2 * 60 * 1_000;
 const RECOVERY_POLL_INTERVAL: Duration = Duration::from_secs(5);
 pub(crate) const CLIENT_SUBDOMAIN_TAKEOVER_AUTHORIZATION_ACTION: &str =
     "client_subdomain_takeover_authorization";
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct ClientSubdomainTakeoverRequest {
-    pub target_installation_id: String,
-    pub source_installation_id: String,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct ClientSubdomainTakeoverResponse {
-    pub ok: bool,
-    pub takeover_id: String,
-    pub status: String,
-    pub target_installation_id: String,
-    pub source_installation_id: String,
-    pub retired_subdomain: String,
-    pub adopted_subdomain: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub warning: Option<String>,
-}
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -78,27 +59,249 @@ impl Drop for RecoveryRunGuard {
     }
 }
 
+/// `POST /v1/installations/:id/subdomain`. Without
+/// `expectedSourceInstallationId` the name must be free; with it, the name
+/// must belong to that offline Client, which is retired by the change.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct ClientSubdomainChangeRequest {
+    pub subdomain: String,
+    #[serde(default)]
+    pub expected_source_installation_id: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ClientSubdomainChangeResponse {
+    pub ok: bool,
+    pub takeover_id: String,
+    pub status: String,
+    /// `claim_free` or `adopt_offline`.
+    pub mode: &'static str,
+    pub target_installation_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_installation_id: Option<String>,
+    pub previous_subdomain: String,
+    pub subdomain: String,
+    pub tunnel_url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ClientSubdomainChangeShareView {
+    pub share_id: String,
+    pub share_name: String,
+    pub from: String,
+    pub to: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ClientSubdomainChangeSourceView {
+    pub installation_id: String,
+    pub subdomain: String,
+    pub share_count: i64,
+    pub tenant_count: i64,
+}
+
+/// `GET /v1/installations/:id/subdomain/preview?subdomain=`.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ClientSubdomainChangePreview {
+    pub subdomain: String,
+    pub current_subdomain: String,
+    /// invalid | reserved | same | busy | taken | free | own_offline |
+    /// own_online | own_restarting
+    pub status: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    /// The change can be submitted right now.
+    pub available: bool,
+    pub blockers: Vec<&'static str>,
+    pub share_changes: Vec<ClientSubdomainChangeShareView>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<ClientSubdomainChangeSourceView>,
+    pub changes_left_today: i64,
+    pub tunnel_url: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct ClientSubdomainChangePreviewQuery {
+    #[serde(default)]
+    pub subdomain: String,
+}
+
+/// Whether a Client is connected, or dropped so recently that it may be back
+/// any moment. Either way it is not "offline" and its name cannot be adopted.
+async fn client_is_live(state: &ServerState, installation_id: &str, subdomain: &str) -> bool {
+    if state
+        .proxy
+        .active_client_route_for_installation(installation_id)
+        .await
+        .is_some()
+    {
+        return true;
+    }
+    let reconnect_grace = {
+        let dynamic = state.dynamic.read().await;
+        crate::notifications::route_reconnect_grace(&dynamic.client_notifications)
+    };
+    state
+        .proxy
+        .route_availability(subdomain, reconnect_grace)
+        .await
+        .is_some_and(|snapshot| snapshot.state != RouteAvailability::Offline)
+}
+
+pub(crate) async fn preview(
+    state: &ServerState,
+    actor_email: &str,
+    target_installation_id: &str,
+    desired: &str,
+) -> Result<ClientSubdomainChangePreview, AppError> {
+    let check = state
+        .store
+        .preview_client_subdomain_change(actor_email, target_installation_id, desired)
+        .await?;
+    let mut blockers = check.blockers.clone();
+    if state
+        .proxy
+        .active_client_route_for_installation(target_installation_id.trim())
+        .await
+        .is_none()
+    {
+        blockers.insert(0, "target_offline");
+    }
+    let status = match &check.occupancy {
+        SubdomainOccupancy::OwnClient { installation_id } => {
+            let source_subdomain = check
+                .source
+                .as_ref()
+                .map(|source| source.subdomain.as_str())
+                .unwrap_or(check.subdomain.as_str());
+            if client_is_live(state, installation_id, source_subdomain).await {
+                "own_online"
+            } else if check.source_restarting {
+                "own_restarting"
+            } else {
+                if check.source_blocked_by_market {
+                    blockers.push("source_client_market");
+                }
+                "own_offline"
+            }
+        }
+        other => other.as_str(),
+    };
+    let message = match &check.occupancy {
+        SubdomainOccupancy::Invalid(message) => Some((*message).to_string()),
+        _ => None,
+    };
+    let available = blockers.is_empty() && matches!(status, "free" | "own_offline");
+    Ok(ClientSubdomainChangePreview {
+        tunnel_url: state.config.tunnel_url(&check.subdomain),
+        subdomain: check.subdomain,
+        current_subdomain: check.current_subdomain,
+        status,
+        message,
+        available,
+        blockers,
+        share_changes: check
+            .share_changes
+            .into_iter()
+            .map(|change| ClientSubdomainChangeShareView {
+                share_id: change.share_id,
+                share_name: change.share_name,
+                from: change.from,
+                to: change.to,
+            })
+            .collect(),
+        source: check.source.map(|source| ClientSubdomainChangeSourceView {
+            installation_id: source.installation_id,
+            subdomain: source.subdomain,
+            share_count: source.share_count,
+            tenant_count: source.tenant_count,
+        }),
+        changes_left_today: check.changes_left_today,
+    })
+}
+
+/// Fails a prepared change whose source Client reconnected before the commit.
+async fn ensure_source_still_offline(
+    state: &ServerState,
+    plan: &ClientSubdomainTakeoverPlan,
+    target_backend: Option<&str>,
+) -> Result<(), AppError> {
+    let Some(source_installation_id) = plan.source_installation_id.as_deref() else {
+        return Ok(());
+    };
+    if !client_is_live(state, source_installation_id, &plan.adopted_subdomain).await {
+        return Ok(());
+    }
+    let error = AppError::Conflict(
+        "the Client that holds this subdomain came back online; the change was cancelled".into(),
+    );
+    if state
+        .store
+        .fail_client_subdomain_takeover(&plan.id, &error.to_string())
+        .await?
+    {
+        abort_prepared_target(plan, target_backend).await;
+    }
+    Err(error)
+}
+
 pub(crate) async fn execute(
     state: ServerState,
     actor_email: &str,
-    input: ClientSubdomainTakeoverRequest,
-) -> Result<ClientSubdomainTakeoverResponse, AppError> {
-    let (first_action_guard, second_action_guard) = lock_client_market_actions(
-        &state,
-        &input.target_installation_id,
-        &input.source_installation_id,
-    )
-    .await;
+    target_installation_id: &str,
+    input: ClientSubdomainChangeRequest,
+) -> Result<ClientSubdomainChangeResponse, AppError> {
+    let target_installation_id = target_installation_id.trim();
+    let expected_source = input
+        .expected_source_installation_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    if expected_source == Some(target_installation_id) {
+        return Err(AppError::BadRequest(
+            "the Client already uses this subdomain".into(),
+        ));
+    }
+    let (first_action_guard, second_action_guard) =
+        lock_client_market_actions(&state, target_installation_id, expected_source).await;
+
+    if state
+        .proxy
+        .active_client_route_for_installation(target_installation_id)
+        .await
+        .is_none()
+    {
+        return Err(AppError::UnprocessableEntity(
+            "the Client must be online to change its subdomain".into(),
+        ));
+    }
+    if let Some(source) = expected_source {
+        let desired = input.subdomain.trim().to_ascii_lowercase();
+        if client_is_live(&state, source, &desired).await {
+            return Err(AppError::Conflict(
+                "the Client that holds this subdomain is online; only an offline Client's subdomain can be taken"
+                    .into(),
+            ));
+        }
+    }
 
     let activate_at_ms = chrono::Utc::now()
         .timestamp_millis()
         .saturating_add(ACTIVATION_DELAY_MS);
     let plan = state
         .store
-        .begin_client_subdomain_takeover(
+        .begin_client_subdomain_change(
             actor_email,
-            &input.target_installation_id,
-            &input.source_installation_id,
+            target_installation_id,
+            &input.subdomain,
+            expected_source,
             activate_at_ms,
         )
         .await?;
@@ -114,7 +317,7 @@ pub(crate) async fn execute(
     if let Err(control_error) = prepare_server(&plan, &backend).await {
         settle_preparing_failure(&state, &plan, Some(&backend), &control_error.to_string()).await?;
         return Err(AppError::UnprocessableEntity(format!(
-            "target Client takeover prepare failed: {control_error}"
+            "the Client could not prepare the subdomain change: {control_error}"
         )));
     }
     if let Err(error) = state
@@ -122,6 +325,11 @@ pub(crate) async fn execute(
         .mark_client_subdomain_takeover_server_prepared(&plan.id)
         .await
     {
+        spawn_recovery(state.clone());
+        return Err(error);
+    }
+    if let Err(error) = ensure_source_still_offline(&state, &plan, Some(&backend)).await {
+        // A failed write leaves the job prepared; recovery settles it.
         spawn_recovery(state.clone());
         return Err(error);
     }
@@ -135,8 +343,8 @@ pub(crate) async fn execute(
             return Err(error);
         }
     };
-    // The durable Router commit fences B and quiesces both recovery streams. Drop
-    // the guards before billing cleanup, which intentionally takes the same lock.
+    // The durable Router commit fences any source and quiesces both recovery
+    // streams. Drop the guards before billing cleanup, which takes the same lock.
     drop(second_action_guard);
     drop(first_action_guard);
     let finalized =
@@ -159,14 +367,20 @@ pub(crate) async fn execute(
         "completed"
     };
 
-    Ok(ClientSubdomainTakeoverResponse {
+    Ok(ClientSubdomainChangeResponse {
         ok: true,
         takeover_id: plan.id,
         status: status.to_string(),
+        mode: if plan.source_installation_id.is_some() {
+            "adopt_offline"
+        } else {
+            "claim_free"
+        },
         target_installation_id: plan.target_installation_id,
         source_installation_id: plan.source_installation_id,
-        retired_subdomain: plan.target_original_subdomain,
-        adopted_subdomain: plan.adopted_subdomain,
+        previous_subdomain: plan.target_original_subdomain,
+        tunnel_url: state.config.tunnel_url(&plan.adopted_subdomain),
+        subdomain: plan.adopted_subdomain,
         warning: finalized.warning,
     })
 }
@@ -174,26 +388,27 @@ pub(crate) async fn execute(
 async fn lock_client_market_actions(
     state: &ServerState,
     target_installation_id: &str,
-    source_installation_id: &str,
+    source_installation_id: Option<&str>,
 ) -> (
     tokio::sync::OwnedMutexGuard<()>,
     Option<tokio::sync::OwnedMutexGuard<()>>,
 ) {
-    // Stable ordering prevents opposing A/B takeover requests from deadlocking.
     let target = target_installation_id.trim();
-    let source = source_installation_id.trim();
+    let Some(source) = source_installation_id
+        .map(str::trim)
+        .filter(|source| !source.is_empty() && *source != target)
+    else {
+        return (state.client_market_actions.lock(target).await, None);
+    };
+    // Stable ordering prevents opposing A/B changes from deadlocking.
     let (first, second) = if target <= source {
         (target, source)
     } else {
         (source, target)
     };
     let first_guard = state.client_market_actions.lock(first).await;
-    let second_guard = if first == second {
-        None
-    } else {
-        Some(state.client_market_actions.lock(second).await)
-    };
-    (first_guard, second_guard)
+    let second_guard = state.client_market_actions.lock(second).await;
+    (first_guard, Some(second_guard))
 }
 
 pub(crate) async fn authorization(
@@ -502,7 +717,7 @@ async fn reconcile_recovery(
             let (first_action_guard, second_action_guard) = lock_client_market_actions(
                 state,
                 &plan.target_installation_id,
-                &plan.source_installation_id,
+                plan.source_installation_id.as_deref(),
             )
             .await;
             if let Ok(route) = active_target_route(state, &plan).await {
@@ -583,9 +798,10 @@ async fn commit_recovery(
     let (first_action_guard, second_action_guard) = lock_client_market_actions(
         state,
         &plan.target_installation_id,
-        &plan.source_installation_id,
+        plan.source_installation_id.as_deref(),
     )
     .await;
+    ensure_source_still_offline(state, plan, target_backend).await?;
     match state.store.commit_client_subdomain_takeover(&plan.id).await {
         Ok(committed) => {
             drop(second_action_guard);

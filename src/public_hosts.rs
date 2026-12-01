@@ -98,7 +98,10 @@ pub fn claim(
         "INSERT INTO public_hosts (
             label, route_id, kind, subject_id, installation_id, target_lane_id,
             lifecycle, revision, created_at, updated_at
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'active', 1, ?7, ?7)",
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'active',
+                   1 + COALESCE((SELECT MAX(revision) FROM public_host_label_history
+                                 WHERE label = ?1), 0),
+                   ?7, ?7)",
         params![
             label,
             input.route_id,
@@ -126,6 +129,16 @@ pub(crate) fn reconcile_share_claim_in_transaction(
     }
 
     let label = input.label.trim().to_ascii_lowercase();
+    if let Some(existing) = get_by_label(conn, &label)?
+        && existing.lifecycle == PublicHostLifecycle::Tombstoned
+        && !same_claim(&existing, &input)
+        && share_label_belongs_to_live_client(conn, &label, input.installation_id)?
+    {
+        // `slug--client` left behind by an earlier holder of this Client
+        // subdomain. The subdomain is now this installation's, so its Share
+        // labels are too.
+        release_tombstoned_label(conn, &label, "client_subdomain_reused")?;
+    }
     if let Some(existing) = get_by_label(conn, &label)? {
         if !same_claim(&existing, &input) {
             return Err(PublicHostCatalogError::Conflict(format!(
@@ -259,7 +272,7 @@ pub fn replace_claim_in_transaction(
 pub(crate) fn takeover_rebind(
     conn: &Connection,
     input: NewPublicHost<'_>,
-    previous_installation_id: &str,
+    previous_installation_id: Option<&str>,
 ) -> Result<PublicHostRecord, PublicHostCatalogError> {
     validate_claim(&input)?;
     let label = input.label.trim().to_ascii_lowercase();
@@ -283,7 +296,9 @@ pub(crate) fn takeover_rebind(
             PublicHostCatalogError::Corrupt("rebound public host cannot be read back".into())
         });
     }
-    if existing.installation_id.as_deref() != Some(previous_installation_id) {
+    if previous_installation_id.is_none()
+        || existing.installation_id.as_deref() != previous_installation_id
+    {
         return Err(PublicHostCatalogError::Conflict(format!(
             "label {label} is not owned by the takeover source installation"
         )));
@@ -309,6 +324,59 @@ pub(crate) fn takeover_rebind(
     get_by_label(conn, &label)?.ok_or_else(|| {
         PublicHostCatalogError::Corrupt("rebound public host cannot be read back".into())
     })
+}
+
+/// Frees a tombstoned label for reuse: the row moves to
+/// `public_host_label_history` and leaves the catalog. Live labels are never
+/// touched. Returns whether a row was released.
+pub(crate) fn release_tombstoned_label(
+    conn: &Connection,
+    label: &str,
+    reason: &str,
+) -> Result<bool, PublicHostCatalogError> {
+    let label = label.trim().to_ascii_lowercase();
+    let archived = conn.execute(
+        "INSERT INTO public_host_label_history (
+            label, route_id, kind, subject_id, installation_id, target_lane_id,
+            lifecycle, revision, created_at, updated_at, released_at, released_reason
+         )
+         SELECT label, route_id, kind, subject_id, installation_id, target_lane_id,
+                lifecycle, revision, created_at, updated_at, ?2, ?3
+         FROM public_hosts WHERE label = ?1 AND lifecycle = 'tombstoned'",
+        params![label, Utc::now().to_rfc3339(), reason],
+    )?;
+    if archived == 0 {
+        return Ok(false);
+    }
+    let deleted = conn.execute(
+        "DELETE FROM public_hosts WHERE label = ?1 AND lifecycle = 'tombstoned'",
+        params![label],
+    )?;
+    if deleted != 1 {
+        return Err(PublicHostCatalogError::Corrupt(
+            "tombstoned public host could not be released".into(),
+        ));
+    }
+    Ok(true)
+}
+
+/// Whether `label` is a Share label under the Client subdomain that
+/// `installation_id` holds right now.
+fn share_label_belongs_to_live_client(
+    conn: &Connection,
+    label: &str,
+    installation_id: Option<&str>,
+) -> Result<bool, PublicHostCatalogError> {
+    let Some(installation_id) = installation_id else {
+        return Ok(false);
+    };
+    let Ok(parsed) = parse_share_label(label) else {
+        return Ok(false);
+    };
+    Ok(
+        get_live_by_subject(conn, PublicHostKind::Client, installation_id)?
+            .is_some_and(|client| client.label == parsed.client_subdomain),
+    )
 }
 
 pub fn set_lifecycle(
@@ -688,6 +756,66 @@ mod tests {
             PublicHostLifecycle::Active
         );
         assert!(claim(&conn, client_claim(&old)).is_err());
+    }
+
+    #[test]
+    fn released_tombstone_is_archived_and_the_label_can_be_claimed_again() {
+        let conn = database();
+        let label = "alpha-main".to_string();
+        claim(&conn, client_claim(&label)).unwrap();
+        assert!(!release_tombstoned_label(&conn, &label, "test").unwrap());
+        assert!(tombstone_subject(&conn, PublicHostKind::Client, "installation-1").unwrap());
+        assert!(release_tombstoned_label(&conn, &label, "test").unwrap());
+        assert!(get_by_label(&conn, &label).unwrap().is_none());
+        let archived: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM public_host_label_history WHERE label = ?1",
+                params![label],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(archived, 1);
+
+        let next = NewPublicHost {
+            subject_id: "installation-2",
+            route_id: "client:installation-2",
+            installation_id: Some("installation-2"),
+            target_lane_id: "installation-2",
+            ..client_claim(&label)
+        };
+        assert_eq!(claim(&conn, next).unwrap().revision, 1);
+    }
+
+    #[test]
+    fn share_labels_follow_a_reused_client_subdomain() {
+        let conn = database();
+        let label = build_share_label("codexx", "alpha-main").unwrap();
+        claim(&conn, share_claim(&label)).unwrap();
+        assert!(tombstone_subject(&conn, PublicHostKind::Share, "share-1").unwrap());
+        let next_share = NewPublicHost {
+            route_id: "share:share-9",
+            subject_id: "share-9",
+            installation_id: Some("installation-2"),
+            target_lane_id: "installation-2",
+            ..share_claim(&label)
+        };
+        assert!(reconcile_share_claim_in_transaction(&conn, next_share.clone()).is_err());
+
+        claim(
+            &conn,
+            NewPublicHost {
+                label: "alpha-main",
+                route_id: "client:installation-2",
+                kind: PublicHostKind::Client,
+                subject_id: "installation-2",
+                installation_id: Some("installation-2"),
+                target_lane_id: "installation-2",
+            },
+        )
+        .unwrap();
+        let reused = reconcile_share_claim_in_transaction(&conn, next_share).unwrap();
+        assert_eq!(reused.subject_id, "share-9");
+        assert_eq!(reused.lifecycle, PublicHostLifecycle::Active);
     }
 
     #[test]

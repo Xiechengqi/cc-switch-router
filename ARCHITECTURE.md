@@ -464,6 +464,25 @@ Next.js 静态导出(`output: "export"`),`build.rs` 遍历 `frontend/out/` 生�
 
 `src/admin/upgrade_task.rs` 将最近任务及最多 1000 条有序日志原子写入 `data_dir/upgrade/current.json`；broadcast 仅唤醒 SSE，快照和序号负责重放与补发。Operations 在版本卡下方显示固定高度的浅色面板，刷新恢复，结果须手动关闭。准备／下载／校验／哈希可中断，取消接受与进入安装共用同一状态锁；安装和重启不可中断。升级、重启、回滚共用服务操作锁。journal 故障隔离维护操作，不阻塞 Router 启动；替换后失败保留实际安装状态和备份，不自动回滚数据库。旧深色弹窗、断线就解锁和 health HTTP 200 就自动刷新升级页的逻辑已移除。[完整设计、协议和验证范围](docs/router-upgrade-progress-and-cancellation.md)
 
+### Client 远程重启与关闭
+
+首页 Client 卡片「运维」菜单可重启或关闭 tokenswitch-client 进程，记录在 `installation_process_operations`（migration 0144），每个 installation 同时只有一条 `requested`/`accepted` 操作。
+
+- **权限**：重启与升级相同，未出租时为已验证所有者（`POST /v1/installations/:id/restart`），出租期间为租户（`POST /v1/client-market/online/leases/:id/restart`），经签名 ctl `/_ctl/market/restart` 下发。关闭只给已验证所有者和 Router 所有者（`official_provider_email`，写死的平台规则），出租中任何人都不能关闭：Router 见到未释放租约返回 409，Client 端以 `workspace_leased` 拒绝。Router 所有者关闭他人 Client 必须填写原因（≤200 字），并向所有者发 `client_shutdown_by_router_owner` 站内通知。关闭经 `/_ctl/process/shutdown` 下发。
+- **完成判定**：操作行记下创建时的 `last_boot_id`；心跳带来不同 `boot_id`（Client 进程实例 ID）即置为 `cleared`，无已知 boot id 时 120 秒后的心跳即算。重启 15 分钟未回来、请求 120 秒未被确认、已接受的关闭 120 秒后 Client 仍在线，都视为失效：Dashboard 和状态接口立即按失败处理，下一次发起时把行关闭为 `failed`；同一进程在关闭请求 5 分钟后仍在心跳，则心跳直接把关闭行置为 `failed`，免得它屏蔽之后真实的离线告警。
+- **不再拉起**：Client 关闭前写入数据目录的 `shutdown-latch.json`，并 disable systemd 单元或移出 OpenRC runlevel；闩锁存在时任何拉起的进程都只驻留，直到主机上运行 `tokenswitch-client resume`。
+- **通知**：有效重启窗口内或已接受关闭后的离线不发离线通知（事件状态 `suppressed_intentional`，运营信号原因 `intentional_stop`），`presence_state` 仍照常转为离线以保证指标与清理正确；该离线周期恢复时（resume 后）同样不发「已恢复在线」通知，运营信号仍照常 resolve。
+- **可见性**：`DashboardClientView.canRestart`=`canUpgrade`；`canShutdown` 要求未出租、隧道在线、无进行中操作；`processOperation` 只发给可操作该 Client 的查看者。
+
+### Client 修改子域
+
+首页 Client 卡片「运维」→「修改子域」（取代旧的「切换域名」双 Client 接管）。只有已验证所有者、隧道启用且在线的 Client 可以发起；输入框经 `GET /v1/installations/:id/subdomain/preview?subdomain=` 实时判定，提交走 `POST /v1/installations/:id/subdomain`（`expectedSourceInstallationId` 防止判定后持有者变化）。
+
+- **判定顺序**（`src/store/client_subdomain_change.rs`）：语法不合法 → 保留名（`namespace::is_reserved_client_subdomain`：admin、api、dashboard、gateway、market、router、tokenswitch、www 等，及 `retired-`/`system-`/`internal-` 前缀）→ 本 Client 已在用 → 正在另一笔修改中（持有它的 Client 正参与另一笔修改，或已完成但目标 Client 尚未经显式 commit 或授权轮询确认的旧名，最多保留 24 小时）→ 有隧道行：属于本人 active installation 为 `own_*`，否则占用 → 无隧道但仍被 live public host、未释放 Client 租约别名或 Share 标签持有为占用 → 其余（包括只剩 tombstone 的历史名字）为空闲。保留名只对新选的名字生效，已在用的不受影响。复用历史名字时 public host revision 接着历史最大值递增，旧的 Client 网页窗口授权不会复活。
+- **两种模式**（共用 `client_subdomain_takeovers` 两阶段状态机、恢复循环与签名 authorization 端点，migration 0145 加 `mode`）：`claim_free` 只改目标 Client，原名释放后任何人可再申请；`adopt_offline` 接管本人离线 Client 的名字，来源 Client 与旧接管一样被永久隔离、Share 停用、隧道改为 `retired-*`。来源在线、在宽限期内重连或正在重启时不可接管，提交前与提交时各再查一次。
+- **阻断**：目标离线、隧道停用、已有进行中修改、在 Client 市场挂售/出租（来源同样检查）、目标 Share 有在租用户、重启/关闭进行中、新后缀下 Share 标签冲突，以及每 Client 滚动 24 小时最多 5 次非失败修改（`429`）。
+- **名字复用**：tombstone 状态的 public host 在复用前移入 `public_host_label_history`，catalog 中每个 label 只保留一行。
+
 ### Buddy 积分摘要展示（2026-11-07）
 
 Router 使用 `frontend/lib/buddy-quota-summary.ts` 在展示层简写已核对的国内积分包名称、合并签到批次金额，并仅显示仍有余额的最近失效时间。Share descriptor 不含内部 package name 时，仅凭已核对的 `codebuddy_billing_resource_v2` 来源识别名称映射；未知名称不合并。失效时间仅使用 expiresAt，不以周期 resetsAt 替代。期限不完整提示最近已知到期，已过期批次隐藏并提示待刷新；原始批次、余额及期限仍保留在卡片/详情/市场状态行的 title 中。同步协议和服务端额度数据不变。该本地实现不依赖 Server 源码或构建产物；规则与 Server Web 对齐，回归覆盖双产品和三种 App 投影。

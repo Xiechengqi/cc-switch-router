@@ -495,6 +495,14 @@ const MIGRATIONS: &[(i64, &str)] = &[
         include_str!("../schema/0142_retire_c2c.sql"),
     ),
     (143, include_str!("../schema/0143_gemini_ingress.sql")),
+    (
+        144,
+        include_str!("../schema/0144_installation_process_operations.sql"),
+    ),
+    (
+        145,
+        include_str!("../schema/0145_client_subdomain_change.sql"),
+    ),
 ];
 
 pub fn apply(conn: &Connection) -> Result<(), AppError> {

@@ -208,9 +208,24 @@ export type ShareServiceReadiness = {
   additionalBlockerCount: number;
 };
 
+export type DashboardClientProcessOperation = {
+  id: string;
+  kind: "shutdown" | "restart";
+  /** `requested` until the Client confirms, then `accepted` until it is back (restart) or resumed (shutdown). */
+  status: "requested" | "accepted";
+  requestedAt: string;
+  byRole: "client_owner" | "router_owner" | "tenant";
+};
+
 export type DashboardClient = {
   rental?: {state: string; /** Only the seller, tenant and admins see it. */ tenantEmail?: string | null; selfRental: boolean; exclusiveManagement: boolean; migrationRequired?: boolean; controlId?: string; alias?: string};
   canUpgrade?: boolean;
+  /** Same rule as `canUpgrade`: the owner while not rented, the tenant while rented. */
+  canRestart?: boolean;
+  /** The verified owner or the Router owner, while the Client is online and not rented. */
+  canShutdown?: boolean;
+  /** An open restart or shutdown; only viewers who may act on the Client see it. */
+  processOperation?: DashboardClientProcessOperation;
   chatAvailable?: boolean;
   logCollectionEnabled?: boolean;
   /** The owner while not rented, the tenant while rented. */
@@ -325,20 +340,61 @@ export type ServerLogEventsResponse = {
   serverTimeMs: number;
 };
 
-export type ClientSubdomainTakeoverRequest = {
-  targetInstallationId: string;
-  sourceInstallationId: string;
+export type ClientSubdomainChangeRequest = {
+  subdomain: string;
+  /** Set when the name belongs to one of the user's offline Clients; the Router
+   * refuses the change if the name's holder is no longer that Client. */
+  expectedSourceInstallationId?: string;
 };
 
-export type ClientSubdomainTakeoverResponse = {
+export type ClientSubdomainChangeResponse = {
   ok: boolean;
   takeoverId: string;
   status: "completed" | "activation_pending" | "recovery_pending";
+  mode: "claim_free" | "adopt_offline";
   targetInstallationId: string;
-  sourceInstallationId: string;
-  retiredSubdomain: string;
-  adoptedSubdomain: string;
+  sourceInstallationId?: string;
+  previousSubdomain: string;
+  subdomain: string;
+  tunnelUrl: string;
   warning?: string;
+};
+
+export type ClientSubdomainChangeStatus =
+  | "invalid"
+  | "reserved"
+  | "same"
+  | "busy"
+  | "taken"
+  | "free"
+  | "own_offline"
+  | "own_online"
+  | "own_restarting";
+
+export type ClientSubdomainChangeBlocker =
+  | "target_offline"
+  | "tunnel_disabled"
+  | "change_in_progress"
+  | "client_market"
+  | "source_client_market"
+  | "share_tenants"
+  | "process_operation"
+  | "rate_limited"
+  | "share_label_conflict";
+
+export type ClientSubdomainChangePreview = {
+  subdomain: string;
+  currentSubdomain: string;
+  status: ClientSubdomainChangeStatus;
+  /** Why an `invalid` name is invalid (Router wording). */
+  message?: string;
+  available: boolean;
+  blockers: ClientSubdomainChangeBlocker[];
+  shareChanges: { shareId: string; shareName: string; from: string; to: string }[];
+  /** The offline Client that holds the name, for `own_*` statuses. */
+  source?: { installationId: string; subdomain: string; shareCount: number; tenantCount: number };
+  changesLeftToday: number;
+  tunnelUrl: string;
 };
 
 export type ShareTokenPeriod =

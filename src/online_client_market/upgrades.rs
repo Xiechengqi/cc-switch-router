@@ -166,3 +166,54 @@ fn valid_task(lease: &str, task: &str) -> bool {
     task.strip_prefix(&format!("lease-{lease}-"))
         .is_some_and(|id| id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()))
 }
+
+/// The tenant of an exclusively managed lease restarts the Client, the same
+/// people who may upgrade it.
+pub(super) async fn restart(
+    State(s): State<ServerState>,
+    Path(lease): Path<String>,
+    headers: HeaderMap,
+) -> Reply {
+    let buyer = actor(&s, &headers).await?;
+    let id = {
+        let c = s.store.conn.lock().await;
+        installation(&c, &lease, &buyer)?
+    };
+    let operation = start_process_restart(
+        &s,
+        &id,
+        &buyer.email,
+        crate::store::process_operations::ProcessActorRole::Tenant,
+        Some(&lease),
+        json!({"leaseId": lease, "tenantEmail": buyer.email, "buyerId": buyer.user_id}),
+    )
+    .await?;
+    Ok(Json(json!({"ok": true, "operationId": operation})))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct RestartStatus {
+    operation_id: String,
+}
+pub(super) async fn restart_status(
+    State(s): State<ServerState>,
+    Path(lease): Path<String>,
+    headers: HeaderMap,
+    Query(query): Query<RestartStatus>,
+) -> Result<Json<crate::store::process_operations::ProcessOperationStatus>, AppError> {
+    let buyer = actor(&s, &headers).await?;
+    let id = {
+        let c = s.store.conn.lock().await;
+        installation(&c, &lease, &buyer)?
+    };
+    Ok(Json(
+        process_restart_status(
+            &s,
+            &id,
+            &query.operation_id,
+            json!({"leaseId": lease, "tenantEmail": buyer.email, "buyerId": buyer.user_id}),
+        )
+        .await?,
+    ))
+}

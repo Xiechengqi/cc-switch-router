@@ -207,7 +207,24 @@ impl std::fmt::Display for CtlError {
     }
 }
 
+/// Market control paths report a non-success status as `Malformed` with this
+/// prefix; `CtlError::http_status` reads it back.
+const MARKET_HTTP_STATUS_PREFIX: &str = "Client returned HTTP ";
+
 impl CtlError {
+    /// The Client's HTTP status, for `Rejected` replies and for the market
+    /// control paths, which carry it in a `Malformed` message.
+    pub fn http_status(&self) -> Option<u16> {
+        match self {
+            Self::Rejected { status, .. } => Some(*status),
+            Self::Malformed(message) => message
+                .strip_prefix(MARKET_HTTP_STATUS_PREFIX)?
+                .parse()
+                .ok(),
+            _ => None,
+        }
+    }
+
     /// True when the failure is a transport problem (offline/timeout) and the
     /// caller should fall back to the async pending-edit path rather than
     /// failing the dashboard request.
@@ -460,7 +477,7 @@ pub(crate) async fn post_control_with_timeout<T: serde::de::DeserializeOwned>(
     if path.starts_with("/_ctl/market/") {
         if !status.is_success() {
             return Err(CtlError::Malformed(format!(
-                "Client returned HTTP {}",
+                "{MARKET_HTTP_STATUS_PREFIX}{}",
                 status.as_u16()
             )));
         }

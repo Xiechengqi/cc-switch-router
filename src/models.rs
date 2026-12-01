@@ -4274,6 +4274,19 @@ pub struct DashboardClientRental {
     pub alias: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DashboardClientProcessOperation {
+    pub id: String,
+    /// `shutdown` or `restart`.
+    pub kind: String,
+    /// `requested` or `accepted`.
+    pub status: String,
+    pub requested_at: String,
+    /// `client_owner`, `router_owner` or `tenant`.
+    pub by_role: String,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DashboardClientView {
@@ -4285,6 +4298,17 @@ pub struct DashboardClientView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rental: Option<DashboardClientRental>,
     pub can_upgrade: bool,
+    /// Same rule as `can_upgrade`: restart goes to whoever may upgrade.
+    #[serde(default)]
+    pub can_restart: bool,
+    /// The verified owner, or the Router owner, while the Client is online and
+    /// not rented. Nobody can shut down a rented Client.
+    #[serde(default)]
+    pub can_shutdown: bool,
+    /// An open restart or shutdown, shown only to the viewers who may act on
+    /// the Client.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process_operation: Option<DashboardClientProcessOperation>,
     /// The viewer may open the Client console: its owner while it is not
     /// rented, its tenant (who holds the lease's control id) while it is.
     #[serde(default)]

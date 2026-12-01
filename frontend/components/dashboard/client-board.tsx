@@ -11,6 +11,7 @@ import { ShareModelHealthHeatmap } from "@/components/dashboard/share-model-heal
 import { ShareCard } from "@/components/dashboard/share-card";
 import { ClientShareRecoveryCards, useClientShareRecoveryCount } from "./client-share-market";
 import { ClientOpsMenu } from "@/components/dashboard/client-ops-menu";
+import { ClientProcessBadge } from "@/components/dashboard/client-process-ops";
 import { ClientRemovalSchedule, clientOperationalSummary, OperationalDiagnosis, operationalReasonLabel, operationalStateLabel, shareIsEnabled, shareOperationalSummary, summarizeShareAvailability, useStableOperationalRanks } from "@/components/dashboard/operational-status";
 import { useDashboardFocus } from "@/components/dashboard/dashboard-focus";
 import { useDashboardViewState } from "@/components/dashboard/dashboard-view-state";
@@ -51,7 +52,7 @@ import { clientMarketMineHref, clientMarketTenantHref, gatewayAddRouteHref } fro
 import { getShareMarketCatalog } from "@/lib/api";
 import { listingIdleCount } from "@/components/dashboard/share-market/market-utils";
 import { SubdomainCopyButton } from "@/components/dashboard/subdomain-copy-button";
-import { ClientSubdomainTakeoverDialog } from "@/components/dashboard/client-subdomain-takeover-dialog";
+import { ClientSubdomainChangeDialog } from "@/components/dashboard/client-subdomain-change-dialog";
 import { ClientLogsDialog } from "@/components/dashboard/client-logs-dialog";
 import { useModelRoutingController } from "@/components/dashboard/model-hub-panel";
 import {
@@ -296,7 +297,7 @@ function ClientCard({
   onAddModelRoute,
   expanded,
   onToggleExpanded,
-  onOpenTakeover,
+  onOpenSubdomainChange,
   onOpenLogs,
 }: {
   client: DashboardClient;
@@ -311,7 +312,7 @@ function ClientCard({
   onAddModelRoute?: (shareId: string) => void;
   expanded: boolean;
   onToggleExpanded?: () => void;
-  onOpenTakeover?: () => void;
+  onOpenSubdomainChange?: () => void;
   onOpenLogs?: () => void;
 }) {
   const { locale, t } = useLocaleText();
@@ -401,6 +402,7 @@ function ClientCard({
                   {operationalReasonLabel(summary.primaryReason, t)}
                 </span>
               ) : null}
+              <ClientProcessBadge operation={client.processOperation} />
               {showRemoval ? (
                 <ClientRemovalSchedule removalAt={client.removalAt} className="select-text text-[11px]" />
               ) : null}
@@ -416,7 +418,7 @@ function ClientCard({
             <div className="flex min-w-0 flex-wrap items-center gap-2 pl-4">
               {/* Console, terminal, upgrade and subdomain switch: only for the
                   owner (not while rented out) and the tenant. Logs and chat stay public. */}
-              <ClientOpsMenu key={client.rental?.controlId || client.installation.id} client={client} onOpenTakeover={onOpenTakeover} />
+              <ClientOpsMenu key={client.rental?.controlId || client.installation.id} client={client} onOpenSubdomainChange={onOpenSubdomainChange} />
               {client.logCollectionEnabled && onOpenLogs ? <ClientLogsButton onOpen={onOpenLogs} /> : null}
               <ClientChatButton client={client} />
               {session?.authenticated &&
@@ -587,7 +589,7 @@ export function ClientBoard({
   const [selectedShareId, setSelectedShareId] = React.useState("");
   const [editingShare, setEditingShare] = React.useState<ShareView | null>(null);
   const [connectShare, setConnectShare] = React.useState<ShareView | null>(null);
-  const [takeoverTargetId, setTakeoverTargetId] = React.useState("");
+  const [subdomainChangeTargetId, setSubdomainChangeTargetId] = React.useState("");
   const [logClientId, setLogClientId] = React.useState("");
   const [filtersOpen, setFiltersOpen] = React.useState(false);
   const [installOpen, setInstallOpen] = React.useState(false);
@@ -682,17 +684,24 @@ export function ClientBoard({
     (client: DashboardClient) => Boolean(client.logCollectionEnabled),
     [],
   );
-  const takeoverSourcesFor = React.useCallback(
+  // The board offers "change subdomain" on the user's own online Clients; the
+  // Router re-checks ownership, liveness and every blocker on submit.
+  const canChangeSubdomain = React.useCallback(
     (target: DashboardClient) => {
-      if (!sessionEmail || target.clientTunnel?.routeState !== "active" || !target.clientTunnel.enabled) return [];
-      const targetOwner = normalizeEmail(target.clientTunnel.ownerEmail || target.installation.ownerEmail);
-      if (targetOwner !== sessionEmail) return [];
-      return clients.filter((candidate) => {
-        if (candidate.installation.id === target.installation.id || !candidate.clientTunnel?.subdomain) return false;
-        const owner = normalizeEmail(candidate.clientTunnel.ownerEmail || candidate.installation.ownerEmail);
-        return owner === sessionEmail;
-      });
+      if (!sessionEmail || target.clientTunnel?.routeState !== "active" || !target.clientTunnel.enabled) return false;
+      return normalizeEmail(target.clientTunnel.ownerEmail || target.installation.ownerEmail) === sessionEmail;
     },
+    [sessionEmail],
+  );
+  // The user's offline Clients whose names can be adopted, offered as shortcuts.
+  const offlineOwnClients = React.useMemo(
+    () =>
+      sessionEmail
+        ? clients.filter((candidate) => {
+            if (!candidate.clientTunnel?.subdomain || candidate.clientTunnel.routeState !== "offline") return false;
+            return normalizeEmail(candidate.clientTunnel.ownerEmail || candidate.installation.ownerEmail) === sessionEmail;
+          })
+        : [],
     [clients, sessionEmail],
   );
   const linkedShareIds = React.useMemo(() => {
@@ -935,12 +944,15 @@ export function ClientBoard({
   }, [clientById, focus.drawerTarget, shareById]);
 
   const selectedClient = selectedClientId ? clientById.get(selectedClientId) || null : null;
-  const takeoverTarget = takeoverTargetId ? clientById.get(takeoverTargetId) || null : null;
+  const subdomainChangeTarget = subdomainChangeTargetId ? clientById.get(subdomainChangeTargetId) || null : null;
   const logClientCandidate = logClientId ? clientById.get(logClientId) || null : null;
   const logClient = logClientCandidate && canViewClientLogs(logClientCandidate) ? logClientCandidate : null;
-  const takeoverSources = React.useMemo(
-    () => (takeoverTarget ? takeoverSourcesFor(takeoverTarget) : []),
-    [takeoverSourcesFor, takeoverTarget],
+  const subdomainChangeSources = React.useMemo(
+    () =>
+      subdomainChangeTarget
+        ? offlineOwnClients.filter((client) => client.installation.id !== subdomainChangeTarget.installation.id)
+        : [],
+    [offlineOwnClients, subdomainChangeTarget],
   );
   const selectedShare = selectedShareId ? shareById.get(selectedShareId) || null : null;
   const editingShareId = editingShare?.shareId || "";
@@ -1201,9 +1213,9 @@ export function ClientBoard({
               onConnectShare={openConnectShare}
               expanded={hasSearchTerm || expandedClientIdSet.has(client.installation.id)}
               onToggleExpanded={hasSearchTerm ? undefined : () => toggleClientExpanded(client.installation.id)}
-              onOpenTakeover={
-                takeoverSourcesFor(client).length
-                  ? () => setTakeoverTargetId(client.installation.id)
+              onOpenSubdomainChange={
+                canChangeSubdomain(client)
+                  ? () => setSubdomainChangeTargetId(client.installation.id)
                   : undefined
               }
               onOpenLogs={
@@ -1417,13 +1429,13 @@ export function ClientBoard({
         open={!!currentConnectShare}
         onOpenChange={closeConnectDialog}
       />
-      <ClientSubdomainTakeoverDialog
-        target={takeoverTarget}
-        sources={takeoverSources}
-        open={!!takeoverTarget}
-        onOpenChange={(open) => !open && setTakeoverTargetId("")}
+      <ClientSubdomainChangeDialog
+        target={subdomainChangeTarget}
+        offlineClients={subdomainChangeSources}
+        open={!!subdomainChangeTarget}
+        onOpenChange={(open) => !open && setSubdomainChangeTargetId("")}
         onCompleted={async () => {
-          setTakeoverTargetId("");
+          setSubdomainChangeTargetId("");
           await onChanged?.();
         }}
       />

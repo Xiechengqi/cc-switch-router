@@ -13,6 +13,7 @@ export const notificationCenterMessagesEn = {
   "notificationCenter.kind.client_offline": "Client is offline",
   "notificationCenter.kind.client_recovered": "Client is back online",
   "notificationCenter.kind.client_removed": "Client monitoring ended",
+  "notificationCenter.kind.client_shutdown_by_router_owner": "Client shut down by the Router owner",
   "notificationCenter.resolvedBadge": "Recovered",
   "clientMarket.currentRental.title": "Current rental",
 } as const;
@@ -32,6 +33,7 @@ export const notificationCenterMessagesZh: Record<keyof typeof notificationCente
   "notificationCenter.kind.client_offline": "Client 已离线",
   "notificationCenter.kind.client_recovered": "Client 已恢复在线",
   "notificationCenter.kind.client_removed": "Client 监控已结束",
+  "notificationCenter.kind.client_shutdown_by_router_owner": "Client 已被 Router 所有者关闭",
   "notificationCenter.resolvedBadge": "已恢复",
   "clientMarket.currentRental.title": "当前租用",
 };

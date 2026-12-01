@@ -670,6 +670,18 @@ Clients 页的控制台和 Web Terminal 使用同一个窗口管理器和停靠�
 | D-09a | Client 在线，升级状态查询超时或失败 | 观察按钮并点「重试升级」 | 自动查询继续；按钮可操作，确认后重发请求；Client 原任务仍运行时继续跟踪同一 taskId，不重复启动 |
 | D-09b | 承 D-09a | 确认重试时让旧查询返回 | 旧查询结果不覆盖新请求；请求发送期间按钮及确认项锁定，连续确认只发送一次请求 |
 | D-09c | 状态不可达，Client 已切到不同有效 commit 且隧道在线 | 等 Dashboard 刷新 | 静默清除旧状态并恢复普通「升级」；相同 commit、无效 commit、离线、已确认进行中或熔断状态不据此解除 |
+| D-09d | 未出租 Client 的所有者、出租中 Client 的租户 | 打开卡片「运维」，点「重启」并确认 | 确认框说明已下载的升级会随重启生效；菜单项显示「重启中」，卡片显示「重启中 · 由所有者/租户」；Client 以新进程心跳后 toast 成功并恢复。期间不触发离线通知 |
+| D-09e | 承 D-09d，重启中刷新页面或换标签打开 | 观察菜单与卡片 | 从卡片的 `processOperation` 恢复「重启中」并继续查询，完成后只提示一次 |
+| D-09f | Client 15 分钟内未以新进程回来 | 观察 | 菜单显示「重试重启」及原因，卡片状态消失，可再次重启或关闭 |
+| D-09g | 未出租 Client 的已验证所有者 | 「运维」→ 分隔线后的「关闭」 | 危险确认框列出 Share 下线、不会被自动拉起和 `tokenswitch-client resume`；原因可选；确认后 Client 退出，卡片显示「已关闭 · 由所有者」，不发离线通知 |
+| D-09h | Router 所有者查看他人未出租的在线 Client | 打开「运维」 | 只有「关闭」；确认框要求填写原因并输入 subdomain；关闭后 Client 所有者收到「Client 已被 Router 所有者关闭」通知 |
+| D-09i | 出租中的 Client；离线 Client；关闭已在进行 | 分别以所有者、Router 所有者查看 | 不出现「关闭」；直接调用接口返回 409，出租中的 Client 由 Client 端以 `workspace_leased` 拒绝 |
+| D-09j | 承 D-09g，在主机运行 `tokenswitch-client resume` | 等 Dashboard 刷新 | Client 重新上线，「已关闭」状态消失，所有者收到恢复通知 |
+| D-09k | 未出租、在线 Client 的已验证所有者 | 「运维」→「修改子域」，输入空闲名字（含曾被他人用过、现已无人使用的名字） | 300ms 后显示「空闲」与新地址、Share 地址 from→to 与释放旧名提示；按钮为白色主按钮；确认后 toast 成功，卡片改用新子域 |
+| D-09l | 承 D-09k | 依次输入保留名（如 gateway、retired-xx）、他人在用名字、本 Client 当前名字、不合法名字 | 分别显示「保留名」「已被占用」「已经在使用」「不是有效的子域」及原因；提交按钮禁用 |
+| D-09m | 所有者另有离线 Client | 点「你的离线 Client」中的名字 | 芯片选中为浅蓝；显示红色永久隔离警告与来源 Share 数；须输入该子域才可「永久接管」；完成后来源 Client 显示为 retired |
+| D-09n | 承 D-09m，来源 Client 在线或正在重启 | 输入其名字 | 显示「请先让它下线」或「正在重启」；提交按钮禁用；判定后来源才上线时，提交返回冲突 |
+| D-09o | 目标 Share 有在租用户、Client 在市场挂售、重启进行中、今天已改 5 次 | 打开对话框并输入空闲名字 | 黄色阻断列表给出对应原因；按钮禁用；页脚显示今天剩余次数 |
 | D-10 | 上架或下架等待 Client 确认 | 在「我的挂售」展开该设备，重试待处理的操作 | 可查看操作状态并重试同一指令，收到对应回执后才切换最终状态 |
 
 ---
@@ -735,6 +747,7 @@ Clients 页的控制台和 Web Terminal 使用同一个窗口管理器和停靠�
 | `dashboard/account-billing-page.tsx` | MB-01~MB-17 |
 | `dashboard/operation-verification.tsx` | S-24, D-06, D-07 |
 | `dashboard/client-upgrade-button.tsx` | C-21, D-08, D-08a~D-08d, D-09 |
+| `dashboard/client-subdomain-change-dialog.tsx` | D-09k~D-09o |
 | `share/share-page.tsx` | S-40~S-46 |
 | `settings/settings-page.tsx` | X-01~X-08, X-05a, X-07a~X-07f, X-25~X-28 |
 | `settings/version-panel.tsx` | X-09~X-13, X-29, X-30 |
@@ -778,6 +791,8 @@ Clients 页的控制台和 Web Terminal 使用同一个窗口管理器和停靠�
 | 账户收款资料 | `getAccountPaymentProfile`、`updateAccountPaymentProfile` | AC-03~AC-16, MB-03, MB-17 |
 | Dashboard | `getDashboard`、`getMapDisplay` | C-01, C-22 |
 | Installations 升级 | `upgradeClientInstallation`、`getClientInstallationUpgradeStatus` | C-21, D-08, D-08a~D-08d, D-09 |
+| Installations 重启/关闭 | `restartClientInstallation`、`getClientRestartStatus`、`shutdownClientInstallation` | D-09d~D-09j |
+| Installations 修改子域 | `previewClientSubdomainChange`、`changeClientSubdomain` | D-09k~D-09o |
 | 用户 API Token | `getUserApiToken`、`resetUserApiToken` | A-10, A-11 |
 | 用户模型路由 | `getUserModelRouting`、`replaceUserModelRouting` | MH-01~MH-20 |
 | 用户通知渠道 | `getMyNotificationSettings`、`updateMyNotificationSettings`、`bindMyBark`、`unbindMyBark` | X-40~X-43 |
