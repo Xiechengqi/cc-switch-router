@@ -6720,7 +6720,9 @@ mod tests {
             .is_err()
         );
         assert!(conn.execute("INSERT INTO market_journal_postings(id,journal_id,account_kind,subject_id,asset_code,signed_units,created_at) VALUES('late',?1,'voucher_outstanding','card','USD',1,'later')",params![journal.id]).is_err());
-        assert_eq!(conn.query_row("SELECT cutover+issuing+trading+exporting+(SELECT COUNT(*) FROM market_voucher_cards) FROM market_voucher_policy",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+        // Migration 142 completes the cutover when C2C retires; new voucher
+        // business still starts switched off and empty.
+        assert_eq!(conn.query_row("SELECT cutover*10+issuing+trading+exporting+(SELECT COUNT(*) FROM market_voucher_cards) FROM market_voucher_policy",[],|r|r.get::<_,i64>(0)).unwrap(),10);
     }
 
     #[test]
