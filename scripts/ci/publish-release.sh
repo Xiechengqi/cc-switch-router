@@ -6,7 +6,8 @@ set -euo pipefail
 : "${ROUTER_RELEASE_VERSION:?missing version}"
 [[ $GITHUB_REPOSITORY =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]
 [[ $GITHUB_SHA =~ ^[0-9a-f]{40}$ ]]
-test -s release-files/tokenswitch-router-linux-amd64
+asset=tokenswitch-router-linux-amd64
+test -s "release-files/$asset"
 
 # Publication has its own non-cancelling concurrency group. Check freshness
 # inside that group, not before waiting for it. API/network failures fail closed.
@@ -30,7 +31,7 @@ if ! gh release view latest --repo "$GITHUB_REPOSITORY" >/dev/null; then
 fi
 # GitHub's --clobber replaces a same-named asset non-atomically. Keep the release
 # itself in place; a failed upload must fail CI and must not claim new metadata.
-gh release upload latest release-files/tokenswitch-router-linux-amd64 --repo "$GITHUB_REPOSITORY" --clobber
+gh release upload latest "release-files/$asset" --repo "$GITHUB_REPOSITORY" --clobber
 gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/latest" \
   -f "sha=$GITHUB_SHA" -F force=true --silent
 
@@ -52,3 +53,12 @@ for ((attempt = 1; attempt <= max_attempts; attempt++)); do
   echo "Retrying release edit in ${delay}s (attempt $((attempt + 1))/$max_attempts)." >&2
   sleep "$delay"
 done
+
+# --clobber only replaces an asset with the same name, so a renamed or retired
+# asset would stay downloadable from latest forever. Once the new build is
+# published, remove every asset this build did not upload.
+release_assets=$(gh release view latest --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+while IFS= read -r stale; do
+  [[ -z $stale || $stale == "$asset" ]] && continue
+  gh release delete-asset latest "$stale" --repo "$GITHUB_REPOSITORY" --yes
+done <<<"$release_assets"

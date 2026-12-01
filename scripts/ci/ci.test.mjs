@@ -211,7 +211,9 @@ const args = process.argv.slice(2);
 const [command, action] = args;
 fs.appendFileSync(process.env.TEST_CALLS, JSON.stringify(args) + "\\n");
 if (process.env.TEST_UPLOAD_FAIL && command === "release" && action === "upload") process.exit(9);
-if (process.env.TEST_NEW && ((command === "api" && action.endsWith("/git/ref/tags/latest")) || (command === "release" && action === "view"))) process.exit(1);
+const listsAssets = command === "release" && action === "view" && args.includes("--json");
+if (process.env.TEST_NEW && ((command === "api" && action.endsWith("/git/ref/tags/latest")) || (command === "release" && action === "view" && !listsAssets))) process.exit(1);
+if (listsAssets) console.log(process.env.TEST_ASSETS);
 if (command === "release" && action === "edit") {
   const [status, ...remaining] = fs.readFileSync("edit-errors", "utf8").split("\\n");
   if (status) {
@@ -222,7 +224,7 @@ if (command === "release" && action === "edit") {
 }
 `, { mode: 0o755 });
   const result = spawnSync("bash", [join(root, "scripts/ci/publish-release.sh")], {
-    cwd: directory, encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GITHUB_REPOSITORY: "owner/router", GITHUB_SHA: sha, ROUTER_RELEASE_VERSION: "0.1.0", TEST_REMOTE_SHA: options.stale ? "a".repeat(40) : sha, TEST_CALLS: log, TEST_NEW: options.new ? "1" : "", TEST_GIT_FAIL: options.gitFail ? "1" : "", TEST_UPLOAD_FAIL: options.uploadFail ? "1" : "" },
+    cwd: directory, encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GITHUB_REPOSITORY: "owner/router", GITHUB_SHA: sha, ROUTER_RELEASE_VERSION: "0.1.0", TEST_REMOTE_SHA: options.stale ? "a".repeat(40) : sha, TEST_CALLS: log, TEST_NEW: options.new ? "1" : "", TEST_GIT_FAIL: options.gitFail ? "1" : "", TEST_UPLOAD_FAIL: options.uploadFail ? "1" : "", TEST_ASSETS: (options.assets ?? ["tokenswitch-router-linux-amd64"]).join("\n") },
   });
   let calls = [];
   try { calls = readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line)); } catch (error) { if (error.code !== "ENOENT") throw error; }
@@ -255,7 +257,24 @@ test("publication updates latest in place and fails if the asset upload fails", 
   for (const fresh of [false, true]) {
     const failed = publication(t, { new: fresh, uploadFail: true });
     assert.equal(failed.result.status, 9);
-    assert.ok(failed.calls.every(args => !args.includes("PATCH") && !(args[0] === "release" && args[1] === "edit")));
+    assert.ok(failed.calls.every(args => !args.includes("PATCH") && !(args[0] === "release" && args[1] === "edit") && args[1] !== "delete-asset"));
+  }
+});
+
+test("publication removes only the assets the current build did not upload", t => {
+  const current = publication(t);
+  assert.equal(current.result.status, 0, current.result.stderr);
+  assert.ok(current.calls.every(args => args[1] !== "delete-asset"));
+  for (const fresh of [false, true]) {
+    const { result, calls } = publication(t, { new: fresh, assets: ["legacy-router-linux-amd64", "tokenswitch-router-linux-amd64", "notes.txt"] });
+    assert.equal(result.status, 0, result.stderr);
+    const deletions = calls.filter(args => args[0] === "release" && args[1] === "delete-asset");
+    assert.deepEqual(deletions.map(args => args[3]), ["legacy-router-linux-amd64", "notes.txt"]);
+    assert.ok(deletions.every(args => args[2] === "latest" && args.includes("--yes")));
+    const firstDeletion = calls.findIndex(args => args[1] === "delete-asset");
+    const lastEdit = calls.findLastIndex(([command, action]) => command === "release" && action === "edit");
+    assert.ok(lastEdit !== -1 && firstDeletion > lastEdit);
+    assert.ok(calls.every(args => !(args[0] === "release" && args[1] === "delete")));
   }
 });
 
@@ -272,6 +291,9 @@ test("publication retries only the metadata edit on transient GitHub errors", t 
     assert.equal(calls.filter(args => args.includes("PATCH")).length, 1);
     const firstEdit = calls.findIndex(([command, action]) => command === "release" && action === "edit");
     assert.notEqual(firstEdit, -1);
-    assert.deepEqual(calls.slice(firstEdit), Array(attempts).fill(calls[firstEdit]));
+    assert.deepEqual(calls.slice(firstEdit, firstEdit + attempts), Array(attempts).fill(calls[firstEdit]));
+    // After the edits come only the asset listing (on success) and no deletion of current assets.
+    assert.ok(calls.slice(firstEdit + attempts).every(([command, action]) => command === "release" && action === "view"));
+    assert.equal(calls.slice(firstEdit + attempts).length, status === 0 ? 1 : 0);
   }
 });
