@@ -1722,6 +1722,12 @@ mod inventory_tests {
             lease_host_label(&conn, "physical").unwrap().as_deref(),
             Some("figode")
         );
+        // A listed Client's route is locked; only an unlisted one can turn its tunnel off.
+        conn.execute(
+            "UPDATE online_client_listings SET state='unlisted' WHERE installation_id='physical'",
+            [],
+        )
+        .unwrap();
         conn.execute(
             "UPDATE installation_client_tunnels SET enabled=0 WHERE installation_id='physical'",
             [],

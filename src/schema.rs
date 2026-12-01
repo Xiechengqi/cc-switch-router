@@ -1180,6 +1180,8 @@ mod tests {
     const CURRENT_SCHEMA_TABLE_COUNT: i64 = 320;
     /// Voucher-owned trust tables migration 142 creates when it retires C2C.
     const C2C_RETIREMENT_TABLES: i64 = 3;
+    /// Tables later migrations add on top of the retirement (144 and 145).
+    const TABLES_ADDED_AFTER_C2C_RETIREMENT: i64 = 2;
 
     /// The C2C reservation evidence view still proves the order's hold.
     fn c2c_reservation_preserved(conn: &Connection, order_id: &str) -> bool {
@@ -2599,7 +2601,7 @@ mod tests {
             0
         );
         assert_eq!(conn.query_row("SELECT COUNT(*) FROM pragma_table_info('market_c2c_policy') WHERE name='acceptance_minutes'",[],|r|r.get::<_,i64>(0)).unwrap(),0);
-        assert_eq!(conn.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",[],|r|r.get::<_,i64>(0)).unwrap(),CURRENT_SCHEMA_TABLE_COUNT - C2C_RETIREMENT_TABLES);
+        assert_eq!(conn.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",[],|r|r.get::<_,i64>(0)).unwrap(),CURRENT_SCHEMA_TABLE_COUNT - C2C_RETIREMENT_TABLES - TABLES_ADDED_AFTER_C2C_RETIREMENT);
         for id in [
             "awaiting_seller",
             "awaiting_payment",
