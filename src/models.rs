@@ -3483,6 +3483,8 @@ impl Default for ShareUpstreamProvider {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ShareAppProvider {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gemini_ingress: Option<crate::gemini_ingress::GeminiIngress>,
     pub id: String,
     pub name: String,
     pub app: String,
@@ -3539,6 +3541,7 @@ pub struct ShareAppProvider {
 impl Default for ShareAppProvider {
     fn default() -> Self {
         Self {
+            gemini_ingress: None,
             id: String::new(),
             name: String::new(),
             app: String::new(),

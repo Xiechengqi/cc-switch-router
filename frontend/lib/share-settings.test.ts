@@ -11,7 +11,8 @@ import {
   ordinaryShareUserGrant,
   routerShareMarketManagedEmails,
 } from "./share-settings";
-import type { ShareUserGrant, ShareView } from "./types";
+import { shareEnabledApps, shareProviderSupportedApps } from "./share-app";
+import type { ShareAppProvider, ShareUserGrant, ShareView } from "./types";
 
 function grant(
   email: string,
@@ -171,4 +172,27 @@ test("independent Share page sends explicit calibration separately from policy e
   assert.deepEqual(buildShareSettingsPatch(draft, share), {
     userUsageEdits: { "a@example.com": { action: "clear", expectedGrantRevision: 2 } },
   });
+});
+
+test("Gemini requires a signed binding to connect and a signed candidate to edit", () => {
+  const provider: ShareAppProvider = {
+    app: "gemini", id: "custom", name: "Custom", isCurrent: true, enabled: true,
+    providerType: "codex", supportedApps: ["gemini"],
+    geminiIngress: {profileId: "gemini.custom_http", driverId: "http.openai_responses"},
+  };
+  const share: ShareView = {
+    ...shareView({}),
+    appType: "codex", bindings: {codex: "custom", gemini: "custom"},
+    support: {claude: false, codex: true, gemini: true},
+    appProviders: {codex: [{id: "custom", name: "Custom", app: "codex", supportedApps: ["codex", "gemini"]}], gemini: [provider]},
+  };
+  assert.deepEqual(shareEnabledApps(share), ["codex", "gemini"]);
+  for (const invalid of [{...provider, geminiIngress: undefined}, {...provider, id: "stale"}]) {
+    const stale = {...share, appProviders: {...share.appProviders, gemini: [invalid]}};
+    assert.deepEqual(shareEnabledApps(stale), ["codex"]);
+    assert.deepEqual(shareProviderSupportedApps(stale), ["codex"]);
+  }
+  const configurable = {...share, bindings: {codex: "custom"}, appProviders: {...share.appProviders, gemini: [{...provider, isCurrent: false, enabled: false}]}};
+  assert.deepEqual(shareEnabledApps(configurable), ["codex"]);
+  assert.deepEqual(shareProviderSupportedApps(configurable), ["codex", "gemini"]);
 });

@@ -2181,7 +2181,8 @@ async fn gateway_proxy_handler_inner(
         request_source: "gateway".into(),
     };
     let simple_response = |status: StatusCode, reason: &str| error_capture.simple(status, reason);
-    let Some(request_app) = infer_share_request_app(&path_and_query) else {
+    let Some(request_app) = infer_share_request_app_with_headers(&path_and_query, &parts.headers)
+    else {
         return simple_response(StatusCode::BAD_REQUEST, "unsupported-share-api-path");
     };
 
@@ -2208,6 +2209,22 @@ async fn gateway_proxy_handler_inner(
         return simple_response(StatusCode::FORBIDDEN, "share-not-authorized-for-gateway");
     }
 
+    if request_app == "gemini" {
+        match state
+            .store
+            .gemini_share_allows(&share_id, gemini_action(&forwarded_path))
+            .await
+        {
+            Ok(true) => {}
+            Ok(false) => {
+                return simple_response(
+                    StatusCode::BAD_REQUEST,
+                    "unsupported-gemini-binding-or-method",
+                );
+            }
+            Err(error) => return error.into_response(),
+        }
+    }
     if state.store.share_has_requested_model_blocks(&share_id) {
         let decoded = match inspect_proxy_request_body(
             &state,
@@ -2667,12 +2684,12 @@ async fn user_model_proxy_handler_inner(
         .extensions
         .get::<crate::agent_detect::AgentPathPrefix>()
         .map(|prefix| prefix.0.clone());
-    let detection_app = if method == axum::http::Method::GET {
-        unified_model_list_app(&path, &parts.headers).map(str::to_string)
-    } else {
-        None
-    }
-    .or_else(|| infer_user_model_request_app(&path));
+    let catalog_app = (method == axum::http::Method::GET)
+        .then(|| unified_model_list_app(parts.uri.path_and_query()?.as_str(), &parts.headers))
+        .flatten();
+    let detection_app = catalog_app
+        .map(str::to_string)
+        .or_else(|| infer_user_model_request_app(&path));
     let request_template = crate::agent_detect::path_template(&path);
     let detection = match crate::agent_detect::detect_agent_with(
         path_agent_key.as_deref(),
@@ -2714,7 +2731,7 @@ async fn user_model_proxy_handler_inner(
     let observation_sequence = state.store.model_route_runtime.next_sequence();
 
     if method == axum::http::Method::GET {
-        if let Some(app_type) = unified_model_list_app(&path, &parts.headers) {
+        if let Some(app_type) = catalog_app {
             // When this app is a pure passthrough to one Share, the entry point is
             // just a forwarding layer, so the catalog is forwarded too and the
             // client gets that Share's real list — identical to connecting to it
@@ -2741,6 +2758,21 @@ async fn user_model_proxy_handler_inner(
                 }
                 Ok(None) => {}
                 Err(error) => return error.into_response(),
+            }
+            if app_type == "gemini" {
+                return match state
+                    .store
+                    .gemini_model_catalog(&principal.user_id, &principal.email, routing_agent)
+                    .await
+                {
+                    // The generic /v1/models endpoint keeps its OpenAI list envelope
+                    // when an explicit query selects the Gemini binding.
+                    Ok(models) if path.trim_end_matches('/') == "/v1/models" => {
+                        unified_model_list_response(app_type, models.into_keys().collect())
+                    }
+                    Ok(models) => gemini_catalog_response(models),
+                    Err(error) => error.into_response(),
+                };
             }
             return match state
                 .store
@@ -3062,6 +3094,27 @@ async fn execute_resolved_model_route(
             trace.push(attempt);
             continue;
         }
+        if app_type == "gemini" {
+            match state
+                .store
+                .gemini_share_allows(target_share_id, gemini_action(parts.uri.path()))
+                .await
+            {
+                Ok(true) => {}
+                Ok(false) => {
+                    attempt.outcome = "app_unavailable";
+                    trace.push(attempt);
+                    continue;
+                }
+                Err(error) => {
+                    attempt.outcome = "app_unavailable";
+                    trace.push(attempt);
+                    last_response =
+                        Some((error.into_response(), target_share_id.clone(), *priority));
+                    continue;
+                }
+            }
+        }
         let guard = match state.store.route_breakers.acquire(
             &resolution.route_id,
             target_share_id,
@@ -3343,6 +3396,13 @@ fn normalize_extracted_user_model(model: &str) -> Option<String> {
         .then(|| model.to_string())
 }
 
+fn gemini_action(path: &str) -> Option<&str> {
+    path.split('?')
+        .next()?
+        .rsplit_once(':')
+        .map(|(_, action)| action)
+}
+
 fn infer_user_model_request_app(path: &str) -> Option<String> {
     let path = path
         .split('?')
@@ -3365,9 +3425,14 @@ fn infer_user_model_request_app(path: &str) -> Option<String> {
         }
         _ => {}
     }
-    let model_action = ["v1beta/models/", "gemini/v1beta/models/", "v1/models/"]
-        .into_iter()
-        .find_map(|prefix| path.strip_prefix(prefix))?;
+    let model_action = [
+        "v1beta/models/",
+        "gemini/v1beta/models/",
+        "gemini/v1/models/",
+        "v1/models/",
+    ]
+    .into_iter()
+    .find_map(|prefix| path.strip_prefix(prefix))?;
     let (model, action) = model_action.rsplit_once(':')?;
     if model.is_empty()
         || !matches!(
@@ -3384,34 +3449,45 @@ fn infer_user_model_request_app(path: &str) -> Option<String> {
     Some("gemini".to_string())
 }
 
-fn unified_model_list_app<'a>(path: &str, headers: &'a HeaderMap) -> Option<&'a str> {
+fn unified_model_list_app(path: &str, headers: &HeaderMap) -> Option<&'static str> {
+    let (path, query) = path.split_once('?').unwrap_or((path, ""));
     match path.trim_end_matches('/') {
-        "/v1/models" if headers.contains_key("anthropic-version") => Some("claude"),
-        "/v1/models" => Some("codex"),
-        "/v1beta/models" | "/gemini/v1beta/models" => Some("gemini"),
+        "/v1/models" => {
+            for (key, value) in url::form_urlencoded::parse(query.as_bytes()) {
+                if key == "app" {
+                    match value.as_ref() {
+                        "claude" => return Some("claude"),
+                        "codex" => return Some("codex"),
+                        "gemini" => return Some("gemini"),
+                        _ => {}
+                    }
+                }
+            }
+            Some(if headers.contains_key("anthropic-version") {
+                "claude"
+            } else {
+                "codex"
+            })
+        }
+        "/v1beta/models" | "/gemini/v1beta/models" | "/gemini/v1/models" => Some("gemini"),
         _ => None,
     }
 }
 
+fn gemini_catalog_response(
+    models: BTreeMap<String, std::collections::BTreeSet<String>>,
+) -> Response {
+    json_response(
+        StatusCode::OK,
+        serde_json::json!({
+            "models": models.into_iter().map(|(model, methods)| serde_json::json!({
+                "name": format!("models/{model}"), "displayName": model, "supportedGenerationMethods": methods
+            })).collect::<Vec<_>>()
+        }),
+    )
+}
+
 fn unified_model_list_response(app_type: &str, models: Vec<String>) -> Response {
-    if app_type == "gemini" {
-        return json_response(
-            StatusCode::OK,
-            serde_json::json!({
-                "models": models.into_iter().map(|model| serde_json::json!({
-                    "name": format!("models/{model}"),
-                    "displayName": model,
-                    "supportedGenerationMethods": [
-                        "generateContent",
-                        "streamGenerateContent",
-                        "countTokens",
-                        "embedContent",
-                        "batchEmbedContents",
-                    ],
-                })).collect::<Vec<_>>()
-            }),
-        );
-    }
     if app_type == "claude" {
         let first_id = models.first().cloned();
         let last_id = models.last().cloned();
@@ -3951,7 +4027,7 @@ fn is_browser_share_model_api_path(method: &axum::http::Method, path: &str) -> b
     if matches!(*method, Method::GET | Method::OPTIONS)
         && matches!(
             path,
-            "/v1/models" | "/v1beta/models" | "/gemini/v1beta/models"
+            "/v1/models" | "/v1beta/models" | "/gemini/v1beta/models" | "/gemini/v1/models"
         )
     {
         return true;
@@ -4507,7 +4583,8 @@ async fn proxy_handler_inner(state: ServerState, peer: SocketAddr, req: Request)
                 .user_can_invoke_share(
                     &principal.email,
                     share_id,
-                    infer_share_request_app_with_headers(&path, &parts.headers).as_deref(),
+                    infer_share_request_app_with_headers(&path_and_query, &parts.headers)
+                        .as_deref(),
                 )
                 .await
             {
@@ -4533,6 +4610,25 @@ async fn proxy_handler_inner(state: ServerState, peer: SocketAddr, req: Request)
                     );
                 }
             }
+        }
+    }
+    if let Some(share_id) = route.share_id.as_deref()
+        && infer_share_request_app_with_headers(&path_and_query, &parts.headers).as_deref()
+            == Some("gemini")
+    {
+        match state
+            .store
+            .gemini_share_allows(share_id, gemini_action(&path))
+            .await
+        {
+            Ok(true) => {}
+            Ok(false) => {
+                return simple_response(
+                    StatusCode::BAD_REQUEST,
+                    "unsupported-gemini-binding-or-method",
+                );
+            }
+            Err(error) => return error.into_response(),
         }
     }
     if let Some(share_id) = route.share_id.as_deref()
@@ -7188,8 +7284,7 @@ fn infer_share_request_app(path: &str) -> Option<String> {
         .to_ascii_lowercase();
     if path.starts_with("gemini/")
         || path.starts_with("v1beta/")
-        || (path.starts_with("v1/models/")
-            && (path.contains(":generatecontent") || path.contains(":streamgeneratecontent")))
+        || (path.starts_with("v1/models/") && path.contains(':'))
     {
         return Some("gemini".to_string());
     }
@@ -7220,8 +7315,9 @@ fn infer_share_request_app(path: &str) -> Option<String> {
 }
 
 fn infer_share_request_app_with_headers(path: &str, headers: &HeaderMap) -> Option<String> {
-    infer_share_request_app(path)
-        .or_else(|| unified_model_list_app(path, headers).map(str::to_string))
+    unified_model_list_app(path, headers)
+        .map(str::to_string)
+        .or_else(|| infer_share_request_app(path))
 }
 
 fn is_llm_inference_request(method: &axum::http::Method, path: &str) -> bool {
@@ -7916,6 +8012,7 @@ fn is_allowed_direct_share_api_path(path: &str) -> bool {
         || path.starts_with("/v1/")
         || path == "/v1beta"
         || path.starts_with("/v1beta/")
+        || path.starts_with("/gemini/v1/")
         || path == "/gemini/v1beta"
         || path.starts_with("/gemini/v1beta/")
         || path.starts_with("/_share-router/")
@@ -9929,6 +10026,10 @@ mod tests {
             Some("codex")
         );
         assert_eq!(
+            unified_model_list_app("/v1/models?app=gemini", &anthropic),
+            Some("gemini")
+        );
+        assert_eq!(
             unified_model_list_app("/v1beta/models", &HeaderMap::new()),
             Some("gemini")
         );
@@ -9996,10 +10097,10 @@ mod tests {
         assert_eq!(codex["data"][0]["owned_by"], "openai-via-cc-switch-router");
         assert!(codex.get("has_more").is_none());
 
-        let gemini = response_json(unified_model_list_response(
-            "gemini",
-            vec!["text-embedding-004".to_string()],
-        ))
+        let gemini = response_json(gemini_catalog_response(BTreeMap::from([(
+            "text-embedding-004".into(),
+            std::collections::BTreeSet::from(["embedContent".into()]),
+        )])))
         .await;
         assert_eq!(gemini["models"][0]["name"], "models/text-embedding-004");
         assert!(

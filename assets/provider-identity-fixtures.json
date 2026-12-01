@@ -149,8 +149,7 @@
     "name": "family.grok_oauth",
     "bindings": {
       "claude": "fixture-provider",
-      "codex": "fixture-provider",
-      "gemini": "fixture-provider"
+      "codex": "fixture-provider"
     },
     "appProviders": {
       "claude": [
@@ -176,24 +175,6 @@
           "id": "fixture-provider",
           "name": "Grok OAuth",
           "app": "codex",
-          "bundleId": "fixture-private-bundle",
-          "providerIdentity": {
-            "schemaVersion": 1,
-            "familyId": "family.grok_oauth",
-            "category": "xai",
-            "displayName": "Grok OAuth",
-            "icon": "grok",
-            "iconColor": "#00A67E",
-            "catalogVersion": "148b68978ecc526fbe7f3d98cc1b01e5c73196629e924707ab9ce7cd7dd44926",
-            "revision": 7
-          }
-        }
-      ],
-      "gemini": [
-        {
-          "id": "fixture-provider",
-          "name": "Grok OAuth",
-          "app": "gemini",
           "bundleId": "fixture-private-bundle",
           "providerIdentity": {
             "schemaVersion": 1,
@@ -214,8 +195,7 @@
     "name": "family.kimi_code",
     "bindings": {
       "claude": "fixture-provider",
-      "codex": "fixture-provider",
-      "gemini": "fixture-provider"
+      "codex": "fixture-provider"
     },
     "appProviders": {
       "claude": [
@@ -241,24 +221,6 @@
           "id": "fixture-provider",
           "name": "Kimi OAuth",
           "app": "codex",
-          "bundleId": "fixture-private-bundle",
-          "providerIdentity": {
-            "schemaVersion": 1,
-            "familyId": "family.kimi_code",
-            "category": "kimi",
-            "displayName": "Kimi OAuth",
-            "icon": "kimi",
-            "iconColor": "#00A67E",
-            "catalogVersion": "148b68978ecc526fbe7f3d98cc1b01e5c73196629e924707ab9ce7cd7dd44926",
-            "revision": 7
-          }
-        }
-      ],
-      "gemini": [
-        {
-          "id": "fixture-provider",
-          "name": "Kimi OAuth",
-          "app": "gemini",
           "bundleId": "fixture-private-bundle",
           "providerIdentity": {
             "schemaVersion": 1,
@@ -279,8 +241,7 @@
     "name": "family.qoder_cosy",
     "bindings": {
       "claude": "fixture-provider",
-      "codex": "fixture-provider",
-      "gemini": "fixture-provider"
+      "codex": "fixture-provider"
     },
     "appProviders": {
       "claude": [
@@ -306,24 +267,6 @@
           "id": "fixture-provider",
           "name": "Qoder OAuth",
           "app": "codex",
-          "bundleId": "fixture-private-bundle",
-          "providerIdentity": {
-            "schemaVersion": 1,
-            "familyId": "family.qoder_cosy",
-            "category": "qoder",
-            "displayName": "Qoder OAuth",
-            "icon": "qoder",
-            "iconColor": "#00A67E",
-            "catalogVersion": "148b68978ecc526fbe7f3d98cc1b01e5c73196629e924707ab9ce7cd7dd44926",
-            "revision": 7
-          }
-        }
-      ],
-      "gemini": [
-        {
-          "id": "fixture-provider",
-          "name": "Qoder OAuth",
-          "app": "gemini",
           "bundleId": "fixture-private-bundle",
           "providerIdentity": {
             "schemaVersion": 1,
@@ -344,8 +287,7 @@
     "name": "family.codebuddy_oauth",
     "bindings": {
       "claude": "fixture-provider",
-      "codex": "fixture-provider",
-      "gemini": "fixture-provider"
+      "codex": "fixture-provider"
     },
     "appProviders": {
       "claude": [
@@ -371,24 +313,6 @@
           "id": "fixture-provider",
           "name": "CodeBuddy",
           "app": "codex",
-          "bundleId": "fixture-private-bundle",
-          "providerIdentity": {
-            "schemaVersion": 1,
-            "familyId": "family.codebuddy_oauth",
-            "category": "codebuddy",
-            "displayName": "CodeBuddy",
-            "icon": "codebuddy",
-            "iconColor": "#00A67E",
-            "catalogVersion": "148b68978ecc526fbe7f3d98cc1b01e5c73196629e924707ab9ce7cd7dd44926",
-            "revision": 7
-          }
-        }
-      ],
-      "gemini": [
-        {
-          "id": "fixture-provider",
-          "name": "CodeBuddy",
-          "app": "gemini",
           "bundleId": "fixture-private-bundle",
           "providerIdentity": {
             "schemaVersion": 1,
@@ -409,8 +333,7 @@
     "name": "family.workbuddy_oauth",
     "bindings": {
       "claude": "fixture-provider",
-      "codex": "fixture-provider",
-      "gemini": "fixture-provider"
+      "codex": "fixture-provider"
     },
     "appProviders": {
       "claude": [
@@ -436,24 +359,6 @@
           "id": "fixture-provider",
           "name": "WorkBuddy",
           "app": "codex",
-          "bundleId": "fixture-private-bundle",
-          "providerIdentity": {
-            "schemaVersion": 1,
-            "familyId": "family.workbuddy_oauth",
-            "category": "workbuddy",
-            "displayName": "WorkBuddy",
-            "icon": "workbuddy",
-            "iconColor": "#00A67E",
-            "catalogVersion": "148b68978ecc526fbe7f3d98cc1b01e5c73196629e924707ab9ce7cd7dd44926",
-            "revision": 7
-          }
-        }
-      ],
-      "gemini": [
-        {
-          "id": "fixture-provider",
-          "name": "WorkBuddy",
-          "app": "gemini",
           "bundleId": "fixture-private-bundle",
           "providerIdentity": {
             "schemaVersion": 1,
@@ -520,8 +425,7 @@
     "name": "family.trae_solo",
     "bindings": {
       "claude": "fixture-provider",
-      "codex": "fixture-provider",
-      "gemini": "fixture-provider"
+      "codex": "fixture-provider"
     },
     "appProviders": {
       "claude": [
@@ -547,24 +451,6 @@
           "id": "fixture-provider",
           "name": "Trae CN Solo",
           "app": "codex",
-          "bundleId": "fixture-private-bundle",
-          "providerIdentity": {
-            "schemaVersion": 1,
-            "familyId": "family.trae_solo",
-            "category": "trae",
-            "displayName": "Trae CN Solo",
-            "icon": "custom",
-            "iconColor": "#00A67E",
-            "catalogVersion": "148b68978ecc526fbe7f3d98cc1b01e5c73196629e924707ab9ce7cd7dd44926",
-            "revision": 7
-          }
-        }
-      ],
-      "gemini": [
-        {
-          "id": "fixture-provider",
-          "name": "Trae CN Solo",
-          "app": "gemini",
           "bundleId": "fixture-private-bundle",
           "providerIdentity": {
             "schemaVersion": 1,
@@ -723,8 +609,7 @@
     "name": "family.cursor_oauth",
     "bindings": {
       "claude": "fixture-provider",
-      "codex": "fixture-provider",
-      "gemini": "fixture-provider"
+      "codex": "fixture-provider"
     },
     "appProviders": {
       "claude": [
@@ -750,24 +635,6 @@
           "id": "fixture-provider",
           "name": "Cursor OAuth",
           "app": "codex",
-          "bundleId": "fixture-private-bundle",
-          "providerIdentity": {
-            "schemaVersion": 1,
-            "familyId": "family.cursor_oauth",
-            "category": "cursor",
-            "displayName": "Cursor OAuth",
-            "icon": "cursor",
-            "iconColor": "#00A67E",
-            "catalogVersion": "148b68978ecc526fbe7f3d98cc1b01e5c73196629e924707ab9ce7cd7dd44926",
-            "revision": 7
-          }
-        }
-      ],
-      "gemini": [
-        {
-          "id": "fixture-provider",
-          "name": "Cursor OAuth",
-          "app": "gemini",
           "bundleId": "fixture-private-bundle",
           "providerIdentity": {
             "schemaVersion": 1,
@@ -788,8 +655,7 @@
     "name": "family.cursor_api_key",
     "bindings": {
       "claude": "fixture-provider",
-      "codex": "fixture-provider",
-      "gemini": "fixture-provider"
+      "codex": "fixture-provider"
     },
     "appProviders": {
       "claude": [
@@ -815,24 +681,6 @@
           "id": "fixture-provider",
           "name": "Cursor API Key",
           "app": "codex",
-          "bundleId": "fixture-private-bundle",
-          "providerIdentity": {
-            "schemaVersion": 1,
-            "familyId": "family.cursor_api_key",
-            "category": "cursor",
-            "displayName": "Cursor API Key",
-            "icon": "cursor",
-            "iconColor": "#00A67E",
-            "catalogVersion": "148b68978ecc526fbe7f3d98cc1b01e5c73196629e924707ab9ce7cd7dd44926",
-            "revision": 7
-          }
-        }
-      ],
-      "gemini": [
-        {
-          "id": "fixture-provider",
-          "name": "Cursor API Key",
-          "app": "gemini",
           "bundleId": "fixture-private-bundle",
           "providerIdentity": {
             "schemaVersion": 1,
@@ -945,8 +793,7 @@
     "name": "family.github_copilot",
     "bindings": {
       "claude": "fixture-provider",
-      "codex": "fixture-provider",
-      "gemini": "fixture-provider"
+      "codex": "fixture-provider"
     },
     "appProviders": {
       "claude": [
@@ -972,24 +819,6 @@
           "id": "fixture-provider",
           "name": "GitHub Copilot",
           "app": "codex",
-          "bundleId": "fixture-private-bundle",
-          "providerIdentity": {
-            "schemaVersion": 1,
-            "familyId": "family.github_copilot",
-            "category": "copilot",
-            "displayName": "GitHub Copilot",
-            "icon": "githubcopilot",
-            "iconColor": "#00A67E",
-            "catalogVersion": "148b68978ecc526fbe7f3d98cc1b01e5c73196629e924707ab9ce7cd7dd44926",
-            "revision": 7
-          }
-        }
-      ],
-      "gemini": [
-        {
-          "id": "fixture-provider",
-          "name": "GitHub Copilot",
-          "app": "gemini",
           "bundleId": "fixture-private-bundle",
           "providerIdentity": {
             "schemaVersion": 1,
@@ -1091,8 +920,7 @@
     "name": "family.openrouter",
     "bindings": {
       "claude": "fixture-provider",
-      "codex": "fixture-provider",
-      "gemini": "fixture-provider"
+      "codex": "fixture-provider"
     },
     "appProviders": {
       "claude": [
@@ -1118,24 +946,6 @@
           "id": "fixture-provider",
           "name": "OpenRouter",
           "app": "codex",
-          "bundleId": "fixture-private-bundle",
-          "providerIdentity": {
-            "schemaVersion": 1,
-            "familyId": "family.openrouter",
-            "category": "openrouter",
-            "displayName": "OpenRouter",
-            "icon": "openrouter",
-            "iconColor": "#00A67E",
-            "catalogVersion": "148b68978ecc526fbe7f3d98cc1b01e5c73196629e924707ab9ce7cd7dd44926",
-            "revision": 7
-          }
-        }
-      ],
-      "gemini": [
-        {
-          "id": "fixture-provider",
-          "name": "OpenRouter",
-          "app": "gemini",
           "bundleId": "fixture-private-bundle",
           "providerIdentity": {
             "schemaVersion": 1,

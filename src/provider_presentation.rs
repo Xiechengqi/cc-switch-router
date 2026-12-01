@@ -172,7 +172,7 @@ pub fn preserve_runtime_identities(incoming: &mut ShareAppProviders, stored: &Sh
     for (next, previous) in [
         (&mut incoming.claude, &stored.claude),
         (&mut incoming.codex, &stored.codex),
-        (&mut incoming.gemini, &stored.gemini),
+        // Gemini candidates are restored from the signed binding by reconcile_runtime.
     ] {
         for old in previous.iter().filter(|p| p.provider_identity.is_some()) {
             if !next.iter().any(|p| p.app == old.app && p.id == old.id) {

@@ -1534,6 +1534,7 @@ export type ShareUpstreamProvider = {
 };
 
 export type ShareAppProvider = {
+  geminiIngress?: { profileId: string; driverId: string };
   providerIdentity?: PublicProviderIdentity & { revision: number };
   id: string;
   name: string;

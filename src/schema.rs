@@ -494,6 +494,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
         C2C_RETIREMENT_VERSION,
         include_str!("../schema/0142_retire_c2c.sql"),
     ),
+    (143, include_str!("../schema/0143_gemini_ingress.sql")),
 ];
 
 pub fn apply(conn: &Connection) -> Result<(), AppError> {

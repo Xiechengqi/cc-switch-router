@@ -51,6 +51,14 @@ function providerSupportedApps(provider: ShareAppProvider | undefined): CoreShar
   return fallback ? [fallback] : [];
 }
 
+function hasGeminiProvider(share: ShareView, requireEnabledBinding: boolean): boolean {
+  return (share.appProviders?.gemini ?? []).some((provider) => {
+    if (provider.app !== "gemini" || !provider.geminiIngress) return false;
+    if (!provider.isCurrent) return !requireEnabledBinding;
+    return share.bindings?.gemini === provider.id && (!requireEnabledBinding || !!provider.enabled);
+  });
+}
+
 export function shareProviderSupportedApps(share: ShareView | null | undefined): CoreShareApp[] {
   if (!share) return [];
   const seen = new Set<CoreShareApp>();
@@ -64,7 +72,8 @@ export function shareProviderSupportedApps(share: ShareView | null | undefined):
       supported.push(supportedApp);
     }
   }
-  return supported.length > 0 ? supported : shareAccessApps(share);
+  const apps = supported.length > 0 ? supported : shareAccessApps(share);
+  return apps.filter((app) => app !== "gemini" || hasGeminiProvider(share, false));
 }
 
 export function boundProviderIdForShareApp(share: ShareView | null | undefined, app: CoreShareApp) {
@@ -73,7 +82,8 @@ export function boundProviderIdForShareApp(share: ShareView | null | undefined, 
 }
 
 export function shareAppApiEnabled(share: ShareView | null | undefined, app: CoreShareApp) {
-  if (!shareAccessApps(share).includes(app)) return false;
+  if (!share || !shareAccessApps(share).includes(app)) return false;
+  if (app === "gemini" && !hasGeminiProvider(share, true)) return false;
   const support = share?.support;
   if (!support) return true;
   if (support.claude == null && support.codex == null && support.gemini == null) return true;

@@ -245,6 +245,18 @@ Router 不接受长效 SSH 凭据。每次建链前 Server 申请一次性 lease
 - `support` 表示当前对外开启的 App API。关闭某个 API 不会删除对应 binding；至少保留一个已绑定 app 为开启。未开启的 app 不接受直连、Share Market 或 Gateway 请求。
 - `appRuntimes`、`appProviders` 与 `appAvailability` 只可声明已绑定 app。访问策略由 Share 级 `freeAccess` 与 `userGrants` 统一定义；v4 延续 v2 的边界,不包含分 app ACL、`appSettings` 或普通 Share 价格字段。
 - 独立扩展 `providerIdentityV1`：heartbeat 显式声明后，Server 才在 `appProviders.*[]` 增加可选 `providerIdentity`（不改变 Share contractVersion）。字段为 `schemaVersion=1/familyId/category/displayName/icon?/iconColor?/catalogVersion/revision`；family 来自 Server Registry，category 来自同源展示契约，绝不由 App、协议、模型、名称、URL 或 Logo 推断。所有 descriptor/claim/lease/runtime 出口均按能力投影；未知能力或旧 Router 不收到新字段，能力变化自动通过现有 generation/fingerprint/ACK 补发已有分享。
+- Router 在 heartbeat 声明 `geminiIngressV1` 后，Server 在签名 descriptor 的 `appProviders.gemini[]` 中发送 `geminiIngress: {profileId, driverId}`。允许的组合见下表。Router 核对同一条目的 `providerType`、当前绑定 ID 和启用状态。只有同 Bundle 的合法候选可在编辑弹窗中重新启用。运行时快照只更新观测值。
+- Router 升级后等待 Server 重新同步带身份的 descriptor。混合 Share 按各自启用的接口工作。仅 Gemini 的 Share 需要双方支持这个扩展。发布顺序为 Router、Server。配额和按用户授权继续沿用各自的契约版本。
+
+| Gemini 客户端入口 | Profile | Driver | 兼容 providerType |
+| --- | --- | --- | --- |
+| Antigravity IDE OAuth | `gemini.antigravity_oauth` | `special.antigravity` | `antigravity_oauth` |
+| Agy CLI OAuth | `gemini.antigravity_cli` | `special.agy` | `agy_oauth` |
+| Google Gemini API Key | `gemini.google_api_key` | `http.gemini_native` | `gemini` |
+| Custom | `gemini.custom_http` | `http.gemini_native`、`http.openai_chat`、`http.openai_responses`、`http.anthropic_messages` | 依次为 `gemini`、`codex`、`codex`、`claude` 或 `claude_auth` |
+
+四种入口支持生成和流式生成。两种 Antigravity 入口及 Gemini 原生 HTTP Driver 支持 `countTokens`。原生 HTTP 还允许显式请求嵌入，具体模型能力由上游决定。聚合目录按有权调用的目标列出生成方法。
+
 - Router 将已绑定 Provider 聚合为 Share 级公开 `providerIdentity`，只保留 `schemaVersion/familyId?/category/displayName/icon?/iconColor?/catalogVersion`，不发布 Bundle/provider/account/credential 标识。同 Bundle 多 App 须有相同 Bundle ID 和一致身份；历史多 Bundle/无法证明同源为 `legacy_mixed`，缺失/冲突为 `unknown`，不猜品牌、不自动改绑或停用。分类筛选只读这个单值 category；旧 `providerFamily/providerFamilies` 尤其不可变租约快照语义保持不变。
 - 展示身份属于静态 descriptor ACK 内容，但不改变 configRevision、执行/健康指纹、凭据、隧道或健康历史。runtime 是观测而非身份 writer，按 app/providerId/Bundle ID 保留已确认身份，丢弃迟到的静态覆盖；旧 writer 省略扩展不抹掉已知身份。图标只按 icon ID 从本地冻结 catalog 取值，保存色优先于 metadata 默认色；未知 ID 回退首字母，禁止远程 URL/任意 SVG 注入。两产品独立构建，catalog 仅显式联合发布导出，资产哈希由各自本地审计验证。
 - v5 的 `grokMediaPolicy` 包含 `imageGenerationEnabled`、`imageEditEnabled`、`videoGenerationEnabled` 三个独立布尔权限，缺失时全部为 `false`。它只授权 Share 使用能力，不能绕过 Server Grok Provider 的对应开关或绑定账号 capability evidence。
@@ -708,7 +720,7 @@ Share 直连 Host 的公开模型 API 与模型列表也提供无 Cookie 的 Bea
 |---|---|---|---|
 | Claude | `POST /v1/messages`、`POST /v1/messages/count_tokens` | JSON body 的非空字符串 `model` | `GET /v1/models` 且带 `anthropic-version` |
 | Codex/OpenAI | `POST /v1/responses`、`POST /v1/chat/completions`、`POST /v1/completions`、`POST /v1/images/generations`、`POST /v1/embeddings` | JSON body 的非空字符串 `model` | `GET /v1/models`，不带 `anthropic-version` |
-| Gemini | `POST /v1beta/models/:model:{action}`、`POST /gemini/v1beta/models/:model:{action}`、`POST /v1/models/:model:{action}`；`action` 仅允许 `generateContent`、`streamGenerateContent`、`countTokens`、`embedContent`、`batchEmbedContents` | URL 中 `/models/` 后、动作冒号前的模型段做 UTF-8 percent decode 后得到的非空值 | `GET /v1beta/models` 或 `/gemini/v1beta/models` |
+| Gemini | `POST /v1beta/models/:model:{action}`、`POST /gemini/v1beta/models/:model:{action}`、`POST /gemini/v1/models/:model:{action}`、`POST /v1/models/:model:{action}`；`action` 仅允许 `generateContent`、`streamGenerateContent`、`countTokens`、`embedContent`、`batchEmbedContents` | URL 中 `/models/` 后、动作冒号前的模型段做 UTF-8 percent decode 后得到的非空值 | `GET /v1beta/models` 、`/gemini/v1beta/models` 或 `/gemini/v1/models` |
 
 上述表格是穷举白名单，不是示例或前缀匹配规则。即使某条路径可在 Share 直连入口使用，只要没有列在这里，也不能经统一 Host 转发。
 
@@ -945,7 +957,7 @@ Client web 隧道上的路径可达性(`src/proxy.rs`):
 | `/_ctl/*` | 公网一律 404 |
 | `/_share-router/*` | 需控制签名 |
 
-Share 直连隧道另有独立白名单:`/v1`、`/v1/`、`/v1beta/`、`/gemini/v1beta/`、`/_share-router/`(`is_allowed_direct_share_api_path`,`proxy.rs:4148`),并要求带 `share:invoke` scope 的 Router API token。
+Share 直连隧道另有独立白名单:`/v1`、`/v1/`、`/v1beta/`、`/gemini/v1/`、`/gemini/v1beta/`、`/_share-router/`(`is_allowed_direct_share_api_path`,`proxy.rs:4148`),并要求带 `share:invoke` scope 的 Router API token。
 
 流式管理接口必须使用 `Authorization` 头,不接受 query-string token。
 
@@ -961,7 +973,7 @@ Share 直连隧道另有独立白名单:`/v1`、`/v1/`、`/v1beta/`、`/gemini/v
 - `POST /v1/shares/claim-subdomain` 的新请求签 `claim` 原文；`claim.shareSha256` 必须是同一请求中 `share` 原文的 lowercase SHA-256。Router 暂时兼容没有 digest 的旧 claim，以及直接签 `share` 原文的更旧请求
 - `POST /v1/shares/edit-ack` 对 `{"ack":<请求体 ack 原文>}` 验签，包含 `ack.currentShare` 时不得重序列化 descriptor
 - 上述 Share sync/claim/edit-ack 控制请求为兼容旧 Server 可省略 `protocolEpoch`；一旦出现就必须是当前 epoch 的非空字符串，`null` 与错误 epoch 都拒绝
-- Share descriptor、其嵌套权威对象和 batch operation 都拒绝未知字段；契约扩展必须提升 `contractVersion` 并先部署 Router。Server 的 `shareSha256` 请求必须同样遵循 Router-first 发布顺序
+- Share descriptor、其嵌套权威对象和 batch operation 都拒绝未知字段；变更必须先部署 Router。独立协商的可选字段使用 heartbeat 中对应的能力位，其余契约扩展提升 `contractVersion`。Server 的 `shareSha256` 请求必须同样遵循 Router-first 发布顺序
 
 ## 13. Share v10–v14 额度与媒体工具权限
 

@@ -848,8 +848,14 @@ fn dashboard_installation_ip(
 }
 
 /// The signed-in viewer is the Client's verified owner.
-fn viewer_owns_installation(viewer_email: Option<&str>, verified_owner_email: Option<&str>) -> bool {
-    match (viewer_email.map(str::trim), verified_owner_email.map(str::trim)) {
+fn viewer_owns_installation(
+    viewer_email: Option<&str>,
+    verified_owner_email: Option<&str>,
+) -> bool {
+    match (
+        viewer_email.map(str::trim),
+        verified_owner_email.map(str::trim),
+    ) {
         (Some(viewer), Some(owner)) => !viewer.is_empty() && viewer.eq_ignore_ascii_case(owner),
         _ => false,
     }
@@ -3772,6 +3778,7 @@ impl AppStore {
                 "shareGrantCapabilitiesV1".into(),
                 "shareTerminationV1".into(),
                 "providerIdentityV1".into(),
+                "geminiIngressV1".into(),
                 "buddyQuotaPresentationV1".into(),
                 // Unpriced owner-managed usage is metered at $0 and reported
                 // through the optional `unpriced*` value quota status fields.
@@ -9306,6 +9313,70 @@ impl AppStore {
             share_operational_evaluation(&view, active_edit.as_ref(), Utc::now());
         crate::share_account_identity::project_share(&mut view);
         Ok(view)
+    }
+
+    pub async fn gemini_model_catalog(
+        &self,
+        user_id: &str,
+        user_email: &str,
+        agent: Option<crate::agent_detect::AgentKey>,
+    ) -> Result<BTreeMap<String, std::collections::BTreeSet<String>>, AppError> {
+        let email = normalize_email(user_email)?;
+        let conn = self.conn.lock().await;
+        let mut catalog = BTreeMap::<String, std::collections::BTreeSet<String>>::new();
+        let rules = load_effective_layer_rules(&conn, user_id, "gemini", agent)?;
+        let exact: HashSet<_> = rules.iter().map(|r| r.requested_model.as_str()).collect();
+        for rule in &rules {
+            let mut targets = Vec::new();
+            if matches!(
+                inspect_model_route_target(&conn, &email, &rule.target_share_id, "gemini")?,
+                ModelRouteTargetAccess::Eligible { .. }
+            ) {
+                targets.push(rule.target_share_id.clone());
+            }
+            targets.extend(
+                load_route_candidates(&conn, &rule.id, &email, "gemini")?
+                    .into_iter()
+                    .filter(|c| c.unavailable.is_none())
+                    .map(|c| c.target_share_id),
+            );
+            for id in targets {
+                let Some(binding) = gemini_binding(&conn, &id)? else {
+                    continue;
+                };
+                let models = if rule.requested_model == WILDCARD_REQUESTED_MODEL {
+                    let mut stmt = conn.prepare("SELECT DISTINCT requested_model FROM share_model_health_slots WHERE share_id=?1 AND app_type='gemini' AND status IN ('success','degraded') AND requested_model != ''")
+                        .map_err(|e| AppError::Internal(format!("read Gemini catalog: {e}")))?;
+                    stmt.query_map(params![id], |r| r.get::<_, String>(0))
+                        .and_then(|rows| rows.collect::<Result<Vec<_>, _>>())
+                        .map_err(|e| AppError::Internal(format!("read Gemini models: {e}")))?
+                        .into_iter()
+                        .filter(|name| !exact.contains(name.as_str()))
+                        .collect()
+                } else {
+                    vec![rule.requested_model.clone()]
+                };
+                for model in models {
+                    if !self.is_requested_model_blocked(&id, "gemini", &model) {
+                        catalog
+                            .entry(model)
+                            .or_default()
+                            .extend(binding.generation_methods().iter().map(|m| (*m).to_owned()));
+                    }
+                }
+            }
+        }
+        Ok(catalog)
+    }
+
+    pub async fn gemini_share_allows(
+        &self,
+        share_id: &str,
+        action: Option<&str>,
+    ) -> Result<bool, AppError> {
+        let conn = self.conn.lock().await;
+        Ok(gemini_binding(&conn, share_id)?
+            .is_some_and(|binding| action.is_none_or(|a| binding.accepts_action(a))))
     }
 
     pub async fn user_can_invoke_share(
@@ -16108,8 +16179,6 @@ impl AppStore {
             .share_status
             .as_deref()
             .is_some_and(|status| status != "active");
-        let app_runtimes_json = serde_json::to_string(&snapshot.app_runtimes)
-            .map_err(|e| AppError::Internal(format!("serialize app runtimes failed: {e}")))?;
         let refreshed_at = DateTime::<Utc>::from_timestamp(snapshot.queried_at, 0)
             .unwrap_or_else(Utc::now)
             .to_rfc3339();
@@ -16122,6 +16191,9 @@ impl AppStore {
                 AppError::Internal(format!("begin share runtime snapshot tx failed: {e}"))
             })?;
         let stored_apps = stored_provider_presentation(&tx, &snapshot.share_id)?;
+        crate::gemini_ingress::reconcile_runtime(&mut snapshot, &stored_apps);
+        let app_runtimes_json = serde_json::to_string(&snapshot.app_runtimes)
+            .map_err(|e| AppError::Internal(format!("serialize app runtimes failed: {e}")))?;
         crate::provider_presentation::preserve_runtime_identities(
             &mut snapshot.app_providers,
             &stored_apps,
@@ -17574,8 +17646,10 @@ fn upsert_share_tx(
     installation_id: &str,
     mut share: ShareDescriptor,
 ) -> Result<(), AppError> {
-    crate::online_client_market::bind_share(conn, installation_id, &share)?;
     normalize_share_descriptor_fields(&mut share)?;
+    crate::gemini_ingress::normalize_descriptor(&mut share);
+    validate_share_descriptor_bindings(&share)?;
+    crate::online_client_market::bind_share(conn, installation_id, &share)?;
     let previous_version: Option<i64> = conn
         .query_row(
             "SELECT share_access_policy_version FROM shares WHERE share_id=?1",
@@ -17605,7 +17679,6 @@ fn upsert_share_tx(
             grant.active = false;
         }
     }
-    validate_share_descriptor_bindings(&share)?;
     ensure_value_pricing_acknowledged(conn, installation_id, &share)?;
     let new_quota_stream = merge_account_quota_projections(conn, &mut share)?;
     let chat_share_id = share.share_id.clone();
@@ -17839,9 +17912,15 @@ fn upsert_share_tx(
         )
         .map_err(|e| AppError::Internal(format!("replace share bindings failed: {e}")))?;
         for (app, provider_id) in &share.bindings {
+            let ingress = share
+                .app_providers
+                .gemini
+                .iter()
+                .find(|p| app == "gemini" && p.is_current && &p.id == provider_id)
+                .and_then(|p| p.verified_gemini_ingress());
             conn.execute(
-                "INSERT INTO share_bindings (share_id, app_type, provider_id) VALUES (?1, ?2, ?3)",
-                params![chat_share_id, app, provider_id],
+                "INSERT INTO share_bindings (share_id, app_type, provider_id, gemini_profile_id, gemini_driver_id) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![chat_share_id, app, provider_id, ingress.map(|b| &b.profile_id), ingress.map(|b| &b.driver_id)],
             )
             .map_err(|e| AppError::Internal(format!("store share binding failed: {e}")))?;
         }
@@ -24304,6 +24383,10 @@ mod value_usage_initialization_tests {
 
 fn supported_apps_from_providers(providers: &ShareAppProviders) -> Vec<String> {
     let mut seen = std::collections::BTreeSet::new();
+    let has_gemini = providers
+        .gemini
+        .iter()
+        .any(|p| p.verified_gemini_ingress().is_some());
     let mut apps = Vec::new();
     for provider in providers
         .claude
@@ -24311,9 +24394,18 @@ fn supported_apps_from_providers(providers: &ShareAppProviders) -> Vec<String> {
         .chain(providers.codex.iter())
         .chain(providers.gemini.iter())
     {
-        for app in &provider.supported_apps {
+        let own_app = std::slice::from_ref(&provider.app);
+        let declared = if provider.supported_apps.is_empty() {
+            own_app
+        } else {
+            &provider.supported_apps
+        };
+        for app in declared {
             let app = app.trim().to_ascii_lowercase();
-            if matches!(app.as_str(), "claude" | "codex" | "gemini") && seen.insert(app.clone()) {
+            if (app != "gemini" || has_gemini)
+                && matches!(app.as_str(), "claude" | "codex" | "gemini")
+                && seen.insert(app.clone())
+            {
                 apps.push(app);
             }
         }
@@ -24338,7 +24430,11 @@ fn normalize_share_support(
         .filter(|app| matches!(app.as_str(), "claude" | "codex" | "gemini"))
         .collect::<std::collections::BTreeSet<_>>();
     let allowed = if supported.is_empty() {
-        bindings.keys().cloned().collect()
+        bindings
+            .keys()
+            .filter(|app| app.as_str() != "gemini")
+            .cloned()
+            .collect()
     } else {
         supported
     };
@@ -30669,6 +30765,16 @@ fn classify_model_route_target(
     }
 }
 
+fn gemini_binding(
+    conn: &Connection,
+    share_id: &str,
+) -> Result<Option<crate::gemini_ingress::GeminiIngress>, AppError> {
+    conn.query_row("SELECT b.gemini_profile_id, b.gemini_driver_id FROM share_bindings b JOIN shares s ON s.share_id=b.share_id
+        WHERE b.share_id=?1 AND b.app_type='gemini' AND s.enabled_gemini=1 AND b.gemini_profile_id IS NOT NULL AND b.gemini_driver_id IS NOT NULL",
+        params![share_id], |r| Ok(crate::gemini_ingress::GeminiIngress {profile_id:r.get(0)?, driver_id:r.get(1)?}))
+        .optional().map_err(|e| AppError::Internal(format!("read Gemini binding: {e}")))
+}
+
 fn inspect_model_route_target(
     conn: &Connection,
     email: &str,
@@ -31253,12 +31359,21 @@ pub(crate) mod tests {
 
     #[test]
     fn only_the_verified_owner_sees_their_client_ip_in_full() {
-        assert!(viewer_owns_installation(Some(" Owner@Example.com "), Some("owner@example.com")));
-        assert!(!viewer_owns_installation(Some("other@example.com"), Some("owner@example.com")));
+        assert!(viewer_owns_installation(
+            Some(" Owner@Example.com "),
+            Some("owner@example.com")
+        ));
+        assert!(!viewer_owns_installation(
+            Some("other@example.com"),
+            Some("owner@example.com")
+        ));
         assert!(!viewer_owns_installation(None, Some("owner@example.com")));
         assert!(!viewer_owns_installation(Some("owner@example.com"), None));
         assert!(!viewer_owns_installation(Some(""), Some("")));
-        assert_eq!(visible_host_ip(Some("203.0.113.7".into()), false).as_deref(), Some("203.0.113.xx"));
+        assert_eq!(
+            visible_host_ip(Some("203.0.113.7".into()), false).as_deref(),
+            Some("203.0.113.xx")
+        );
     }
     use axum::Router;
     use axum::extract::State;
@@ -37116,6 +37231,151 @@ pub(crate) mod tests {
             market_entitlements: BTreeMap::new(),
             supported_user_token_periods: legacy_supported_user_token_periods(),
         }
+    }
+
+    #[tokio::test]
+    async fn gemini_requires_the_signed_binding_for_catalog_invocation_and_runtime() {
+        let (store, config) = setup_store("signed-gemini").await;
+        let installation = "inst-gemini";
+        insert_installation(&store, installation).await;
+        let mut share = test_share_descriptor("signed-gemini", "signed-gemini");
+        let provider = ShareAppProvider {
+            id: "gemini-id".into(),
+            name: "Custom".into(),
+            app: "gemini".into(),
+            provider_type: Some("codex".into()),
+            is_current: true,
+            enabled: true,
+            gemini_ingress: Some(crate::gemini_ingress::GeminiIngress {
+                profile_id: "gemini.custom_http".into(),
+                driver_id: "http.openai_chat".into(),
+            }),
+            supported_apps: vec!["gemini".into()],
+            ..Default::default()
+        };
+        share.bindings.insert("gemini".into(), provider.id.clone());
+        share.support.gemini = true;
+        share.app_providers.gemini = vec![provider.clone()];
+        {
+            let conn = store.conn.lock().await;
+            upsert_share_tx(&conn, installation, share.clone()).unwrap();
+        }
+        assert!(
+            store
+                .gemini_share_allows(&share.share_id, Some("generateContent"))
+                .await
+                .unwrap()
+        );
+        assert!(
+            !store
+                .gemini_share_allows(&share.share_id, Some("countTokens"))
+                .await
+                .unwrap()
+        );
+        store
+            .replace_user_model_routing(
+                &config,
+                "owner@example.com",
+                0,
+                vec![UserModelRouteInput {
+                    app_type: "gemini".into(),
+                    requested_model: "model".into(),
+                    target_share_id: share.share_id.clone(),
+                    candidates: vec![],
+                }],
+                &HashSet::from([share.subdomain.clone()]),
+            )
+            .await
+            .unwrap();
+        let user_id: String = store
+            .conn
+            .lock()
+            .await
+            .query_row(
+                "SELECT id FROM users WHERE email_normalized='owner@example.com'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let catalog = store
+            .gemini_model_catalog(&user_id, "owner@example.com", None)
+            .await
+            .unwrap();
+        assert_eq!(
+            catalog["model"]
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["generateContent", "streamGenerateContent"]
+        );
+
+        // An unbound member can be offered in the editor only by its own bundle.
+        let mut editable = share.clone();
+        editable.bindings.remove("gemini");
+        editable.app_providers.codex = vec![ShareAppProvider {
+            id: editable.bindings["codex"].clone(),
+            app: "codex".into(),
+            is_current: true,
+            bundle_id: Some("bundle".into()),
+            ..Default::default()
+        }];
+        editable.app_providers.gemini[0].is_current = false;
+        editable.app_providers.gemini[0].bundle_id = Some("bundle".into());
+        for (candidate_bundle, duplicate, expected) in [
+            ("bundle", false, true),
+            ("other", false, false),
+            ("", false, false),
+            ("bundle", true, false),
+        ] {
+            let mut descriptor = editable.clone();
+            descriptor.app_providers.gemini[0].bundle_id = Some(candidate_bundle.into());
+            if duplicate {
+                descriptor
+                    .app_providers
+                    .gemini
+                    .push(descriptor.app_providers.gemini[0].clone());
+            }
+            crate::gemini_ingress::normalize_descriptor(&mut descriptor);
+            assert_eq!(!descriptor.app_providers.gemini.is_empty(), expected);
+            assert!(!descriptor.support.gemini);
+            assert!(!descriptor.bindings.contains_key("gemini"));
+        }
+        let snapshot_wire = serde_json::json!({"shareId":share.share_id, "queriedAt":1, "support":share.support, "appProviders":share.app_providers});
+        for mode in ["missing", "wrong-driver", "wrong-id", "duplicate"] {
+            let mut invalid = share.clone();
+            let item = &mut invalid.app_providers.gemini[0];
+            match mode {
+                "missing" => item.gemini_ingress = None,
+                "wrong-driver" => {
+                    item.gemini_ingress.as_mut().unwrap().driver_id = "special.agy".into()
+                }
+                "wrong-id" => item.id = "other-id".into(),
+                _ => invalid.app_providers.gemini.push(provider.clone()),
+            }
+            crate::gemini_ingress::normalize_descriptor(&mut invalid);
+            assert!(!invalid.support.gemini && invalid.support.codex, "{mode}");
+            assert!(!invalid.bindings.contains_key("gemini"));
+            assert!(invalid.app_providers.gemini.is_empty());
+            let mut snapshot = serde_json::from_value(snapshot_wire.clone()).unwrap();
+            crate::gemini_ingress::reconcile_runtime(&mut snapshot, &invalid.app_providers);
+            assert!(!snapshot.support.gemini);
+            assert!(snapshot.app_providers.gemini.is_empty());
+            let conn = store.conn.lock().await;
+            upsert_share_tx(&conn, installation, invalid).unwrap();
+        }
+        assert!(
+            !store
+                .gemini_share_allows(&share.share_id, None)
+                .await
+                .unwrap()
+        );
+        assert!(
+            store
+                .gemini_model_catalog(&user_id, "owner@example.com", None)
+                .await
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]

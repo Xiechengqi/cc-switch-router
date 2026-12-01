@@ -22,6 +22,7 @@ mod dynamic_settings;
 mod embed_usage;
 mod error;
 mod fd;
+mod gemini_ingress;
 mod geo;
 mod http_listener;
 mod ingress_context;
