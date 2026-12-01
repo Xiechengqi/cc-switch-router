@@ -2222,6 +2222,10 @@ pub struct ShareRequestLogEntry {
     pub user_country_iso3: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user_email: Option<String>,
+    /// Agent CLI the Router recognised for this request. Router-side and
+    /// display only, so a Client can never set it (`skip_deserializing`).
+    #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub agent_key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub media_task_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

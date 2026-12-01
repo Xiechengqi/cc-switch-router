@@ -2094,6 +2094,7 @@ async fn gateway_proxy_handler_inner(
     req: Request,
 ) -> Response {
     let (parts, body) = req.into_parts();
+    let display_agent = request_display_agent(&state, &parts);
     let body_context = parts.extensions.get::<Arc<BodyContext>>().unwrap().clone();
     let method = parts.method.clone();
     let host = parts
@@ -2398,6 +2399,7 @@ async fn gateway_proxy_handler_inner(
             Some(route.subdomain.clone()),
             client_metadata.country_code.clone(),
             None,
+            display_agent,
         ),
     )
     .await
@@ -2638,7 +2640,7 @@ async fn user_model_proxy_handler_inner(
     peer: SocketAddr,
     req: Request,
 ) -> Response {
-    let (parts, body) = req.into_parts();
+    let (mut parts, body) = req.into_parts();
     let body_context = parts.extensions.get::<Arc<BodyContext>>().unwrap().clone();
     let method = parts.method.clone();
     let path = parts.uri.path().to_string();
@@ -2713,6 +2715,11 @@ async fn user_model_proxy_handler_inner(
         }
     };
     state.store.agent_detect.record(&detection);
+    // Carried to the selected Share's proxy path for the ticker, which no longer
+    // sees the stripped prefix or the removed declaration header.
+    parts
+        .extensions
+        .insert(crate::agent_detect::DetectedAgent(detection.agent));
     state
         .store
         .agent_audit
@@ -3403,6 +3410,22 @@ fn gemini_action(path: &str) -> Option<&str> {
         .map(|(_, action)| action)
 }
 
+/// The Agent shown on the live ticker and stored on the request log for this
+/// request (display only; see [`crate::agent_detect::display_agent`]).
+fn request_display_agent(
+    state: &ServerState,
+    parts: &axum::http::request::Parts,
+) -> Option<crate::agent_detect::AgentKey> {
+    let path = parts.uri.path();
+    crate::agent_detect::display_agent(
+        &parts.extensions,
+        infer_user_model_request_app(path).as_deref(),
+        path,
+        &parts.headers,
+        state.store.agent_detect.mode() != crate::agent_detect::policy::DetectionMode::Off,
+    )
+}
+
 fn infer_user_model_request_app(path: &str) -> Option<String> {
     let path = path
         .split('?')
@@ -4078,6 +4101,7 @@ pub async fn proxy_handler(
 
 async fn proxy_handler_inner(state: ServerState, peer: SocketAddr, req: Request) -> Response {
     let (parts, mut body) = req.into_parts();
+    let display_agent = request_display_agent(&state, &parts);
     let body_context = parts.extensions.get::<Arc<BodyContext>>().unwrap().clone();
     let model_route_dispatch = parts.extensions.get::<ModelRouteDispatch>().cloned();
     let method = parts.method.clone();
@@ -4775,6 +4799,7 @@ async fn proxy_handler_inner(state: ServerState, peer: SocketAddr, req: Request)
                 user_country.to_string(),
                 request_source,
                 model_route_dispatch,
+                display_agent,
             )
             .await;
         }
@@ -5121,6 +5146,7 @@ async fn proxy_handler_inner(state: ServerState, peer: SocketAddr, req: Request)
                 Some(route.subdomain.clone()),
                 client_metadata.country_code.clone(),
                 api_user_email.clone(),
+                display_agent,
             ),
         )
         .await
@@ -5653,6 +5679,7 @@ fn image_generation_request_wants_stream(body: &[u8]) -> bool {
         .unwrap_or(false)
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn handle_image_generation_stream_submit(
     state: &ServerState,
     route: &RouteEntry,
@@ -5663,6 +5690,7 @@ async fn handle_image_generation_stream_submit(
     user_country: String,
     request_source: &str,
     model_route_dispatch: Option<ModelRouteDispatch>,
+    display_agent: Option<crate::agent_detect::AgentKey>,
 ) -> Response {
     let Some(share_id) = route.share_id.as_deref() else {
         return json_error_response(StatusCode::NOT_FOUND, "share-not-found");
@@ -5904,6 +5932,7 @@ async fn handle_image_generation_stream_submit(
             Some(route.subdomain.clone()),
             Some(user_country.clone()),
             api_user_email.clone(),
+            display_agent,
         ),
     )
     .await

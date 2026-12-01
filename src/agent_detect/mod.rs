@@ -185,6 +185,36 @@ pub struct AgentDetectError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentPathPrefix(pub String);
 
+/// The Agent the unified API host resolved for a request, carried as a request
+/// extension into the selected Share's proxy path. Display only: it feeds the
+/// live ticker and the request log, never routing or billing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DetectedAgent(pub Option<AgentKey>);
+
+/// The Agent to show for a request: the one the unified host already resolved,
+/// otherwise a best-effort detection on this request. Never fails; a malformed
+/// declaration is simply not shown.
+pub fn display_agent(
+    extensions: &axum::http::Extensions,
+    app_type: Option<&str>,
+    path: &str,
+    headers: &HeaderMap,
+    run_fingerprint: bool,
+) -> Option<AgentKey> {
+    if let Some(DetectedAgent(agent)) = extensions.get::<DetectedAgent>() {
+        return *agent;
+    }
+    detect_agent_with(
+        None,
+        app_type,
+        &path_template(path),
+        headers,
+        run_fingerprint,
+    )
+    .ok()
+    .and_then(|detection| detection.agent)
+}
+
 /// Read access to request headers. Implemented for live `HeaderMap`s and for
 /// redacted audit samples, so the same rules run on both.
 pub trait HeaderView {

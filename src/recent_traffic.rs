@@ -66,6 +66,10 @@ pub struct RecentRequestEvent {
     pub usage_revision: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request_agent: Option<String>,
+    /// Agent CLI the Router recognised for this request (`claude-code`,
+    /// `codex`, ...). Display only; `request_agent` above is the app family.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requested_model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -110,6 +114,7 @@ impl Default for RecentRequestEvent {
             stream_status: None,
             usage_revision: None,
             request_agent: None,
+            agent_key: None,
             requested_model: None,
             actual_model: None,
             model: None,
@@ -171,6 +176,7 @@ impl RecentTraffic {
             share_subdomain,
             user_country_iso2,
             user_email,
+            None,
         )
         .await;
         request_id
@@ -184,6 +190,7 @@ impl RecentTraffic {
         share_subdomain: Option<String>,
         user_country_iso2: Option<String>,
         user_email: Option<String>,
+        agent_key: Option<crate::agent_detect::AgentKey>,
     ) {
         let user_country_iso3 = user_country_iso2
             .as_deref()
@@ -206,6 +213,7 @@ impl RecentTraffic {
             stream_status: None,
             usage_revision: None,
             request_agent: None,
+            agent_key: agent_key.map(|key| key.as_str().to_string()),
             requested_model: None,
             actual_model: None,
             model: None,
@@ -260,6 +268,7 @@ impl RecentTraffic {
             stream_status: None,
             usage_revision: None,
             request_agent: None,
+            agent_key: None,
             requested_model: None,
             actual_model: None,
             model: None,

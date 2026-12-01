@@ -452,3 +452,38 @@ fn fixtures_detect_the_expected_agent() {
         assert!(covered.contains(&agent), "no fixture detects {agent}");
     }
 }
+
+#[test]
+fn display_agent_prefers_the_unified_host_detection() {
+    let mut extensions = axum::http::Extensions::new();
+    extensions.insert(DetectedAgent(Some(AgentKey::OpenCode)));
+    // The resolved Agent wins even though this request now declares another.
+    let declared = headers(&[(AGENT_HEADER, "codex")]);
+    assert_eq!(
+        display_agent(&extensions, Some("codex"), "/v1/responses", &declared, true),
+        Some(AgentKey::OpenCode)
+    );
+
+    // A resolved "unknown" stays unknown rather than being re-detected.
+    let mut unknown = axum::http::Extensions::new();
+    unknown.insert(DetectedAgent(None));
+    assert_eq!(
+        display_agent(&unknown, Some("codex"), "/v1/responses", &declared, true),
+        None
+    );
+}
+
+#[test]
+fn display_agent_detects_direct_requests_and_ignores_bad_declarations() {
+    let empty = axum::http::Extensions::new();
+    let declared = headers(&[(AGENT_HEADER, "codex")]);
+    assert_eq!(
+        display_agent(&empty, Some("codex"), "/v1/responses", &declared, false),
+        Some(AgentKey::Codex)
+    );
+    let malformed = headers(&[(AGENT_HEADER, "not-an-agent")]);
+    assert_eq!(
+        display_agent(&empty, Some("codex"), "/v1/responses", &malformed, true),
+        None
+    );
+}

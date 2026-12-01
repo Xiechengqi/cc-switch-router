@@ -26,7 +26,7 @@
     "test:share-account-reset-browser": "node scripts/share-account-reset-browser-test.mjs",
     "test:share-model-probe": "tsx --test lib/share-model-probe.test.ts lib/share-local-test.test.ts lib/share-local-test-consent.test.ts lib/share-connection-token.test.ts lib/zen-cli.test.ts",
     "test:model-routing": "tsx --test lib/model-routing.test.ts lib/model-routing-session.test.ts lib/model-routing-test-session.test.ts lib/model-routing-commands.test.ts lib/model-routing-traffic.test.ts components/dashboard/model-hub-share-summary.test.tsx components/dashboard/model-hub-traffic.test.tsx lib/agent-access.test.ts",
-    "test:agent-detection": "tsx --test lib/agent-detection.test.ts",
+    "test:agent-detection": "tsx --test lib/agent-detection.test.ts lib/agent-logos.test.ts",
     "test:model-price-effectivity": "tsx --test lib/model-price-effectivity.test.ts",
     "test:share-model-health-heatmap": "tsx --test lib/share-health.test.ts components/dashboard/share-model-health-heatmap.test.ts components/dashboard/client-online-heatmap.test.ts",
     "test:client-upgrade-state": "tsx --test components/dashboard/client-upgrade-state.test.ts components/dashboard/client-ops.test.ts",

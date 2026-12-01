@@ -2187,7 +2187,7 @@ async fn dashboard(
         confirmed_request_events(&snapshot, &response, &global_ticker_logs);
     response.user_country_counts = confirmed_country_counts;
     response.recent_request_events = confirmed_events;
-    apply_dashboard_request_log_visibility(&mut response, viewer_is_admin);
+    apply_dashboard_request_log_visibility(&mut response, viewer_is_admin, viewer_email.as_deref());
     let (body, etag) = dashboard_body_and_etag(&response)?;
     state
         .dashboard_cache
@@ -2716,7 +2716,15 @@ fn confirmed_request_events(
     (events, snapshot.country_counts.clone())
 }
 
-fn apply_dashboard_request_log_visibility(response: &mut DashboardResponse, viewer_is_admin: bool) {
+/// Strips session ids and masks other people's emails in every request log the
+/// dashboard ships. The full email is kept for an admin, for a manager of the
+/// Share, and for the requester themself; everyone else, signed in or not,
+/// sees `r***r@example.com`.
+fn apply_dashboard_request_log_visibility(
+    response: &mut DashboardResponse,
+    viewer_is_admin: bool,
+    viewer_email: Option<&str>,
+) {
     let share_log_access = response
         .shares
         .iter()
@@ -2725,24 +2733,47 @@ fn apply_dashboard_request_log_visibility(response: &mut DashboardResponse, view
             (share.share_id.clone(), can_view_all)
         })
         .collect::<HashMap<_, _>>();
-    for share in &mut response.shares {
-        let can_view_all = share_log_access
-            .get(&share.share_id)
+    let can_view_all = |share_id: &str| {
+        share_log_access
+            .get(share_id)
             .copied()
-            .unwrap_or(viewer_is_admin);
-        if !can_view_all {
+            .unwrap_or(viewer_is_admin)
+    };
+    for share in &mut response.shares {
+        if !can_view_all(&share.share_id) {
             remove_share_request_session_ids(&mut share.recent_requests);
+            for log in &mut share.recent_requests {
+                mask_foreign_request_email(&mut log.user_email, viewer_email);
+            }
         }
     }
 
     for share in &mut response.ticker_shares {
-        let can_view_all = share_log_access
-            .get(&share.share_id)
-            .copied()
-            .unwrap_or(viewer_is_admin);
-        if !can_view_all {
+        if !can_view_all(&share.share_id) {
             remove_share_request_session_ids(&mut share.recent_requests);
+            for log in &mut share.recent_requests {
+                mask_foreign_request_email(&mut log.user_email, viewer_email);
+            }
         }
+    }
+
+    for event in &mut response.recent_request_events {
+        if !can_view_all(&event.share_id) {
+            mask_foreign_request_email(&mut event.user_email, viewer_email);
+        }
+    }
+}
+
+/// Masks a requester email unless it is the viewer's own.
+fn mask_foreign_request_email(email: &mut Option<String>, viewer_email: Option<&str>) {
+    let Some(value) = email.as_deref().map(str::trim).filter(|v| !v.is_empty()) else {
+        return;
+    };
+    let own = viewer_email
+        .map(str::trim)
+        .is_some_and(|viewer| !viewer.is_empty() && viewer.eq_ignore_ascii_case(value));
+    if !own {
+        *email = Some(crate::store::mask_email(value));
     }
 }
 
@@ -2777,6 +2808,9 @@ fn merge_persisted_ticker_event(target: &mut RecentRequestEvent, mut source: Rec
     if source.request_agent.is_none() {
         source.request_agent = target.request_agent.clone();
     }
+    if source.agent_key.is_none() {
+        source.agent_key = target.agent_key.clone();
+    }
     if source.requested_model.is_none() {
         source.requested_model = target.requested_model.clone();
     }
@@ -2808,7 +2842,7 @@ fn option_string_is_blank(value: &Option<String>) -> bool {
 
 fn live_request_context_by_request_id(
     snapshot: &RecentTrafficSnapshot,
-) -> HashMap<String, (Option<String>, Option<String>, Option<String>)> {
+) -> HashMap<String, crate::store::LiveRequestContext> {
     snapshot
         .events
         .iter()
@@ -2816,15 +2850,17 @@ fn live_request_context_by_request_id(
             event.user_country.is_some()
                 || event.user_country_iso3.is_some()
                 || event.user_email.is_some()
+                || event.agent_key.is_some()
         })
         .map(|event| {
             (
                 event.request_id.clone(),
-                (
-                    event.user_country.clone(),
-                    event.user_country_iso3.clone(),
-                    event.user_email.clone(),
-                ),
+                crate::store::LiveRequestContext {
+                    user_country: event.user_country.clone(),
+                    user_country_iso3: event.user_country_iso3.clone(),
+                    user_email: event.user_email.clone(),
+                    agent_key: event.agent_key.clone(),
+                },
             )
         })
         .collect()
@@ -2837,17 +2873,18 @@ fn enrich_share_ticker_logs_with_live_country(
     let context_by_request_id = live_request_context_by_request_id(snapshot);
     for share in ticker_shares {
         for log in &mut share.recent_requests {
-            if let Some((user_country, user_country_iso3, user_email)) =
-                context_by_request_id.get(&log.request_id)
-            {
+            if let Some(context) = context_by_request_id.get(&log.request_id) {
                 if log.user_country.is_none() {
-                    log.user_country = user_country.clone();
+                    log.user_country = context.user_country.clone();
                 }
                 if log.user_country_iso3.is_none() {
-                    log.user_country_iso3 = user_country_iso3.clone();
+                    log.user_country_iso3 = context.user_country_iso3.clone();
                 }
-                if let Some(user_email) = user_email.as_ref() {
+                if let Some(user_email) = context.user_email.as_ref() {
                     log.user_email = Some(user_email.clone());
+                }
+                if log.agent_key.is_none() {
+                    log.agent_key = context.agent_key.clone();
                 }
             }
         }
@@ -2873,6 +2910,9 @@ fn merge_ticker_event_usage(target: &mut RecentRequestEvent, source: &RecentRequ
     }
     if target.request_agent.is_none() {
         target.request_agent = source.request_agent.clone();
+    }
+    if target.agent_key.is_none() {
+        target.agent_key = source.agent_key.clone();
     }
     if target.requested_model.is_none() {
         target.requested_model = source.requested_model.clone();
@@ -3016,6 +3056,7 @@ fn share_log_to_ticker_event(
         stream_status: log.stream_status.clone(),
         usage_revision: Some(log.usage_revision),
         request_agent: (!log.request_agent.is_empty()).then(|| log.request_agent.clone()),
+        agent_key: log.agent_key.clone(),
         requested_model: (!log.requested_model.is_empty()).then(|| log.requested_model.clone()),
         actual_model: (!log.actual_model.is_empty()).then(|| log.actual_model.clone()),
         model: (!log.model.is_empty()).then(|| log.model.clone()),
@@ -6203,6 +6244,7 @@ mod tests {
             user_country: None,
             user_country_iso3: None,
             user_email: None,
+            agent_key: None,
             media_task_id: None,
             media_status: None,
             video_duration_seconds: None,
@@ -6278,7 +6320,7 @@ mod tests {
     }
 
     #[test]
-    fn dashboard_request_log_visibility_keeps_public_share_identity_without_internal_sessions() {
+    fn dashboard_request_log_visibility_masks_foreign_emails_and_drops_sessions() {
         let mut own_share_log = share_log("req-own", 2);
         own_share_log.user_email = Some("viewer@example.com".into());
         own_share_log.session_id = Some("own-session".into());
@@ -6305,7 +6347,8 @@ mod tests {
             },
         ];
 
-        apply_dashboard_request_log_visibility(&mut response, false);
+        // A signed-in viewer keeps their own email; another user's is masked.
+        apply_dashboard_request_log_visibility(&mut response, false, Some("Viewer@Example.com"));
 
         let ticker_logs = &response.ticker_shares[0].recent_requests;
         assert_eq!(ticker_logs.len(), 2);
@@ -6316,7 +6359,7 @@ mod tests {
         assert!(ticker_logs[0].session_id.is_none());
         assert_eq!(
             ticker_logs[1].user_email.as_deref(),
-            Some("foreign@example.com")
+            Some("f***n@example.com")
         );
         assert!(ticker_logs[1].session_id.is_none());
         assert_eq!(
@@ -6325,18 +6368,40 @@ mod tests {
         );
         assert_eq!(
             response.recent_request_events[1].user_email.as_deref(),
-            Some("foreign@example.com")
+            Some("f***n@example.com")
         );
 
         let mut detail_logs = vec![own_share_log, foreign_share_log];
         remove_share_request_session_ids(&mut detail_logs);
         assert_eq!(detail_logs.len(), 2);
         assert_eq!(detail_logs[0].request_id, "req-own");
-        assert_eq!(
-            detail_logs[1].user_email.as_deref(),
-            Some("foreign@example.com")
-        );
         assert!(detail_logs.iter().all(|log| log.session_id.is_none()));
+    }
+
+    #[test]
+    fn dashboard_request_log_visibility_masks_every_email_for_anonymous_visitors() {
+        let mut log = share_log("req-anon", 1);
+        log.user_email = Some("router@sgptokenswitch.cc".into());
+        let mut response = dashboard_response(vec![ticker_share(vec![log])]);
+        response.recent_request_events = vec![RecentRequestEvent {
+            request_id: "req-anon".into(),
+            share_id: "share-1".into(),
+            user_email: Some("router@sgptokenswitch.cc".into()),
+            ..Default::default()
+        }];
+
+        apply_dashboard_request_log_visibility(&mut response, false, None);
+
+        assert_eq!(
+            response.ticker_shares[0].recent_requests[0]
+                .user_email
+                .as_deref(),
+            Some("r***r@sgptokenswitch.cc")
+        );
+        assert_eq!(
+            response.recent_request_events[0].user_email.as_deref(),
+            Some("r***r@sgptokenswitch.cc")
+        );
     }
 
     #[test]
@@ -6352,7 +6417,7 @@ mod tests {
             ..Default::default()
         }];
 
-        apply_dashboard_request_log_visibility(&mut response, true);
+        apply_dashboard_request_log_visibility(&mut response, true, None);
 
         assert_eq!(
             response.ticker_shares[0].recent_requests[0]

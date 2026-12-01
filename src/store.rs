@@ -1240,6 +1240,16 @@ pub struct NewShareRequestErrorSnapshot {
     pub request_source: String,
 }
 
+/// What the Router saw of a live request that the Client's synced log cannot
+/// carry: the end user's country and email, and the Agent CLI it recognised.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LiveRequestContext {
+    pub user_country: Option<String>,
+    pub user_country_iso3: Option<String>,
+    pub user_email: Option<String>,
+    pub agent_key: Option<String>,
+}
+
 #[derive(Debug, Clone)]
 pub struct ShareRequestLogBatchSyncResult {
     pub acks: Vec<ShareRequestLogSyncAck>,
@@ -8930,7 +8940,7 @@ impl AppStore {
                         request_kind, operation, parent_request_id, error_message, media_task_id, media_status,
                         video_duration_seconds, video_resolution, video_aspect_ratio,
                         cache_usage_observed, usage_estimated,
-                        started_at_ms, quota_source_ref, quota_source_epoch, quota_bucket_id, cache_creation_5m_tokens, cache_creation_1h_tokens, service_terminal_json
+                        started_at_ms, quota_source_ref, quota_source_epoch, quota_bucket_id, cache_creation_5m_tokens, cache_creation_1h_tokens, service_terminal_json, agent_key
                  FROM share_request_logs
                  WHERE share_id = ?1
                    AND COALESCE(is_health_check, 0) = 0
@@ -12771,10 +12781,7 @@ impl AppStore {
         input: ShareRequestLogBatchSyncRequest,
         metadata: ClientMetadata,
         _current_user_email: &str,
-        live_request_context_by_id: HashMap<
-            String,
-            (Option<String>, Option<String>, Option<String>),
-        >,
+        live_request_context_by_id: HashMap<String, LiveRequestContext>,
     ) -> Result<ShareRequestLogBatchSyncResult, AppError> {
         if input.logs.len() > 500 {
             return Err(AppError::BadRequest("too many Share request logs".into()));
@@ -12876,18 +12883,19 @@ impl AppStore {
                         && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
                 });
             }
-            if let Some((user_country, user_country_iso3, user_email)) =
-                live_request_context_by_id.get(&log.request_id)
-            {
+            if let Some(context) = live_request_context_by_id.get(&log.request_id) {
                 if log.user_country.is_none() {
-                    log.user_country = user_country.clone();
+                    log.user_country = context.user_country.clone();
                 }
                 if log.user_country_iso3.is_none() {
-                    log.user_country_iso3 = user_country_iso3.clone();
+                    log.user_country_iso3 = context.user_country_iso3.clone();
                 }
-                if let Some(user_email) = user_email.as_ref() {
+                if let Some(user_email) = context.user_email.as_ref() {
                     log.user_email = Some(user_email.clone());
                 }
+                // Only the Router knows the Agent; a Client value never parses
+                // (`skip_deserializing`), so this is the sole writer.
+                log.agent_key = context.agent_key.clone();
             }
             acks.push(ShareRequestLogSyncAck {
                 request_id: log.request_id.clone(),
@@ -18500,8 +18508,8 @@ fn upsert_share_request_log_tx(
             is_streaming, session_id, user_country, user_country_iso3, user_email, is_health_check, created_at,
             request_kind, operation, parent_request_id, error_message, media_task_id, media_status,
             video_duration_seconds, video_resolution, video_aspect_ratio,
-            cache_creation_5m_tokens, cache_creation_1h_tokens, service_terminal_json
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41, ?42, ?43, ?44, ?45, ?46, ?47, ?48, ?49, ?50)
+            cache_creation_5m_tokens, cache_creation_1h_tokens, service_terminal_json, agent_key
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41, ?42, ?43, ?44, ?45, ?46, ?47, ?48, ?49, ?50, ?51)
         ON CONFLICT(request_id) DO UPDATE SET
             installation_id = excluded.installation_id,
             share_id = excluded.share_id,
@@ -18538,6 +18546,7 @@ fn upsert_share_request_log_tx(
             user_country = COALESCE(excluded.user_country, share_request_logs.user_country),
             user_country_iso3 = COALESCE(excluded.user_country_iso3, share_request_logs.user_country_iso3),
             user_email = COALESCE(excluded.user_email, share_request_logs.user_email),
+            agent_key = COALESCE(excluded.agent_key, share_request_logs.agent_key),
             is_health_check = excluded.is_health_check,
             created_at = excluded.created_at
             , request_kind = excluded.request_kind
@@ -18609,6 +18618,7 @@ fn upsert_share_request_log_tx(
             cache_creation_5m_tokens.map(i64::from),
             cache_creation_1h_tokens.map(i64::from),
             log.service_terminal.as_ref().map(serde_json::to_string).transpose().map_err(|e| AppError::Internal(e.to_string()))?,
+            log.agent_key,
         ],
     )
     .map_err(|e| AppError::Internal(format!("upsert share request log failed: {e}")))?;
@@ -22608,6 +22618,7 @@ mod token_period_window_tests {
                 user_country: None,
                 user_country_iso3: None,
                 user_email: Some(email.to_string()),
+                agent_key: None,
                 media_task_id: None,
                 media_status: None,
                 video_duration_seconds: None,
@@ -26135,7 +26146,7 @@ fn list_global_recent_share_request_logs(
                     request_kind, operation, parent_request_id, error_message, media_task_id, media_status,
                     video_duration_seconds, video_resolution, video_aspect_ratio,
                     cache_usage_observed, usage_estimated,
-                    started_at_ms, quota_source_ref, quota_source_epoch, quota_bucket_id, cache_creation_5m_tokens, cache_creation_1h_tokens, service_terminal_json
+                    started_at_ms, quota_source_ref, quota_source_epoch, quota_bucket_id, cache_creation_5m_tokens, cache_creation_1h_tokens, service_terminal_json, agent_key
              FROM share_request_logs
              WHERE COALESCE(is_health_check, 0) = 0
              ORDER BY created_at DESC, request_id DESC
@@ -26164,7 +26175,7 @@ fn list_recent_share_request_logs(
                     request_kind, operation, parent_request_id, error_message, media_task_id, media_status,
                     video_duration_seconds, video_resolution, video_aspect_ratio,
                     cache_usage_observed, usage_estimated,
-                    started_at_ms, quota_source_ref, quota_source_epoch, quota_bucket_id, cache_creation_5m_tokens, cache_creation_1h_tokens, service_terminal_json
+                    started_at_ms, quota_source_ref, quota_source_epoch, quota_bucket_id, cache_creation_5m_tokens, cache_creation_1h_tokens, service_terminal_json, agent_key
              FROM (
                  SELECT request_id, share_id, share_name, provider_id, provider_name, app_type, model,
                         request_model, request_agent, requested_model, actual_model, actual_model_source,
@@ -26176,7 +26187,7 @@ fn list_recent_share_request_logs(
                         request_kind, operation, parent_request_id, error_message, media_task_id, media_status,
                         video_duration_seconds, video_resolution, video_aspect_ratio,
                         cache_usage_observed, usage_estimated,
-                        started_at_ms, quota_source_ref, quota_source_epoch, quota_bucket_id, cache_creation_5m_tokens, cache_creation_1h_tokens, service_terminal_json,
+                        started_at_ms, quota_source_ref, quota_source_epoch, quota_bucket_id, cache_creation_5m_tokens, cache_creation_1h_tokens, service_terminal_json, agent_key,
                         ROW_NUMBER() OVER (
                             PARTITION BY share_id
                             ORDER BY created_at DESC, request_id DESC
@@ -26278,6 +26289,7 @@ fn map_share_request_log_row(row: &crate::db::Row<'_>) -> crate::db::Result<Shar
                 )
             })?,
         usage_estimated: row.get::<_, i64>(45)? != 0,
+        agent_key: row.get(53)?,
     })
 }
 
@@ -38298,6 +38310,7 @@ pub(crate) mod tests {
             user_country: None,
             user_country_iso3: None,
             user_email: None,
+            agent_key: None,
             media_task_id: None,
             media_status: None,
             video_duration_seconds: None,
@@ -54714,6 +54727,7 @@ pub(crate) mod tests {
                     user_country: None,
                     user_country_iso3: None,
                     user_email: None,
+                    agent_key: None,
                     media_task_id: None,
                     media_status: None,
                     video_duration_seconds: None,
@@ -54906,6 +54920,7 @@ pub(crate) mod tests {
             user_country: None,
             user_country_iso3: None,
             user_email: Some("stale@example.com".into()),
+            agent_key: None,
             media_task_id: None,
             media_status: None,
             video_duration_seconds: None,
@@ -54928,11 +54943,12 @@ pub(crate) mod tests {
 
         let live_request_context_by_id = HashMap::from([(
             "req-1".to_string(),
-            (
-                Some("JP".into()),
-                Some("JPN".into()),
-                Some("actual@example.com".into()),
-            ),
+            LiveRequestContext {
+                user_country: Some("JP".into()),
+                user_country_iso3: Some("JPN".into()),
+                user_email: Some("actual@example.com".into()),
+                agent_key: Some("codex".into()),
+            },
         )]);
         let initial_sync = store
             .batch_sync_share_request_logs(
@@ -55032,7 +55048,18 @@ pub(crate) mod tests {
                 },
             )
             .expect("count synced request logs");
+        // The Router-detected Agent survives later syncs that no longer carry
+        // live context.
+        let agent_key: Option<String> = conn
+            .query_row(
+                "SELECT agent_key FROM share_request_logs
+                 WHERE installation_id = ?1 AND request_id = ?2",
+                params!["inst-logs", "req-1"],
+                |row| row.get(0),
+            )
+            .expect("read synced agent key");
         drop(conn);
+        assert_eq!(agent_key.as_deref(), Some("codex"));
         assert_eq!(stored_count, 1);
         assert_eq!(user_country.as_deref(), Some("JP"));
         assert_eq!(user_country_iso3.as_deref(), Some("JPN"));

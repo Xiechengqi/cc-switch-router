@@ -8,8 +8,10 @@ import { useDashboardViewState } from "@/components/dashboard/dashboard-view-sta
 import { MapCountryTooltip } from "@/components/dashboard/map-country-tooltip";
 import type { CountryBoard, CountryMapPoint, DashboardResponse, MapPoint, RecentRequestEvent, ShareRequestLog } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { agentLogo } from "@/lib/agent-logos";
 import { computeMapOffsetY, DEFAULT_MAP_DISPLAY, MAP_VIEWPORT_HEIGHT_PX } from "@/lib/map-display-settings";
 import { usePersistentState } from "@/lib/use-persistent-state";
+import { AgentLogo } from "@/components/common/agent-logo";
 import { CountryFlag } from "@/components/common/country-flag";
 import { StatsStrip } from "@/components/dashboard/stats-strip";
 
@@ -143,8 +145,8 @@ function formatTickerLatency(value?: number) {
   return `${text.replace(/\.0+$/, "").replace(/(\.\d*[1-9])0+$/, "$1")}s`;
 }
 
-function tickerDetail(meta?: TickerMeta) {
-  const agent = meta?.requestAgent || "";
+function tickerDetail(meta?: TickerMeta, { omitAgent = false }: { omitAgent?: boolean } = {}) {
+  const agent = omitAgent ? "" : meta?.requestAgent || "";
   const requested = meta?.requestedModel || meta?.requestModel || "";
   const actual = meta?.actualModel || meta?.model || "";
   const modelName = [agent, requested && actual && requested !== actual ? `${requested} -> ${actual}` : actual || requested || "-"].filter(Boolean).join(" · ");
@@ -163,6 +165,18 @@ function tickerDetail(meta?: TickerMeta) {
         : "tokens …"
       : `${compactTickerTokens(tokenTotal)} token${tokenTotal === 1 ? "" : "s"}`;
   return [meta?.userEmail || "", modelName, latency, tokens].filter(Boolean).join(" · ");
+}
+
+/** Ticker detail text, led by the recognised Agent CLI's logo when there is one. */
+function TickerDetail({ meta }: { meta?: TickerMeta }) {
+  // An unknown key draws no logo, so the app-family text stays as before.
+  const hasLogo = agentLogo(meta?.agentKey) !== null;
+  return (
+    <>
+      {hasLogo ? <AgentLogo agentKey={meta?.agentKey} className="mr-1 align-[-2px]" /> : null}
+      {tickerDetail(meta, { omitAgent: hasLogo })}
+    </>
+  );
 }
 
 function resolveMapHeatCounts(
@@ -446,6 +460,7 @@ function RequestTickerPanel({ data }: { data: DashboardResponse | null }) {
                 userCountry: item?.userCountry || event.userCountry,
                 userCountryIso3: item?.userCountryIso3 || event.userCountryIso3,
                 requestAgent: event.requestAgent || item?.requestAgent,
+                agentKey: event.agentKey || item?.agentKey,
                 requestedModel: event.requestedModel || item?.requestedModel,
                 actualModel: event.actualModel || item?.actualModel,
                 model: event.model || item?.model,
@@ -476,7 +491,7 @@ function RequestTickerPanel({ data }: { data: DashboardResponse | null }) {
                 >
                   <span className="inline-flex h-4 shrink-0 select-text items-center font-mono text-slate-500">{formatTickerTime(event.startedAt || event.createdAt, item?.createdAt, locale)}</span>
                   <span className={`inline-flex h-4 shrink-0 select-none items-center rounded px-1.5 font-mono text-[10px] font-semibold ${failed ? "bg-rose-100 text-rose-700" : "bg-emerald-100 text-emerald-700"}`}>{badge}</span>
-                  <span className="min-w-0 flex-1 select-text whitespace-normal break-words text-[11px] leading-4 text-slate-700"><strong className="font-semibold">{subdomain}</strong>{countryCode ? <> · <CountryFlag code={countryCode} size="compact" title={countryCode} /></> : null} · {tickerDetail(mergedItem)}</span>
+                  <span className="min-w-0 flex-1 select-text whitespace-normal break-words text-[11px] leading-4 text-slate-700"><strong className="font-semibold">{subdomain}</strong>{countryCode ? <> · <CountryFlag code={countryCode} size="compact" title={countryCode} /></> : null} · <TickerDetail meta={mergedItem} /></span>
                 </div>
               );
             })}

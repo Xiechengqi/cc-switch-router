@@ -1021,6 +1021,8 @@ export type ShareRequestLog = {
   model: string;
   requestModel?: string;
   requestAgent: string;
+  /** Agent CLI the Router recognised; display only, absent when unknown. */
+  agentKey?: AgentKey | null;
   requestedModel?: string;
   actualModel?: string;
   actualModelSource?: string;
@@ -1429,6 +1431,8 @@ export type RecentRequestEvent = {
   isInflight?: boolean;
   latencyMs?: number;
   requestAgent?: string;
+  /** Agent CLI the Router recognised; display only, absent when unknown. */
+  agentKey?: AgentKey | null;
   requestedModel?: string;
   actualModel?: string;
   model?: string;

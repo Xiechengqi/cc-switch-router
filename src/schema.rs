@@ -507,6 +507,10 @@ const MIGRATIONS: &[(i64, &str)] = &[
         146,
         include_str!("../schema/0146_client_lease_physical_host.sql"),
     ),
+    (
+        147,
+        include_str!("../schema/0147_share_request_log_agent_key.sql"),
+    ),
 ];
 
 pub fn apply(conn: &Connection) -> Result<(), AppError> {

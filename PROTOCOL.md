@@ -660,6 +660,8 @@ Server 通过签名接口 `POST /v1/share-request-logs/batch-sync` 上送同一 
 - Router 按 `requestId` 合并代理观测、签名 Share 日志和 Gateway 观测。终态优先于处理中，低版本重放不能覆盖较新的终态。代理亲自中止请求的超时、传输或协议故障会保留，即使 Server 随后记录到下游断开。
 - `share_request_logs` 接受相同或更高的 `usageRevision`，同版本的 pending 重放不会覆盖已有签名终态。
 - 旧 Server 未发送这些字段时，Router 按 `usageState=observed`、`usageRevision=0` 兼容；新 Server 必须发送明确状态。
+- `agentKey`（`claude-code` / `codex` / `grok` / `agy` / `opencode` / `pi`）只由 Router 写入：统一入口沿用 9.2 的 Agent 识别结果（Owner 模式为 `off` 时只认显式声明，见 9.6），直连 Share 的请求按同一规则（不含路径前缀）尽力识别。它只用于首页地图 ticker 和请求日志展示，不参与选路、计费或容量统计（这些仍读应用族 `requestAgent`）。Server 上送的同名字段被忽略；识别不出时省略，前端不显示图标。
+- Dashboard（`GET /v1/dashboard`）返回的请求日志和 `recentRequestEvents` 中，`userEmail` 只对管理员、该 Share 的管理者和请求者本人保留原值，其余访客（含匿名）看到 `r***r@example.com` 形式的掩码；`sessionId` 规则不变。
 - `not_applicable` 不代表 token 为零；Image/Video 卡片不得渲染 token grid。`GET /v1/shares/:id/request-logs?requestKind=text|image|video` 在分页前过滤，并排除 `isHealthCheck=true` 记录。Dashboard 侧边栏以三个 Tab 读取同一接口；Image Tab 可用同一个 canonical `requestId` 关联旧图片结果表中的受控预览 URL。
 - `GET /v1/shares/:id/recent-errors` 是公开只读接口，返回该 Share 最近 3 条已提交 HTTP 状态的非 2xx 快照（文本/图片共用槽位）。响应体按原样保存，截断仅发生在 8192 字节并追加 `...`。Owner/admin 看到完整 caller email；匿名与非 owner 看到 `mask_email` 后的邮箱。本接口不返回请求体、Authorization 或 IP，也不改写 `share_request_logs`。
 
