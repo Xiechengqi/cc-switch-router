@@ -42,7 +42,7 @@ export function OperationsPage() {
     const url = new URL(window.location.href);
     url.searchParams.set("section", section);
     url.searchParams.delete("view");
-    url.searchParams.delete("c2cOrder");
+    url.searchParams.delete("voucherOrder");
     url.hash = "";
     window.history.replaceState(window.history.state, "", url);
     setActive(section);

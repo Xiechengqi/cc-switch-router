@@ -1615,7 +1615,7 @@ export type SettingsPanelId =
   | "wallet_general"
   | "payment_channels"
   | "wallet_risk"
-  | "wallet_c2c"
+  | "wallet_vouchers"
   | "email_health"
   | "telegram_health"
   | "bark_health";

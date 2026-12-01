@@ -17,23 +17,19 @@ const LINK_BUTTON = "inline-flex min-h-11 items-center gap-1 whitespace-nowrap r
 
 /**
  * Only what needs the person now: an unpaid top-up, a top-up being confirmed,
- * a legacy return request, or C2C trades in progress. Renders nothing when there is nothing to do.
+ * a legacy return request, or voucher orders in progress. Renders nothing when there is nothing to do.
  */
 export function WalletPendingActions({
   topups,
   awaitingReturns,
-  c2cActive,
   voucherOrders,
   onChanged,
-  onOpenC2C,
   onTopupChanged,
 }: {
   topups: MarketWalletTopup[];
   awaitingReturns: AwaitingReturn[];
-  c2cActive: number;
   voucherOrders: number;
   onChanged: () => Promise<void>;
-  onOpenC2C: () => void;
   onTopupChanged: (order: MarketWalletTopup) => void;
 }) {
   const { t, locale } = useLocaleText();
@@ -43,7 +39,7 @@ export function WalletPendingActions({
   const [error, setError] = React.useState("");
   const time = (value: string) => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(new Date(value));
   const open = topups.filter(isOpenTopup);
-  const count = open.length + awaitingReturns.length + (c2cActive > 0 ? 1 : 0) + (voucherOrders > 0 ? 1 : 0);
+  const count = open.length + awaitingReturns.length + (voucherOrders > 0 ? 1 : 0);
   if (!count && !notice && !error) return null;
 
   const run = async (id: string, work: () => Promise<unknown>, done?: string) => {
@@ -127,14 +123,6 @@ export function WalletPendingActions({
           <p className="text-sm font-semibold">{t("walletPage.voucherActive",{count:voucherOrders})}</p>
           <Link className={LINK_BUTTON} href="/account/wallet/?task=vouchers&view=orders">{t("walletPage.view")}<ArrowRight className="size-4" aria-hidden /></Link>
         </li>}
-        {c2cActive > 0 ? (
-          <li className={ROW}>
-            <p className="text-sm font-semibold">{t("walletPage.c2cActive", { count: c2cActive })}</p>
-            <button type="button" className={LINK_BUTTON} onClick={onOpenC2C}>
-              {t("walletPage.view")}<ArrowRight className="size-4" aria-hidden />
-            </button>
-          </li>
-        ) : null}
       </ul>
       <ConfirmAlertDialog
         open={!!closing}

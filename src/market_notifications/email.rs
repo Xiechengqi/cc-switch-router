@@ -134,6 +134,9 @@ pub(super) fn destination(item: &Claimed, dashboard: &str) -> Option<String> {
     if provider {
         url.query_pairs_mut().append_pair("tab", "income");
     }
+    if item.event_kind == "voucher_seller_changed" {
+        url.query_pairs_mut().append_pair("task", "vouchers");
+    }
     if handler {
         url.query_pairs_mut()
             .append_pair("section", "finance")
@@ -141,8 +144,6 @@ pub(super) fn destination(item: &Claimed, dashboard: &str) -> Option<String> {
                 "view",
                 if item.event_kind == "voucher_order_updated" {
                     "vouchers"
-                } else if item.event_kind.starts_with("c2c_") {
-                    "c2c-orders"
                 } else {
                     "cases"
                 },
@@ -151,8 +152,6 @@ pub(super) fn destination(item: &Claimed, dashboard: &str) -> Option<String> {
     if let Some(id) = field(&item.payload, "orderId") {
         let key = if item.event_kind == "voucher_order_updated" {
             "voucherOrder"
-        } else if item.event_kind.starts_with("c2c_") {
-            "c2cOrder"
         } else {
             "topup"
         };
@@ -229,10 +228,6 @@ pub(super) fn render(item: &Claimed, dashboard: &str) -> (String, String, String
             "Wallet security recovery",
             "The deployment administrator approved wallet recovery. Existing Passkeys and other sessions were revoked. If this was not you, contact your deployment administrator immediately.",
         ),
-        "c2c_buyer_restriction_changed" => (
-            "C2C purchase restriction corrected",
-            "An independent handler corrected a false-payment restriction. The original decision is retained; any other active restrictions still apply.",
-        ),
         "wallet_transfer_sent" => (
             "Transfer sent",
             "Your platform credit was transferred to the recipient below. This transfer cannot be undone.",
@@ -253,77 +248,26 @@ pub(super) fn render(item: &Claimed, dashboard: &str) -> (String, String, String
             "Voucher order updated",
             "Open the order to review payment, delivery or dispute information.",
         ),
-        "c2c_order_updated" => match (action, field(p, "status").unwrap_or(""), role) {
-            ("release_reminder", _, "seller") => (
-                "C2C payment awaiting your review",
-                "The buyer previously reported payment. Check your payment account and complete the order. The platform never releases credit automatically.",
-            ),
-            (_, "released", _) => (
-                "C2C trade completed",
-                if role == "seller" {
-                    "Reserved platform credit was transferred from your wallet to the buyer."
-                } else {
-                    "Reserved platform credit was transferred to your wallet. The trade is complete."
-                },
-            ),
-            ("overdue_escalated", _, _) => (
-                "C2C order escalated",
-                "This unresolved payment-declared order has been escalated for independent review. Reserved credit remains protected.",
-            ),
-            (_, "paid", "seller") => (
-                "C2C buyer reported payment",
-                "Check actual receipt in your own payment account before releasing credit. A buyer's payment declaration is not proof of receipt.",
-            ),
-            (_, "disputed", _) | ("late_payment_reported", _, _) => (
-                "C2C order needs review",
-                if role == "handler" {
-                    "An order requires independent review. Review the evidence in the management page; do not act on payment claims in an email."
-                } else {
-                    "An issue was reported for this order. Review the evidence in the order. Reserved credit will not expire automatically."
-                },
-            ),
-            (_, "awaiting_payment", _) => (
-                "C2C order ready",
-                "Credit is reserved. Review the live order and its payment window before taking any action.",
-            ),
-            (_, "cancelled" | "expired", _) => (
-                "C2C order closed",
-                "This order is no longer payable. Review the order if you already made an external payment.",
-            ),
-            _ => (
-                "C2C order updated",
-                "Review the current order after signing in before taking any action.",
-            ),
-        },
-        "c2c_seller_changed" => match field(p, "reason") {
-            Some("paid_order_overdue") => (
-                "C2C selling automatically paused",
-                "A payment-declared order is overdue. New orders are paused. Check your existing orders, verify receipt and explicitly resume selling when ready.",
-            ),
-            Some("suspended") => (
-                "C2C selling suspended",
-                "An administrator suspended new C2C sales. Existing orders still need handling. Contact your Router administrator for details.",
-            ),
-            Some("unsuspended") => (
-                "C2C selling suspension lifted",
-                "An administrator lifted your selling suspension. New sales remain disabled until you explicitly enable selling. Existing orders still need handling.",
-            ),
-            Some("auto_accept_consent_required") => (
-                "Confirm C2C selling terms",
-                "Review and confirm the automatic reservation terms in your wallet to continue selling. Existing orders remain available.",
-            ),
-            _ => (
-                "C2C seller settings updated",
-                "Review your current selling settings and existing orders in your wallet.",
-            ),
-        },
+        "voucher_seller_changed" => {
+            if p.get("suspended").and_then(Value::as_bool) == Some(false) {
+                (
+                    "Voucher selling restored",
+                    "Your voucher selling access is restored. You can list vouchers again.",
+                )
+            } else {
+                (
+                    "Voucher selling suspended",
+                    "An administrator suspended your voucher selling. Your listings are hidden and new listings are blocked. Open orders still need handling. Contact your Router administrator for details.",
+                )
+            }
+        }
         "commission_policy_changed" => (
             "Provider service fee updated",
             "The rate below applies to new service periods from the effective time. Committed periods stay unchanged. Automatic income credit has no additional service fee.",
         ),
         "earnings_converted" => (
             "Earnings credited to wallet",
-            "Matured provider earnings are available in your platform wallet for services, C2C trades or transfers. Cash withdrawal is not provided.",
+            "Matured provider earnings are available in your platform wallet for services, voucher trades or transfers. Cash withdrawal is not provided.",
         ),
         "earnings_held" => (
             "Provider earnings on hold",
@@ -420,14 +364,7 @@ pub(super) fn render(item: &Claimed, dashboard: &str) -> (String, String, String
         let currency = field(p, "currency")
             .filter(|c| matches!(*c, "USD" | "CNY"))
             .unwrap_or("USD");
-        rows.push((
-            if item.event_kind.starts_with("c2c_") {
-                "External payment total"
-            } else {
-                "Payment total"
-            },
-            minor(n, currency),
-        ));
+        rows.push(("Payment total", minor(n, currency)));
     }
     for (key, label) in [
         ("recipientEmail", "Recipient"),
@@ -525,7 +462,7 @@ pub(super) fn render(item: &Claimed, dashboard: &str) -> (String, String, String
     let url = destination(item, dashboard);
     let cta = if item.event_kind.starts_with("client_termination_") {
         "View termination"
-    } else if item.event_kind.starts_with("c2c_order") {
+    } else if item.event_kind == "voucher_order_updated" {
         "View order"
     } else if item.event_kind.starts_with("topup_") {
         "View top-up"
@@ -545,10 +482,7 @@ pub(super) fn render(item: &Claimed, dashboard: &str) -> (String, String, String
         "{amount_html}<p style=\"margin:0 0 24px;color:#475569;font-size:15px;line-height:1.6\">{}</p><table role=\"presentation\" width=\"100%\" cellspacing=\"0\" cellpadding=\"0\">{facts}</table>{link_html}",
         escape_html(intro)
     );
-    let outgoing = item.event_kind == "wallet_transfer_sent"
-        || item.event_kind == "c2c_order_updated"
-            && role == "seller"
-            && field(p, "status") == Some("released");
+    let outgoing = item.event_kind == "wallet_transfer_sent";
     let footer = if outgoing {
         "If you did not authorize this transfer, secure your account and contact your Router administrator immediately."
     } else {

@@ -1,7 +1,6 @@
 "use client";
 
 import * as React from "react";
-import { getC2COrders } from "@/lib/market-c2c";
 import { notifyMarketBalanceChanged, subscribeMarketBalanceChanged } from "@/lib/market-balance-events";
 import {
   getMarketWallet,
@@ -33,18 +32,16 @@ export type WalletData = {
   transactions: MarketWalletTransaction[];
   transactionCursor: string | null;
   awaitingReturns: AwaitingReturn[];
-  c2cActive: number;
   ready: boolean;
   error: string;
   reload: () => Promise<void>;
   loadMore: (kind: "topups" | "transactions") => Promise<void>;
   replaceTopup: (order: MarketWalletTopup) => void;
-  setC2CActive: (count: number) => void;
 };
 
 /**
  * One loader for the balance page: balance, recent top-ups and activity,
- * legacy return requests and active C2C trades.
+ * and legacy return requests.
  * It refreshes on balance-change signals and, while a top-up is open, on a
  * gentle interval and whenever the tab becomes visible.
  */
@@ -55,7 +52,6 @@ export function useWalletData(actorId: string, initialWallet: MarketWallet, reme
   const [transactions, setTransactions] = React.useState<MarketWalletTransaction[]>([]);
   const [transactionCursor, setTransactionCursor] = React.useState<string | null>(null);
   const [awaitingReturns, setAwaitingReturns] = React.useState<AwaitingReturn[]>([]);
-  const [c2cActive, setC2CActive] = React.useState(0);
   const [ready, setReady] = React.useState(false);
   const [error, setError] = React.useState("");
   const version = React.useRef(0);
@@ -67,13 +63,12 @@ export function useWalletData(actorId: string, initialWallet: MarketWallet, reme
 
   const reload = React.useCallback(async () => {
     const current = ++version.current;
-    const [nextWallet, nextTopups, nextTransactions, nextReturns, nextC2C] = await Promise.all([
+    const [nextWallet, nextTopups, nextTransactions, nextReturns] = await Promise.all([
       getMarketWallet(),
       getMarketWalletTopups(),
       getMarketWalletTransactions(),
       // Secondary sections must not block the balance and top-up.
       getAwaitingReturns().catch(() => null),
-      getC2COrders({ status: "active" }).then((page) => page.items.length).catch(() => null),
     ]);
     if (current !== version.current) return;
     setWallet(nextWallet);
@@ -82,7 +77,6 @@ export function useWalletData(actorId: string, initialWallet: MarketWallet, reme
     setTransactions((existing) => mergeById(nextTransactions.items, existing));
     if (!expanded.current.transactions) setTransactionCursor(nextTransactions.nextCursor);
     if (nextReturns) setAwaitingReturns(nextReturns);
-    if (nextC2C != null) setC2CActive(nextC2C);
     setReady(true);
     setError("");
   }, []);
@@ -155,6 +149,6 @@ export function useWalletData(actorId: string, initialWallet: MarketWallet, reme
 
   return {
     wallet, topups, topupCursor, transactions, transactionCursor, awaitingReturns,
-    c2cActive, ready, error, reload, loadMore, replaceTopup, setC2CActive,
+    ready, error, reload, loadMore, replaceTopup,
   };
 }

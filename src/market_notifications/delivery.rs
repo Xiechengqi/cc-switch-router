@@ -19,31 +19,7 @@ pub(super) fn purpose(item: &Claimed) -> Option<&'static str> {
             }
             _ => None,
         },
-        "c2c_order_updated" => {
-            let role = text_field(item, "role");
-            match text_field(item, "action") {
-                "released" => Some("c2c_receipt"),
-                "paid" if role == "seller" => Some("c2c_payment_reported"),
-                "release_reminder" if role == "seller" => Some("c2c_release_reminder"),
-                "disputed" | "late_payment_reported" | "overdue_escalated" => {
-                    if text_field(item, "actorId") == item.recipient_user_id {
-                        None
-                    } else {
-                        Some("c2c_review")
-                    }
-                }
-                "return_to_seller" | "verified_false_payment" | "record_external_resolution" => {
-                    Some("c2c_resolution")
-                }
-                _ => None,
-            }
-        }
-        "c2c_seller_changed" => match text_field(item, "reason") {
-            "paid_order_overdue" | "suspended" | "unsuspended" | "auto_accept_consent_required" => {
-                Some("c2c_seller_safety")
-            }
-            _ => None,
-        },
+        "voucher_seller_changed" => Some("voucher_seller_status"),
         "wallet_low_runway" | "renewal_upcoming_shortfall" => Some("funding_summary"),
         "contract_resumed" => Some("service_recovery_summary"),
         "topup_credited" => Some("topup_receipt"),
@@ -57,7 +33,6 @@ pub(super) fn purpose(item: &Claimed) -> Option<&'static str> {
         "wallet_transfer_return_resolved" => Some("transfer_return_receipt"),
         "wallet_passkey_registered" => Some("wallet_passkey_registered"),
         "wallet_passkey_recovery" => Some("wallet_passkey_recovery"),
-        "c2c_buyer_restriction_changed" => Some("c2c_buyer_restriction"),
         "commission_policy_changed" => Some("provider_fee_change"),
         "earnings_held" => Some("provider_hold"),
         "earnings_released" => Some("provider_hold_released"),
@@ -91,12 +66,6 @@ pub(super) fn semantic_key(item: &Claimed, purpose: &str) -> String {
             .map(|t| t.timestamp() / 300)
             .unwrap_or(0);
         return format!("service-recovery:{bucket}");
-    }
-    if purpose == "c2c_payment_reported"
-        || purpose == "c2c_release_reminder"
-        || purpose == "c2c_receipt"
-    {
-        return format!("{purpose}:{}", text_field(item, "orderId"));
     }
     format!(
         "{purpose}:{}",
@@ -421,11 +390,7 @@ pub(super) async fn deliver(
     if recipient.opted_out {
         return Ok("suppressed".into());
     }
-    if matches!(
-        item.event_kind.as_str(),
-        "c2c_order_updated" | "voucher_order_updated"
-    ) && text_field(item, "role") == "handler"
-    {
+    if item.event_kind == "voucher_order_updated" && text_field(item, "role") == "handler" {
         let dynamic = state.dynamic.read().await;
         if recipient
             .email

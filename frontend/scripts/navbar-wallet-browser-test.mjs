@@ -77,10 +77,6 @@ try {
     if (path === "/v1/market-wallet/service-disputes") return json(route, []);
     if (path === "/v1/regions") return json(route, [{ name: "Long Router region name", url: baseUrl }]);
     if (path === "/v1/market/config") return json(route, { usdCnyRateMicros: 7_000_000, fxRateFresh: true });
-    if (path === "/v1/market-wallet/c2c/policy") return json(route, { policy: { version: 1, enabled: false,
-      admissionMinor: 10000, minMinor: 100, maxMinor: 500000, paymentMinutes: 30 }, available: false,
-      blockers: ["C2C_DISABLED"], canManagePolicy: false, verified: true, termsVersion: 3, independentDisputeHandlerAvailable: false, claimGraceSeconds: 120, firstPurchaseMaxMinor: 10000 });
-    if (path === "/v1/market-wallet/c2c/orders") return json(route, { items: [], next: null });
     if (path === "/v1/announcement") return json(route, { enabled: false, revision: "1", contentEn: "", contentZhCn: "" });
     if (path.endsWith("inbox-summary")) return json(route, { pendingRequests: 0 });
     if (path === "/v1/market-providers") return json(route, { generation: {
@@ -256,11 +252,10 @@ try {
   const quick = page.getByRole("dialog", { name: "平台余额" });
   await quick.waitFor();
   await quick.getByText("$9.00").waitFor();
-  // The quick dialog is top-up only: no task tabs, no C2C or sending inside.
+  // The quick dialog is top-up only: no task tabs, no voucher trading or sending inside.
   assert.equal(await quick.getByRole("tab").count(), 0, "quick dialog has no task tabs");
   assert.equal(await quick.locator("#wallet-transfer").count(), 0, "sending lives on the balance page");
-  assert.equal(await quick.locator("[data-c2c-buy]").count(), 0, "C2C lives on the balance page");
-  await quick.getByRole("link", { name: "转账与 C2C 请到平台余额页" }).click();
+  await quick.getByRole("link", { name: "转账与交易请到平台余额页" }).click();
   await page.waitForURL(`${baseUrl}/account/wallet/`);
   await page.locator("#wallet-actions").waitFor();
   await expectAmount("$9.00");

@@ -67,6 +67,12 @@ pub(crate) const KINDS: &[NotificationKind] = &[
         subject_zh: "卡密订单已更新",
     },
     NotificationKind {
+        kind: "voucher_seller_changed",
+        mandatory: true,
+        subject_en: "Voucher selling status updated",
+        subject_zh: "卡密出售状态已更新",
+    },
+    NotificationKind {
         kind: "wallet_transfer_return_requested",
         mandatory: true,
         subject_en: "Balance return requested",
@@ -91,12 +97,6 @@ pub(crate) const KINDS: &[NotificationKind] = &[
         subject_zh: "钱包安全凭据已恢复",
     },
     NotificationKind {
-        kind: "c2c_buyer_restriction_changed",
-        mandatory: true,
-        subject_en: "C2C purchase restriction updated",
-        subject_zh: "C2C 购买限制已更新",
-    },
-    NotificationKind {
         kind: "share_termination_updated",
         mandatory: true,
         subject_en: "Share rental termination updated",
@@ -113,18 +113,6 @@ pub(crate) const KINDS: &[NotificationKind] = &[
         mandatory: true,
         subject_en: "Client rental termination settlement",
         subject_zh: "Client 退租结算",
-    },
-    NotificationKind {
-        kind: "c2c_order_updated",
-        mandatory: true,
-        subject_en: "C2C order updated",
-        subject_zh: "C2C 余额交易状态更新",
-    },
-    NotificationKind {
-        kind: "c2c_seller_changed",
-        mandatory: true,
-        subject_en: "C2C seller settings updated",
-        subject_zh: "C2C 出售设置已更新",
     },
     NotificationKind {
         kind: "earnings_converted",
@@ -767,35 +755,23 @@ fn render(item: &Claimed, dashboard: &str) -> (String, String) {
         );
         return (subject, body);
     }
-    if item.event_kind == "c2c_seller_changed" {
-        let change = match item.payload.get("reason").and_then(Value::as_str) {
-            Some("auto_accept_consent_required") => {
-                "C2C 新订单改为下单即自动接单并冻结余额。请在平台余额页明确确认新规则后继续出售；确认前不会展示挂售，已有订单仍按原规则处理。"
-            }
-            Some("acceptance_timeout") => {
-                "有购入申请超时未接单，已暂停接收新申请。请在平台余额页检查后手动恢复出售。"
-            }
-            Some("paid_order_overdue") => {
-                "有已标记付款的订单超过 60 分钟未处理，已暂停新申请。已有订单的余额仍受保护，请先处理订单。"
-            }
-            _ => "C2C 出售设置已更新，请在平台余额页核对。",
-        };
-        let change_en = match item.payload.get("reason").and_then(Value::as_str) {
-            Some("auto_accept_consent_required") => {
-                "New orders automatically reserve your credit. Explicitly confirm the new automatic-order terms in your wallet to list again. Existing orders keep their original rules; previous pauses remain in effect."
-            }
-            Some("acceptance_timeout") => {
-                "A historical application expired without acceptance. New orders are paused; review existing orders and explicitly resume selling."
-            }
-            Some("paid_order_overdue") => {
-                "A payment-declared order has waited over 60 minutes. New orders are paused; handle the order first. Reserved credit stays protected."
-            }
-            _ => "C2C seller settings changed. Review your wallet.",
+    if item.event_kind == "voucher_seller_changed" {
+        let suspended = item.payload.get("suspended").and_then(Value::as_bool) != Some(false);
+        let (zh, en) = if suspended {
+            (
+                "你的卡密出售权限已被平台暂停，挂售已从市场隐藏，不能新建挂售。进行中的订单仍需按订单页处理。",
+                "Your voucher selling access is suspended. Your listings are hidden and new listings are blocked. Open orders still need handling on the order page.",
+            )
+        } else {
+            (
+                "你的卡密出售权限已恢复，可以重新挂售。",
+                "Your voucher selling access is restored. You can list vouchers again.",
+            )
         };
         return (
             format!("{subject_zh} / {subject_en}"),
             format!(
-                "{change} 已有订单仍需处理；平台不能自动核实线下付款。\n{change_en} Existing orders remain actionable. Offline payments are not verified by the platform.\n\n{}/account/wallet/",
+                "{zh}\n{en}\n\n{}/account/wallet/?task=vouchers",
                 dashboard.trim_end_matches('/')
             ),
         );
@@ -805,81 +781,6 @@ fn render(item: &Claimed, dashboard: &str) -> (String, String) {
         return (
             format!("{subject_zh} / {subject_en}"),
             format!("{subject_zh} / {subject_en}\n{url}"),
-        );
-    }
-    if item.event_kind == "c2c_order_updated" {
-        let id = item
-            .payload
-            .get("orderId")
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        let status = item
-            .payload
-            .get("status")
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        let zh_status = match status {
-            "awaiting_seller" => "等待卖家接单，请勿付款",
-            "awaiting_payment" => "待付款",
-            "paid" => "买家已标记付款，待卖家核实",
-            "disputed" => "争议处理中",
-            "released" => "余额已放行",
-            "cancelled" => "已取消",
-            "expired" => "已超时",
-            _ => "设置已更新",
-        };
-        let role = item
-            .payload
-            .get("role")
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        let instruction = match (status, role) {
-            ("awaiting_seller", "seller") => {
-                "有新的购入申请。请登录平台余额页，在接单期限内接单或拒绝；超时将暂停新申请。"
-            }
-            ("awaiting_payment", "buyer") => {
-                "订单已就绪，卖家余额已冻结。请登录订单查看付款信息和剩余时间；页面显示订单已关闭时请勿付款。"
-            }
-            ("awaiting_payment", "seller") => {
-                "有待付款订单，余额已冻结。请留意付款通知，亲自核实实际到账后再放行；不需要另行接单。"
-            }
-            ("paid", "seller") => "买家已标记付款。请亲自核实收款后再放行余额；平台不会自动放行。",
-            ("disputed", _) => "请在订单中补充证据，等待独立处理。争议中的余额不会自动解冻。",
-            _ => "请登录订单查看当前状态，以页面为准。",
-        };
-        let instruction_en = match (status, role) {
-            ("awaiting_seller", "seller") => {
-                "Review this historical application and accept or decline before its response deadline. Do not request payment before acceptance."
-            }
-            ("awaiting_seller", _) => {
-                "Do not pay yet. This historical application still requires seller acceptance."
-            }
-            ("awaiting_payment", "buyer") => {
-                "Credit is reserved. Check payment instructions and time remaining in the order; pay only during its active payment window."
-            }
-            ("awaiting_payment", "seller") => {
-                "Credit is reserved for a new order. No separate acceptance is needed. Wait for payment, then verify actual receipt before releasing credit."
-            }
-            ("paid", "seller") => {
-                "The buyer declared payment. Verify actual receipt in your payment account before releasing credit; release is never automatic."
-            }
-            ("disputed", _) => {
-                "Add evidence in the order for independent review. Reserved credit does not expire automatically."
-            }
-            _ => "Review the current order before taking action.",
-        };
-        let destination = if role == "handler" {
-            format!("operations/?section=finance&view=c2c-orders&c2cOrder={id}")
-        } else {
-            format!("account/wallet/?c2cOrder={id}")
-        };
-        return (
-            format!("{subject_zh} / {subject_en}"),
-            format!(
-                "{subject_zh}：{zh_status}。{instruction} 金额：{}。平台不能自动核实线下付款，请在订单内核对。请勿分享登录凭据。\n{subject_en}: {status}. {instruction_en} Offline payment is not verified by the platform. Never share sign-in credentials.\n\n{}/{destination}",
-                amount.as_deref().unwrap_or("—"),
-                dashboard.trim_end_matches('/')
-            ),
         );
     }
     if item.event_kind == "contract_terminated"
@@ -957,34 +858,14 @@ fn render_email(item: &Claimed, dashboard: &str) -> (String, String, String) {
     email::render(item, dashboard)
 }
 
-fn c2c_notice_current_tx(conn: &Connection, item: &Claimed, time: &str) -> Result<bool, AppError> {
-    if item.event_kind == "c2c_seller_changed" {
-        match item.payload.get("reason").and_then(Value::as_str) {
-            Some("acceptance_upgrade") => return Ok(false),
-            Some(reason @ ("suspended" | "unsuspended")) => return conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM market_c2c_sellers WHERE user_id=?1 AND suspended=?2)",
-                params![item.recipient_user_id,reason=="suspended"],|r|r.get(0)).map_err(db_error("recheck C2C suspension notice")),
-            Some("auto_accept_consent_required") => return conn.query_row("SELECT EXISTS(SELECT 1 FROM market_c2c_sellers WHERE user_id=?1 AND enabled=1 AND (auto_accept_terms_version!=3 OR auto_accept_consented_at IS NULL))", params![item.recipient_user_id], |r| r.get(0)).map_err(db_error("recheck automatic C2C consent notice")),
-            _ => {}
-        }
-        if let Some(reason @ ("acceptance_timeout" | "paid_order_overdue")) =
-            item.payload.get("reason").and_then(Value::as_str)
-        {
-            return conn.query_row("SELECT EXISTS(SELECT 1 FROM market_c2c_sellers WHERE user_id=?1 AND enabled=1 AND auto_pause_reason=?2)",params![item.recipient_user_id,reason],|r|r.get(0)).map_err(db_error("recheck C2C pause notice"));
-        }
-        return Ok(true);
-    }
-    let Some(id) = item.payload.get("orderId").and_then(Value::as_str) else {
-        return Ok(false);
-    };
-    let Some(status) = item.payload.get("status").and_then(Value::as_str) else {
-        return Ok(false);
-    };
-    let handler = item.payload.get("role").and_then(Value::as_str) == Some("handler");
-    conn.query_row("SELECT EXISTS(SELECT 1 FROM market_c2c_orders WHERE id=?1 AND status=?2 AND ((?5=0 AND (buyer_id=?3 OR seller_id=?3)) OR (?5=1 AND buyer_id!=?3 AND seller_id!=?3 AND EXISTS(SELECT 1 FROM market_c2c_dispute_handlers WHERE user_id=?3 AND enabled=1)))
-        AND EXISTS(SELECT 1 FROM users u WHERE u.id=?3 AND u.status='active' AND u.email_verified_at IS NOT NULL)
-        AND (status!='awaiting_seller' OR julianday(acceptance_deadline)>julianday(?4))
-        AND (status!='awaiting_payment' OR julianday(payment_deadline)>julianday(?4)))",params![id,status,item.recipient_user_id,time,handler],|r|r.get(0)).map_err(db_error("recheck C2C actionable notice"))
+fn voucher_seller_notice_current_tx(conn: &Connection, item: &Claimed) -> Result<bool, AppError> {
+    let suspended = item.payload.get("suspended").and_then(Value::as_bool) != Some(false);
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM market_voucher_seller_suspensions WHERE user_id=?1 AND suspended=?2)",
+        params![item.recipient_user_id, suspended],
+        |r| r.get(0),
+    )
+    .map_err(db_error("recheck voucher seller notice"))
 }
 
 fn finish_tx(
@@ -1165,115 +1046,35 @@ mod tests {
     }
 
     #[test]
-    fn c2c_delivery_discards_stale_instructions_and_revoked_or_conflicting_handlers() {
-        // Only notification projections are needed here; wallet accounting
-        // and the real migration are covered by the C2C/schema suites.
+    fn voucher_seller_notices_follow_the_current_suspension() {
         let c = Connection::open_in_memory().unwrap();
-        c.execute_batch("CREATE TABLE users(id TEXT,status TEXT,email_verified_at TEXT);
-            CREATE TABLE market_c2c_dispute_handlers(user_id TEXT,enabled INTEGER);
-            CREATE TABLE market_c2c_sellers(user_id TEXT,enabled INTEGER,auto_pause_reason TEXT,auto_accept_terms_version INTEGER,auto_accept_consented_at TEXT);
-            CREATE TABLE market_c2c_orders(id TEXT,buyer_id TEXT,seller_id TEXT,status TEXT,acceptance_deadline TEXT,payment_deadline TEXT);
-            INSERT INTO users VALUES('buyer','active','verified'),('seller','active','verified'),('handler','active','verified');
-            INSERT INTO market_c2c_orders VALUES('order','buyer','seller','awaiting_seller','2026-10-22T12:10:00Z',NULL);
-            INSERT INTO market_c2c_dispute_handlers VALUES('handler',1),('seller',1);
-            INSERT INTO market_c2c_sellers VALUES('seller',1,'acceptance_timeout',0,NULL);").unwrap();
+        c.execute_batch(
+            "CREATE TABLE market_voucher_seller_suspensions(user_id TEXT,suspended INTEGER);
+            INSERT INTO market_voucher_seller_suspensions VALUES('seller',1);",
+        )
+        .unwrap();
         let mut item = Claimed {
             id: "notice".into(),
             recipient_user_id: "seller".into(),
-            event_kind: "c2c_order_updated".into(),
-            payload: json!({"orderId":"order","status":"awaiting_seller","role":"seller"}),
-            mandatory: true,
-            attempts: 3,
-        };
-        assert!(c2c_notice_current_tx(&c, &item, "2026-10-22T12:09:59Z").unwrap());
-        assert!(!c2c_notice_current_tx(&c, &item, "2026-10-22T12:10:00Z").unwrap());
-        c.execute("UPDATE market_c2c_orders SET status='awaiting_payment',payment_deadline='2026-10-22T12:35:00Z'",[]).unwrap();
-        assert!(!c2c_notice_current_tx(&c, &item, "2026-10-22T12:09:59Z").unwrap());
-        item.recipient_user_id = "buyer".into();
-        item.payload = json!({"orderId":"order","status":"awaiting_payment","role":"buyer"});
-        assert!(c2c_notice_current_tx(&c, &item, "2026-10-22T12:34:59Z").unwrap());
-        assert!(!c2c_notice_current_tx(&c, &item, "2026-10-22T12:35:00Z").unwrap());
-        c.execute("UPDATE market_c2c_orders SET status='disputed'", [])
-            .unwrap();
-        item.recipient_user_id = "handler".into();
-        item.payload = json!({"orderId":"order","status":"disputed","role":"handler"});
-        assert!(c2c_notice_current_tx(&c, &item, "2026-10-22T13:00:00Z").unwrap());
-        c.execute(
-            "UPDATE market_c2c_dispute_handlers SET enabled=0 WHERE user_id='handler'",
-            [],
-        )
-        .unwrap();
-        assert!(!c2c_notice_current_tx(&c, &item, "2026-10-22T13:00:00Z").unwrap());
-        c.execute(
-            "UPDATE market_c2c_dispute_handlers SET enabled=1 WHERE user_id='handler'",
-            [],
-        )
-        .unwrap();
-        c.execute("UPDATE users SET status='blocked' WHERE id='handler'", [])
-            .unwrap();
-        assert!(!c2c_notice_current_tx(&c, &item, "2026-10-22T13:00:00Z").unwrap());
-        item.recipient_user_id = "seller".into();
-        assert!(
-            !c2c_notice_current_tx(&c, &item, "2026-10-22T13:00:00Z").unwrap(),
-            "even a granted handler cannot receive management instructions for their own order"
-        );
-        item.event_kind = "c2c_seller_changed".into();
-        item.payload = json!({"reason":"acceptance_timeout"});
-        assert!(c2c_notice_current_tx(&c, &item, "2026-10-22T13:00:00Z").unwrap());
-        c.execute("UPDATE market_c2c_sellers SET auto_pause_reason=NULL", [])
-            .unwrap();
-        assert!(!c2c_notice_current_tx(&c, &item, "2026-10-22T13:00:00Z").unwrap());
-        item.payload = json!({"reason":"acceptance_upgrade"});
-        assert!(!c2c_notice_current_tx(&c, &item, "2026-10-22T13:00:00Z").unwrap());
-        item.payload = json!({"reason":"auto_accept_consent_required"});
-        assert!(c2c_notice_current_tx(&c, &item, "2026-10-22T13:00:00Z").unwrap());
-        c.execute("UPDATE market_c2c_sellers SET auto_accept_terms_version=3,auto_accept_consented_at='2026-10-22T13:00:00Z'",[]).unwrap();
-        assert!(!c2c_notice_current_tx(&c, &item, "2026-10-22T13:00:00Z").unwrap());
-    }
-
-    #[test]
-    fn c2c_acceptance_notices_use_role_specific_actions_without_external_payment_instructions() {
-        let item = Claimed {
-            id: "notice".into(),
-            recipient_user_id: "seller".into(),
-            event_kind: "c2c_order_updated".into(),
-            payload: json!({"orderId":"order","status":"awaiting_seller","role":"seller"}),
+            event_kind: "voucher_seller_changed".into(),
+            payload: json!({"suspended":true}),
             mandatory: true,
             attempts: 1,
         };
+        assert!(voucher_seller_notice_current_tx(&c, &item).unwrap());
         let (_, text) = render(&item, "https://router.example");
-        assert!(text.contains("接单或拒绝"));
-        assert!(text.contains("请勿付款"));
-        let handler = Claimed {
-            payload: json!({"orderId":"order","status":"disputed","role":"handler"}),
-            ..item
-        };
-        let (_, text) = render(&handler, "https://router.example");
-        assert!(text.ends_with("/operations/?section=finance&view=c2c-orders&c2cOrder=order"));
-    }
-
-    #[test]
-    fn c2c_automatic_notices_never_require_another_seller_acceptance() {
-        let mut item = Claimed {
-            id: "notice".into(),
-            recipient_user_id: "buyer".into(),
-            event_kind: "c2c_order_updated".into(),
-            payload: json!({"orderId":"order","status":"awaiting_payment","role":"buyer"}),
-            mandatory: true,
-            attempts: 1,
-        };
+        assert!(text.contains("已被平台暂停"));
+        assert!(text.ends_with("/account/wallet/?task=vouchers"));
+        c.execute(
+            "UPDATE market_voucher_seller_suspensions SET suspended=0",
+            [],
+        )
+        .unwrap();
+        assert!(!voucher_seller_notice_current_tx(&c, &item).unwrap());
+        item.payload = json!({"suspended":false});
+        assert!(voucher_seller_notice_current_tx(&c, &item).unwrap());
         let (_, text) = render(&item, "https://router.example");
-        assert!(text.contains("卖家余额已冻结"));
-        assert!(!text.contains("卖家已接单") && !text.contains("acceptance is required"));
-        item.payload = json!({"orderId":"order","status":"awaiting_payment","role":"seller"});
-        let (_, text) = render(&item, "https://router.example");
-        assert!(text.contains("不需要另行接单") && text.contains("核实实际到账"));
-        assert!(text.contains("No separate acceptance is needed"));
-        item.event_kind = "c2c_seller_changed".into();
-        item.payload = json!({"reason":"auto_accept_consent_required"});
-        let (_, text) = render(&item, "https://router.example");
-        assert!(text.contains("明确确认新规则") && text.contains("已有订单仍按原规则处理"));
-        assert!(text.contains("Explicitly confirm the new automatic-order terms"));
+        assert!(text.contains("已恢复"));
     }
 
     #[test]

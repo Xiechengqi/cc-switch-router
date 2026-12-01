@@ -132,7 +132,7 @@ pub enum SettingsPanel {
     WalletGeneral,
     PaymentChannels,
     WalletRisk,
-    WalletC2c,
+    WalletVouchers,
     EmailHealth,
     TelegramHealth,
     BarkHealth,
@@ -267,11 +267,11 @@ pub const SETTINGS_SECTIONS: &[SettingsSection] = &[
         &[SettingsPanel::WalletRisk],
     ),
     section(
-        "wallet_c2c",
+        "wallet_vouchers",
         SettingsCategory::Wallet,
         "Voucher market",
-        &["C2C trading"],
-        &[SettingsPanel::WalletC2c],
+        &[],
+        &[SettingsPanel::WalletVouchers],
     ),
     section(
         "email",

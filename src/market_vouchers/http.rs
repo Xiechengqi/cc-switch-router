@@ -38,7 +38,14 @@ async fn user_read(
         .await?
         .ok_or_else(|| AppError::Unauthorized("Login required".into()))?;
     let c = s.store.conn.lock().await;
-    reply(read::get(&c, &a, &q, false, &crate::market_wallet::now())?)
+    reply(read::get(
+        &c,
+        &a,
+        &q,
+        false,
+        &Default::default(),
+        &crate::market_wallet::now(),
+    )?)
 }
 async fn admin_read(
     State(s): State<ServerState>,
@@ -47,9 +54,14 @@ async fn admin_read(
 ) -> Reply {
     let a = crate::api::require_admin_session(&s, &h).await?;
     let owner = crate::api::is_finance_owner(&s.config, &a.email);
+    let admins = if owner && q.view == "handlers" {
+        s.dynamic.read().await.admin_emails.clone()
+    } else {
+        Default::default()
+    };
     let c = s.store.conn.lock().await;
     if !owner {
-        let allowed = crate::market_c2c::dispute_handler_tx(&c, &a.user_id)?;
+        let allowed = trust::dispute_handler_tx(&c, &a.user_id)?;
         if !allowed || !matches!(q.view.as_str(), "orders" | "cases" | "order" | "events") {
             return Err(AppError::Forbidden(
                 "Finance owner or dispute-handler access required".into(),
@@ -64,7 +76,14 @@ async fn admin_read(
             q.view = "cases".into();
         }
     }
-    reply(read::get(&c, &a, &q, true, &crate::market_wallet::now())?)
+    reply(read::get(
+        &c,
+        &a,
+        &q,
+        true,
+        &admins,
+        &crate::market_wallet::now(),
+    )?)
 }
 
 async fn commit<T: Serialize>(
@@ -195,31 +214,35 @@ async fn admin_write(
     if !owner && !matches!(input, AdminAction::Resolve { .. }) {
         return Err(AppError::Forbidden("Finance owner required".into()));
     }
+    // Admin membership lives in dynamic config, so check it before the transaction.
+    if let AdminAction::Handler { email, enabled, .. } = &input {
+        let email = email.trim().to_ascii_lowercase();
+        if *enabled
+            && (!s.dynamic.read().await.is_admin(&email)
+                || crate::api::is_finance_owner(&s.config, &email))
+        {
+            return Err(invalid("Grant only to another existing administrator"));
+        }
+    }
     commit(&s, &a, &h, &input, "admin", |conn, time| {
         confirm(conn, &a, Risk::Immediate, time)?;
         match &input {
             AdminAction::Policy {
-                version, cutover, issuing, trading, exporting, outstanding_minor, payment_minutes,
+                version, issuing, trading, exporting, outstanding_minor, payment_minutes,
             } => {
                 if !(100..=100_000_000).contains(outstanding_minor)
                     || !(5..=60).contains(payment_minutes)
-                    || (!cutover && (*issuing || *trading || *exporting || cutover_tx(conn)?))
                 {
-                    return Err(invalid("Invalid voucher policy or cutover"));
+                    return Err(invalid("Invalid voucher policy"));
                 }
                 let count = conn.execute(
                     "UPDATE market_voucher_policy
-                     SET version=version+1, cutover=?2, issuing=?3, trading=?4, exporting=?5,
-                         outstanding_minor=?6, payment_minutes=?7
+                     SET version=version+1, issuing=?2, trading=?3, exporting=?4,
+                         outstanding_minor=?5, payment_minutes=?6
                      WHERE id=1 AND version=?1",
-                    params![version, cutover, issuing, trading, exporting, outstanding_minor, payment_minutes],
+                    params![version, issuing, trading, exporting, outstanding_minor, payment_minutes],
                 ).storage()?;
                 changed(count, 1)?;
-                if *cutover {
-                    conn.execute(
-                        "UPDATE market_c2c_policy SET enabled=0, version=version+1 WHERE enabled=1", [],
-                    ).storage()?;
-                }
                 record(conn, "policy", "wallet", "policy", Some(&a), &json!(input).to_string(), time)?;
                 Ok(json!({"id": "wallet"}))
             }
@@ -238,10 +261,19 @@ async fn admin_write(
                 Ok(json!({"id": card_id}))
             }
             AdminAction::Resolve { order_id, version, decision, reason } => {
-                if !owner && !crate::market_c2c::dispute_handler_tx(conn, &a.user_id)? {
+                if !owner && !trust::dispute_handler_tx(conn, &a.user_id)? {
                     return Err(AppError::Forbidden("Dispute-handler grant required".into()));
                 }
                 orders::resolve(conn, &a, order_id, *version, *decision, reason, time)
+            }
+            AdminAction::Handler { email, version, enabled } => trust::set_dispute_handler_tx(
+                conn, &a.user_id, &email.trim().to_ascii_lowercase(), *version, *enabled, time,
+            ),
+            AdminAction::Suspend { user_id, version, suspended, reason } => {
+                if *user_id == a.user_id {
+                    return Err(invalid("Choose another seller"));
+                }
+                trust::set_suspension_tx(conn, &a.user_id, user_id, *version, *suspended, reason, time)
             }
         }
     }).await

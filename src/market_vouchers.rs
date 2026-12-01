@@ -18,6 +18,7 @@ mod orders;
 mod read;
 #[cfg(test)]
 mod tests;
+mod trust;
 pub(crate) use audit::{audit_tx, evidence_broken_tx};
 pub use http::router;
 
@@ -168,7 +169,6 @@ enum Action {
 enum AdminAction {
     Policy {
         version: i64,
-        cutover: bool,
         issuing: bool,
         trading: bool,
         exporting: bool,
@@ -187,13 +187,24 @@ enum AdminAction {
         decision: orders::Decision,
         reason: String,
     },
+    /// Grant or revoke an independent dispute handler (another administrator).
+    Handler {
+        email: String,
+        version: i64,
+        enabled: bool,
+    },
+    Suspend {
+        user_id: String,
+        version: i64,
+        suspended: bool,
+        reason: String,
+    },
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Policy {
     version: i64,
-    cutover: bool,
     issuing: bool,
     trading: bool,
     exporting: bool,
@@ -201,15 +212,7 @@ struct Policy {
     payment_minutes: i64,
 }
 fn policy(c: &Connection) -> Result<Policy, AppError> {
-    c.query_row("SELECT version,cutover,issuing,trading,exporting,outstanding_minor,payment_minutes FROM market_voucher_policy WHERE id=1",[],|r|Ok(Policy{version:r.get(0)?,cutover:r.get(1)?,issuing:r.get(2)?,trading:r.get(3)?,exporting:r.get(4)?,outstanding_minor:r.get(5)?,payment_minutes:r.get(6)?})).storage()
-}
-pub(crate) fn cutover_tx(c: &Connection) -> Result<bool, AppError> {
-    c.query_row(
-        "SELECT cutover FROM market_voucher_policy WHERE id=1",
-        [],
-        |r| r.get(0),
-    )
-    .storage()
+    c.query_row("SELECT version,issuing,trading,exporting,outstanding_minor,payment_minutes FROM market_voucher_policy WHERE id=1",[],|r|Ok(Policy{version:r.get(0)?,issuing:r.get(1)?,trading:r.get(2)?,exporting:r.get(3)?,outstanding_minor:r.get(4)?,payment_minutes:r.get(5)?})).storage()
 }
 fn verified(c: &Connection, user: &str) -> Result<(), AppError> {
     let ok:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM users WHERE id=?1 AND status='active' AND email_verified_at IS NOT NULL)",params![user],|r|r.get(0)).storage()?;
@@ -245,8 +248,8 @@ fn allow_outgoing(c: &Connection, user: &str, minor: i64, time: &str) -> Result<
     transferable(c)?;
     let policy = crate::market_wallet_policy::policy_tx(c)?;
     let ordinary:i64=c.query_row("SELECT COALESCE(SUM(amount_units),0) FROM market_wallet_transfer_commitments WHERE sender_user_id=?1 AND date(created_at)>=date(?2)",params![user,time],|r|r.get(0)).storage()?;
-    // The shared commitments helper includes legacy C2C AND voucher exposure.
-    let committed = crate::market_c2c::committed_transfer_units_tx(c, user, time)?;
+    // Ordinary transfers and voucher sales share one daily outflow budget.
+    let committed = outgoing_units_tx(c, user, time)?;
     let remaining = units_from_minor(policy.transfer_daily_max_minor)?
         .saturating_sub(ordinary)
         .saturating_sub(committed);
@@ -319,5 +322,35 @@ fn confirm(c: &Connection, a: &AuthSession, risk: Risk, time: &str) -> Result<()
 
 pub(crate) fn housekeeping_tx(c: &Connection, time: &str) -> Result<(), AppError> {
     cards::expire_exports(c, time)?;
+    trust::prune_attempts_tx(c, time)?;
     orders::expire_orders(c, time)
+}
+/// Expires drafts and unpaid orders every 30 seconds.
+pub(crate) async fn run_housekeeping(
+    store: crate::store::AppStore,
+    mut shutdown: tokio::sync::watch::Receiver<bool>,
+) {
+    let mut timer = tokio::time::interval(std::time::Duration::from_secs(30));
+    timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        tokio::select! {
+            _ = timer.tick() => {
+                let result = {
+                    let conn = store.conn.lock().await;
+                    conn.transaction_with_behavior(crate::db::TransactionBehavior::Immediate)
+                        .storage()
+                        .and_then(|tx| {
+                            housekeeping_tx(&tx, &crate::market_wallet::now())?;
+                            tx.commit().storage()
+                        })
+                };
+                if let Err(error) = result {
+                    tracing::warn!(%error, "voucher housekeeping deferred");
+                }
+            }
+            changed = shutdown.changed() => {
+                if changed.is_err() || *shutdown.borrow() { break; }
+            }
+        }
+    }
 }

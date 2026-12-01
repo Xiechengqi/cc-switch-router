@@ -40,14 +40,7 @@ fn seller_open(c: &Connection, user: &str, time: &str) -> Result<Policy, AppErro
     verified(c, user)?;
     transferable(c)?;
     safe(c, user)?;
-    let suspended: bool = c
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM market_c2c_sellers WHERE user_id=?1 AND suspended=1)",
-            params![user],
-            |r| r.get(0),
-        )
-        .storage()?;
-    if suspended {
+    if trust::seller_suspended_tx(c, user)? {
         return Err(AppError::Forbidden("Selling is suspended".into()));
     }
     let overdue:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM market_voucher_unsettled_payments WHERE seller=?1 AND julianday(paid_at)<=julianday(?2)-1.0/24)",params![user,time],|r|r.get(0)).storage()?;
@@ -161,13 +154,7 @@ fn notice(c: &Connection, o: &Order, event: &str, time: &str) -> Result<(), AppE
     }
     let opened = matches!(event, "disputed" | "late" | "escalated");
     if opened {
-        let mut stmt=c.prepare("SELECT h.user_id FROM market_c2c_dispute_handlers h JOIN users u ON u.id=h.user_id WHERE h.enabled=1 AND u.status='active' AND u.email_verified_at IS NOT NULL AND h.user_id NOT IN (?1,?2)").storage()?;
-        let users = stmt
-            .query_map(params![o.buyer, o.seller], |r| r.get::<_, String>(0))
-            .storage()?
-            .collect::<crate::db::Result<Vec<_>>>()
-            .storage()?;
-        for user in users {
+        for user in trust::independent_handlers_tx(c, &o.buyer, &o.seller)? {
             enqueue_user_notification_tx(
                 c,
                 "buyer",
@@ -229,22 +216,12 @@ pub(super) fn buy(
     let minor = face * quantity;
     allow_outgoing(c, &seller, minor, time)?;
     crate::market_risk::require_incoming_tx(c, &a.user_id, units_from_minor(minor)?, time, true)?;
-    crate::market_c2c::voucher_buyer_tx(c, &a.user_id, &seller, minor, time)?;
-    let (seller_active,ip_active):(i64,i64)=c.query_row("SELECT COALESCE(SUM(seller=?1),0),COALESCE(SUM(created_ip=?2),0) FROM (SELECT seller,created_ip FROM market_voucher_orders WHERE state IN('awaiting_payment','paid','disputed') AND (seller=?1 OR created_ip=?2) UNION ALL SELECT seller_id,created_ip FROM market_c2c_orders WHERE status IN('awaiting_seller','awaiting_payment','paid','disputed') AND (seller_id=?1 OR created_ip=?2))",params![seller,ip],|r|Ok((r.get(0)?,r.get(1)?))).storage()?;
+    trust::check_buyer_tx(c, &a.user_id, &seller, minor, time)?;
+    let (seller_active,ip_active):(i64,i64)=c.query_row("SELECT COALESCE(SUM(seller=?1),0),COALESCE(SUM(created_ip=?2),0) FROM market_voucher_orders WHERE state IN('awaiting_payment','paid','disputed') AND (seller=?1 OR created_ip=?2)",params![seller,ip],|r|Ok((r.get(0)?,r.get(1)?))).storage()?;
     if seller_active >= 10 || ip_active >= 6 {
         return Err(conflict("Too many unfinished purchases"));
     }
-    let count:i64=c.query_row("SELECT COUNT(*) FROM market_c2c_attempts WHERE (user_id=?1 OR ip=?2) AND julianday(created_at)>=julianday(?3)-1.0/24",params![a.user_id,ip,time],|r|r.get(0)).storage()?;
-    if count >= 10 {
-        return Err(AppError::TooManyRequests(
-            "Too many purchase attempts".into(),
-        ));
-    }
-    c.execute(
-        "INSERT INTO market_c2c_attempts(id,user_id,ip,created_at) VALUES(?1,?2,?3,?4)",
-        params![id(), a.user_id, ip, time],
-    )
-    .storage()?;
+    trust::record_attempt_tx(c, &a.user_id, ip, time)?;
     let oid = id();
     c.execute("INSERT INTO market_voucher_orders(id,listing_id,listing_version,seller,buyer,face_minor,quantity,price_minor,currency,method,instructions,qr,state,created_at,deadline,created_ip)
        SELECT ?1,id,version,seller,?2,face_minor,?3,price_minor,currency,method,instructions,qr,'awaiting_payment',?4,?5,?7 FROM market_voucher_listings WHERE id=?6",params![oid,a.user_id,quantity,time,after(time,policy.payment_minutes)?,listing,ip]).storage()?;
@@ -321,7 +298,7 @@ pub(super) fn act(
         }
         Operation::Cancel if buyer && o.state == "awaiting_payment" => {
             finish(c, &o, "cancelled", time)?;
-            strike(c, &o, "c2c_unpaid", None, "", time)?;
+            strike(c, &o, trust::UNPAID_STRIKE, None, "", time)?;
             "cancelled"
         }
         Operation::Deliver if !buyer && matches!(o.state.as_str(), "paid" | "disputed") => {
@@ -373,7 +350,7 @@ fn strike(
     Ok(())
 }
 pub(super) fn restriction(c: &Connection, order: &str) -> Result<Option<String>, AppError> {
-    c.query_row("SELECT e.id FROM market_financial_risk_events e WHERE e.kind='c2c_false_payment' AND e.object_id=?1 AND NOT EXISTS(SELECT 1 FROM market_financial_risk_events r WHERE r.kind='c2c_false_payment_cleared' AND r.object_id=e.id)",params![order],|r|r.get(0)).optional().storage()
+    c.query_row("SELECT e.id FROM market_financial_risk_events e WHERE e.kind=?2 AND e.object_id=?1 AND NOT EXISTS(SELECT 1 FROM market_financial_risk_events r WHERE r.kind=?3 AND r.object_id=e.id)",params![order,trust::FALSE_PAYMENT,trust::FALSE_PAYMENT_CLEARED],|r|r.get(0)).optional().storage()
 }
 pub(super) fn resolve(
     c: &Connection,
@@ -404,7 +381,7 @@ pub(super) fn resolve(
     } else if o.state == "returned" && decision == Decision::ClearRestriction {
         let original = restriction(c, id)?
             .ok_or_else(|| conflict("There is no active restriction for this order"))?;
-        c.execute("INSERT INTO market_financial_risk_events(id,kind,subject_id,object_id,details_json,created_at) VALUES(?1,'c2c_false_payment_cleared',?2,?3,?4,?5)",params![super::id(),o.buyer,original,json!({"actor":a.user_id,"orderId":id,"evidence":reason,"proofId":a.financial_proof_id}).to_string(),time]).storage()?;
+        c.execute("INSERT INTO market_financial_risk_events(id,kind,subject_id,object_id,details_json,created_at) VALUES(?1,?6,?2,?3,?4,?5)",params![super::id(),o.buyer,original,json!({"actor":a.user_id,"orderId":id,"evidence":reason,"proofId":a.financial_proof_id}).to_string(),time,trust::FALSE_PAYMENT_CLEARED]).storage()?;
         c.execute(
             "UPDATE market_voucher_orders SET version=version+1 WHERE id=?1",
             params![id],
@@ -424,7 +401,7 @@ pub(super) fn resolve(
         };
         finish(c, &o, next, time)?;
         if decision == Decision::FalsePayment {
-            strike(c, &o, "c2c_false_payment", Some(a), reason, time)?;
+            strike(c, &o, trust::FALSE_PAYMENT, Some(a), reason, time)?;
             "falsePayment"
         } else {
             next
@@ -451,7 +428,7 @@ pub(super) fn expire_orders(c: &Connection, time: &str) -> Result<(), AppError> 
         }
         let o = order(c, &id)?;
         finish(c, &o, "expired", time)?;
-        strike(c, &o, "c2c_unpaid", None, "", time)?;
+        strike(c, &o, trust::UNPAID_STRIKE, None, "", time)?;
         updated(c, &id, "expired", None, "", time)?;
     }
     // A missing seller cannot release cards or forfeit the buyer's claim.

@@ -18,7 +18,7 @@ pub const BRAND: &str = "TokenSwitch Router";
 #[derive(Debug, Clone)]
 pub struct ComposedNotice {
     pub level: NoticeLevel,
-    /// Stable kind id, e.g. `llm_error_rate` or `market_c2c_dispute`.
+    /// Stable kind id, e.g. `llm_error_rate` or `market_voucher_dispute`.
     pub kind: String,
     /// Short state suffix for operator alerts: firing/resolved; empty for
     /// business events.
@@ -691,8 +691,8 @@ mod tests {
     #[test]
     fn internal_keys_never_render() {
         let with_ids = ComposedNotice::for_alert(
-            "market_c2c_dispute",
-            "C2C",
+            "market_voucher_dispute",
+            "Voucher",
             "firing",
             &json!({"clientEventId": "evt-1", "orderId": "ord-9", "summary": "x"}),
             String::new(),

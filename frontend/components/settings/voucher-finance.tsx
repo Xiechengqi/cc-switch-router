@@ -28,9 +28,9 @@ import {
   type Card,
   type Overview,
 } from "@/lib/market-vouchers";
-import { C2CFinanceSettings } from "./c2c-finance-settings";
+import { VoucherDisputeHandlers } from "./voucher-roles";
 
-export function VoucherFinanceSettings({ active, onWallet }: { active: boolean; onWallet: () => void }) {
+export function VoucherFinanceSettings({ active }: { active: boolean }) {
   const { session } = useAuth();
   if (!session?.authenticated || !session.user?.id || !active) return null;
   return (
@@ -38,20 +38,18 @@ export function VoucherFinanceSettings({ active, onWallet }: { active: boolean; 
       key={session.user.id}
       actor={session.user.id}
       owner={session.canManageFinance === true}
-      onWallet={onWallet}
     />
   );
 }
 
-function VoucherSettings({ actor, owner, onWallet }: { actor: string; owner: boolean; onWallet: () => void }) {
+function VoucherSettings({ actor, owner }: { actor: string; owner: boolean }) {
   const t = useVText(),
     work = useVoucherActions(actor, true);
   const [current, setCurrent] = React.useState<VoucherPolicy | null>(null);
   const [draft, setDraft] = React.useState<VoucherPolicy | null>(null);
   const [limit, setLimit] = React.useState(""),
     [minutes, setMinutes] = React.useState("");
-  const [ack, setAck] = React.useState(false),
-    [error, setError] = React.useState("");
+  const [error, setError] = React.useState("");
   React.useEffect(() => {
     let live = true;
     voucherRead<VoucherAccess>("policy")
@@ -61,7 +59,6 @@ function VoucherSettings({ actor, owner, onWallet }: { actor: string; owner: boo
         setDraft(policy);
         setLimit(String(policy.outstandingMinor / 100));
         setMinutes(String(policy.paymentMinutes));
-        setAck(false);
         setError("");
       })
       .catch((e) => {
@@ -73,7 +70,6 @@ function VoucherSettings({ actor, owner, onWallet }: { actor: string; owner: boo
   }, [work.revision]);
   const minor = parseNonNegativeUsdMinor(limit),
     windowMinutes = Number(minutes);
-  const switching = !!draft?.cutover && !current?.cutover;
   const valid =
     !!draft &&
     minor !== null &&
@@ -81,21 +77,20 @@ function VoucherSettings({ actor, owner, onWallet }: { actor: string; owner: boo
     minor <= 100000000 &&
     Number.isInteger(windowMinutes) &&
     windowMinutes >= 5 &&
-    windowMinutes <= 60 &&
-    (!switching || ack);
+    windowMinutes <= 60;
   const changed =
     !!current &&
     !!draft &&
     (minor !== current.outstandingMinor ||
       windowMinutes !== current.paymentMinutes ||
-      (["cutover", "issuing", "trading", "exporting"] as const).some((k) => draft[k] !== current[k]));
+      (["issuing", "trading", "exporting"] as const).some((k) => draft[k] !== current[k]));
   const toggle = (key: "issuing" | "trading" | "exporting", en: string, zh: string) =>
     draft && (
       <label className="flex items-center gap-2">
         <input
           type="checkbox"
           checked={draft[key]}
-          disabled={!owner || !draft.cutover || work.busy}
+          disabled={!owner || work.busy}
           onChange={(e) => setDraft({ ...draft, [key]: e.target.checked })}
         />
         {t(en, zh)}
@@ -118,42 +113,19 @@ function VoucherSettings({ actor, owner, onWallet }: { actor: string; owner: boo
             className="grid gap-4"
             onSubmit={(e) => {
               e.preventDefault();
+              // Send exactly the policy fields; the server rejects unknown keys.
               if (owner && valid && changed && minor !== null)
                 void work.run({
-                  ...draft,
                   action: "policy",
+                  version: draft.version,
+                  issuing: draft.issuing,
+                  trading: draft.trading,
+                  exporting: draft.exporting,
                   outstandingMinor: minor,
                   paymentMinutes: windowMinutes,
                 });
             }}
           >
-            {current?.cutover ? (
-              <p className="text-sm">
-                {t(
-                  "New sales use vouchers. Existing C2C orders remain in order history.",
-                  "新交易已切换到卡密市场，历史 C2C 订单仍可处理。",
-                )}
-              </p>
-            ) : (
-              <label className="flex items-start gap-2">
-                <input
-                  type="checkbox"
-                  disabled={!owner || work.busy}
-                  checked={draft.cutover}
-                  onChange={(e) => {
-                    setAck(false);
-                    setDraft({
-                      ...draft,
-                      cutover: e.target.checked,
-                      issuing: e.target.checked,
-                      trading: e.target.checked,
-                      exporting: e.target.checked,
-                    });
-                  }}
-                />
-                {t("Replace new C2C sales with the voucher market", "启用卡密市场，替代 C2C 新单")}
-              </label>
-            )}
             <fieldset disabled={!owner || work.busy} className="flex flex-wrap gap-4">
               <legend className="mb-2 text-sm text-muted-foreground">
                 {t("Accept new operations", "开放新业务")}
@@ -188,19 +160,14 @@ function VoucherSettings({ actor, owner, onWallet }: { actor: string; owner: boo
                 />
               </label>
             </div>
-            {switching && (
-              <label className="flex items-start gap-2 rounded-lg border border-border p-3">
-                <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} />
-                {t(
-                  "I understand that switching permanently closes new C2C orders. Existing orders keep their original payment and delivery terms.",
-                  "我确认永久关闭 C2C 新单。已有订单继续按原收款及交付条款处理。",
-                )}
-              </label>
-            )}
-            {owner && (
+            {owner ? (
               <button className={primary + " justify-self-start"} disabled={!valid || !changed || work.busy}>
-                {switching ? t("Confirm market switch", "确认切换市场") : t("Save settings", "保存设置")}
+                {t("Save settings", "保存设置")}
               </button>
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                {t("Only the Router owner can change these settings.", "只有 Router Owner 可以修改这些设置。")}
+              </p>
             )}
           </form>
         )}
@@ -208,7 +175,7 @@ function VoucherSettings({ actor, owner, onWallet }: { actor: string; owner: boo
           {t("Open voucher operations", "打开卡密财务工作台")}
         </Link>
       </section>
-      <C2CFinanceSettings key={String(current?.cutover)} active onWallet={onWallet} />
+      {owner && <VoucherDisputeHandlers work={work} />}
     </div>
   );
 }

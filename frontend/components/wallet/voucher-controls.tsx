@@ -2,7 +2,6 @@
 import * as React from "react";
 import { ApiError } from "@/lib/api";
 import { walletErrorText } from "@/lib/wallet-errors";
-import { c2cErrorKey } from "@/lib/market-c2c";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import {
   money,
@@ -14,11 +13,13 @@ import {
 } from "@/lib/market-vouchers";
 
 export const field =
-  "min-h-10 w-full min-w-0 rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-ring";
+  "min-h-9 w-full min-w-0 rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-ring";
 export const panel = "grid min-w-0 content-start gap-4 rounded-xl border border-border bg-card p-4 sm:p-5";
 export const action =
-  "inline-flex min-h-10 items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-border bg-background px-3 py-2 text-sm font-medium hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50";
-export const primary = action + " border-accent bg-accent text-accent-foreground hover:bg-accent/90";
+  "inline-flex min-h-9 items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-border bg-background px-3 py-2 text-sm font-medium hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50";
+// White primary per the design system: firmer border and shadow, never a blue fill.
+export const primary =
+  action + " border-slate-300 bg-white text-slate-900 shadow-sm hover:border-slate-400 hover:bg-slate-50 active:bg-slate-100";
 export function useVText() {
   const { locale } = useLocaleText();
   return React.useCallback((en: string, zh: string) => (locale === "zh-CN" ? zh : en), [locale]);
@@ -39,15 +40,15 @@ const errorZh: Record<string, string> = {
   "New voucher trades are paused": "市场已暂停新交易。",
 };
 const buyingErrors: Record<string, [string, string]> = {
-  C2C_ORDER_LIMIT: [
+  VOUCHER_ORDER_LIMIT: [
     "The face value or quantity exceeds your available purchase limit.",
     "所选面额或张数超出当前可用购入额度。",
   ],
-  C2C_NEW_BUYER_EXPOSURE: [
+  VOUCHER_NEW_BUYER_EXPOSURE: [
     "This seller’s reservation limit for new buyers is full.",
     "该卖家可为新买家预留的额度已满。",
   ],
-  C2C_BUYER_RESTRICTED: [
+  VOUCHER_BUYER_RESTRICTED: [
     "New purchases are restricted after unpaid orders or a verified false payment.",
     "因未付款订单或已核实的虚假付款记录，当前账户暂时无法下新单。",
   ],
@@ -91,7 +92,8 @@ export function useVoucherActions(actor: string, admin = false) {
       if (alive.current) {
         const message = e instanceof Error ? e.message : String(e);
         if (e instanceof ApiError && e.code && buyingErrors[e.code]) setError(t(...buyingErrors[e.code]));
-        else if (e instanceof ApiError && e.code?.startsWith("C2C_")) setError(translate(c2cErrorKey(e)));
+        else if (e instanceof ApiError && e.status === 429)
+          setError(t("Too many requests. Wait a moment before trying again.", "操作过于频繁，请稍后重试。"));
         else setError((locale === "zh-CN" && errorZh[message]) || walletErrorText(e, translate, locale));
       }
     } finally {

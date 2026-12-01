@@ -30,9 +30,7 @@ export function VoucherMarket({
       ? "redeem"
       : linkedView === "cards" || linkedView === "orders"
         ? linkedView
-        : params.get("c2cSell") === "1" || params.get("c2c") === "sell"
-          ? "cards"
-          : "shop";
+        : "shop";
   const [visitedCards, setVisitedCards] = React.useState(view === "cards");
   const [access, setAccess] = React.useState<VoucherAccess | null>(null),
     [error, setError] = React.useState("");
@@ -61,8 +59,6 @@ export function VoucherMarket({
   }, [work.revision, onWalletChanged]);
   const choose = (next: View, id = "") => {
     const url = new URL(window.location.href);
-    url.searchParams.delete("c2c");
-    url.searchParams.delete("c2cSell");
     url.searchParams.set("task", next === "redeem" ? "redeem-voucher" : "vouchers");
     url.searchParams.set("view", next);
     url.searchParams.delete("voucherOrder");
@@ -84,12 +80,7 @@ export function VoucherMarket({
           {t("Refresh", "刷新")}
         </button>
       </header>
-      {access?.policy.cutover === false ? (
-        <p role="status" className={panel}>
-          {t("The voucher market has not opened yet.", "卡密市场尚未启用。")}
-        </p>
-      ) : (
-        access && (
+      {access && (
           <>
             <UnderlineTabs
               value={view}
@@ -149,7 +140,6 @@ export function VoucherMarket({
               </form>
             )}
           </>
-        )
       )}
       {error && <p role="alert">{error}</p>}
       {!access && !error && <p role="status">{t("Loading wallet…", "正在加载钱包…")}</p>}

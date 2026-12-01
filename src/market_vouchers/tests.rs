@@ -19,10 +19,12 @@ fn fixture(minor: i64) -> (Connection, AuthSession, AuthSession) {
     let c = crate::test_support::database().unwrap();
     let seller = actor(&c, "issuer");
     let buyer = actor(&c, "buyer");
-    assert!(!policy(&c).unwrap().cutover);
+    // Issuing, trading and exporting stay off until the finance Owner opens them.
+    let p = policy(&c).unwrap();
+    assert!(!p.issuing && !p.trading && !p.exporting);
     assert!(cards::issue(&c, &seller, 100, 1, AT).is_err());
     c.execute(
-        "UPDATE market_voucher_policy SET cutover=1,issuing=1,trading=1,exporting=1",
+        "UPDATE market_voucher_policy SET issuing=1,trading=1,exporting=1",
         [],
     )
     .unwrap();
@@ -59,7 +61,7 @@ fn view(
     time: &str,
 ) -> Result<Value, AppError> {
     let query = serde_json::from_value(json!({"view":name,"id":id})).unwrap();
-    read::get(c, a, &query, false, time)
+    read::get(c, a, &query, false, &Default::default(), time)
 }
 fn issue(c: &Connection, a: &AuthSession, face: i64) -> String {
     let batch = transaction(c, |tx| cards::issue(tx, a, face, 1, AT)).unwrap();
@@ -450,4 +452,72 @@ fn false_payment_correction_retains_original_evidence_and_does_not_move_money() 
     assert!(!read::handler_can_read(&c, &handler.user_id, &oid).unwrap());
     assert_eq!(balance(&c, &buyer), 0);
     assert_ne!(buy(&c, &buyer, &item), oid);
+}
+#[test]
+fn owner_delegates_disputes_and_a_suspended_seller_cannot_sell() {
+    let (c, seller, buyer) = fixture(100);
+    let owner = actor(&c, "owner");
+    let operator = actor(&c, "operator");
+    let email: String = c
+        .query_row(
+            "SELECT email_normalized FROM users WHERE id=?1",
+            params![operator.user_id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let own_email: String = c
+        .query_row(
+            "SELECT email_normalized FROM users WHERE id=?1",
+            params![owner.user_id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(trust::set_dispute_handler_tx(&c, &owner.user_id, &own_email, 0, true, AT).is_err());
+    assert!(trust::set_dispute_handler_tx(&c, &owner.user_id, &email, 1, true, AT).is_err());
+    trust::set_dispute_handler_tx(&c, &owner.user_id, &email, 0, true, AT).unwrap();
+    assert!(trust::dispute_handler_tx(&c, &operator.user_id).unwrap());
+    trust::set_dispute_handler_tx(&c, &owner.user_id, &email, 1, false, AT).unwrap();
+    assert!(!trust::dispute_handler_tx(&c, &operator.user_id).unwrap());
+
+    let card = issue(&c, &seller, 100);
+    let item = listing(&c, &seller, &card);
+    trust::set_suspension_tx(
+        &c,
+        &owner.user_id,
+        &seller.user_id,
+        0,
+        true,
+        "Chargeback",
+        AT,
+    )
+    .unwrap();
+    assert!(
+        trust::set_suspension_tx(&c, &owner.user_id, &seller.user_id, 0, false, "Stale", AT)
+            .is_err()
+    );
+    let market = view(&c, &buyer, "listings", "", AT).unwrap();
+    assert!(market["items"].as_array().unwrap().is_empty());
+    assert!(
+        transaction(&c, |tx| orders::buy(
+            tx,
+            &buyer,
+            &item,
+            1,
+            1,
+            "192.0.2.7",
+            AT
+        ))
+        .is_err()
+    );
+    trust::set_suspension_tx(
+        &c,
+        &owner.user_id,
+        &seller.user_id,
+        1,
+        false,
+        "Reviewed",
+        AT,
+    )
+    .unwrap();
+    buy(&c, &buyer, &item);
 }

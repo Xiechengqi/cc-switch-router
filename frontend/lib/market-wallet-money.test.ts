@@ -200,5 +200,5 @@ test("display amounts round to cents in the person's disfavour only when it is s
 
 test("homepage recharge return paths admit only one safe Share selection without wallet dispatch loops", () => {
   assert.equal(safeMarketReturnPath("/?marketShare=share-1&seatId=seat_2&subscriptionId=sub-3"), "/?marketShare=share-1&seatId=seat_2&subscriptionId=sub-3");
-  for (const path of ["/", "/?seatId=s", "/?marketShare=s&topup=t", "/?marketShare=s&amount=5", "/?marketShare=s&c2cOrder=o", "/?marketShare=s&returnTo=%2F", "/?marketShare=s&marketShare=x", "/?marketShare=%2F%2Fevil", "/?marketShare=", "/\\evil/?marketShare=s"]) assert.equal(safeMarketReturnPath(path),null,path);
+  for (const path of ["/", "/?seatId=s", "/?marketShare=s&topup=t", "/?marketShare=s&amount=5", "/?marketShare=s&voucherOrder=o", "/?marketShare=s&returnTo=%2F", "/?marketShare=s&marketShare=x", "/?marketShare=%2F%2Fevil", "/?marketShare=", "/\\evil/?marketShare=s"]) assert.equal(safeMarketReturnPath(path),null,path);
 });

@@ -736,7 +736,7 @@ async fn get_wallet(
 ) -> Result<impl axum::response::IntoResponse, AppError> {
     let session = require_session(&state, &headers).await?;
     let owner = crate::api::is_finance_owner(&state.config, &session.email);
-    let (snapshot, mode, can_topup, has_wallet_activity, voucher_market, voucher_orders) = {
+    let (snapshot, mode, can_topup, has_wallet_activity, voucher_orders) = {
         let conn = state.store.conn.lock().await;
         let snapshot = wallet_snapshot_tx(&conn, &session.user_id)?;
         let (mode, cutover_approved, paused): (String, bool, bool) = conn
@@ -761,18 +761,12 @@ async fn get_wallet(
             && buyer_channel_views(&conn, owner)?
                 .iter()
                 .any(BuyerChannelView::accepts_topup);
-        let voucher_market = crate::market_vouchers::cutover_tx(&conn)?;
-        let voucher_orders: i64 = if voucher_market {
-            conn.query_row("SELECT COUNT(*) FROM market_voucher_orders WHERE (buyer=?1 OR seller=?1) AND (state IN('awaiting_payment','paid','disputed') OR late_state='open')",params![session.user_id],|r|r.get(0)).map_err(db_error("count pending voucher orders"))?
-        } else {
-            0
-        };
+        let voucher_orders: i64 = conn.query_row("SELECT COUNT(*) FROM market_voucher_orders WHERE (buyer=?1 OR seller=?1) AND (state IN('awaiting_payment','paid','disputed') OR late_state='open')",params![session.user_id],|r|r.get(0)).map_err(db_error("count pending voucher orders"))?;
         (
             snapshot,
             mode,
             can_topup,
             has_wallet_activity,
-            voucher_market,
             voucher_orders,
         )
     };
@@ -797,7 +791,6 @@ async fn get_wallet(
             "mode": mode,
             "canTopup": can_topup,
             "hasWalletActivity": has_wallet_activity,
-            "voucherMarket": voucher_market,
             "pendingVoucherOrders": voucher_orders,
         })),
     ))
@@ -822,7 +815,8 @@ struct WalletTransactionView {
     created_at: String,
     transfer_id: Option<String>,
     counterparty_email: Option<String>,
-    c2c_order_id: Option<String>,
+    /// A trade from the retired C2C market; shown as history only.
+    legacy_trade: bool,
 }
 
 #[derive(Serialize)]
@@ -868,11 +862,9 @@ fn wallet_transactions_tx(
                     (SELECT id FROM market_wallet_transfers WHERE journal_id = journal.id),
                     (SELECT CASE WHEN sender_user_id = ?1 THEN recipient_email ELSE sender_email END
                      FROM market_wallet_transfers WHERE journal_id = journal.id),
-                    CASE WHEN journal.source_kind='c2c_order' THEN
-                      (SELECT id FROM market_c2c_orders WHERE id=journal.source_id)
-                     WHEN journal.source_kind='hold' THEN
-                      (SELECT id FROM market_c2c_orders WHERE hold_id=journal.source_id)
-                     ELSE NULL END
+                    journal.source_kind='c2c_order' OR (journal.source_kind='hold' AND EXISTS(
+                      SELECT 1 FROM market_wallet_holds hold
+                      WHERE hold.id=journal.source_id AND hold.purpose='c2c'))
              FROM market_journal_transactions journal
              WHERE EXISTS (SELECT 1 FROM market_journal_postings posting
                WHERE posting.journal_id = journal.id AND posting.subject_id = ?1
@@ -893,7 +885,7 @@ fn wallet_transactions_tx(
                 created_at: row.get(5)?,
                 transfer_id: row.get(6)?,
                 counterparty_email: row.get(7)?,
-                c2c_order_id: row.get(8)?,
+                legacy_trade: row.get(8)?,
             })
         })
         .map_err(db_error("query wallet transactions"))?
@@ -903,15 +895,6 @@ fn wallet_transactions_tx(
     items.truncate(50);
     let next_cursor = has_more.then(|| items.last().unwrap().id.clone());
     Ok(Page { items, next_cursor })
-}
-
-#[cfg(test)]
-pub(crate) fn wallet_transactions_for_test(
-    conn: &Connection,
-    user: &str,
-) -> Result<serde_json::Value, AppError> {
-    serde_json::to_value(wallet_transactions_tx(conn, user, None)?)
-        .map_err(|_| AppError::Internal("serialize test wallet history".into()))
 }
 
 async fn list_wallet_transactions(
@@ -7880,7 +7863,7 @@ pub async fn run_service(
             }
         }
     });
-    let c2c_task = tokio::spawn(crate::market_c2c::run_housekeeping(
+    let voucher_task = tokio::spawn(crate::market_vouchers::run_housekeeping(
         state.store.clone(),
         shutdown.clone(),
     ));
@@ -7958,8 +7941,8 @@ pub async fn run_service(
     // resumed from its saved offset on the next start.
     sweep_task.abort();
     let _ = sweep_task.await;
-    c2c_task.abort();
-    let _ = c2c_task.await;
+    voucher_task.abort();
+    let _ = voucher_task.await;
     earnings_task.abort();
     let _ = earnings_task.await;
     Ok(())

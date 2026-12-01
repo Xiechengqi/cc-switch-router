@@ -27,7 +27,6 @@ export type MarketWallet = {
   mode: "disabled" | "shadow" | "enabled";
   canTopup: boolean;
   hasWalletActivity: boolean;
-  voucherMarket?: boolean;
   pendingVoucherOrders?: number;
 };
 
@@ -42,7 +41,8 @@ export type MarketWalletTransaction = {
   createdAt: string;
   transferId?: string | null;
   counterpartyEmail?: string | null;
-  c2cOrderId?: string | null;
+  /** History of the retired user-to-user balance trade (its journals and reservations). */
+  legacyTrade?: boolean;
 };
 
 export type MarketTopupOrderMode = "cashier" | "direct";

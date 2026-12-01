@@ -27,7 +27,6 @@ mod http_listener;
 mod ingress_context;
 mod ip_blacklist_stats;
 mod market_access;
-mod market_c2c;
 mod market_client_trials;
 mod market_commission;
 mod market_common;

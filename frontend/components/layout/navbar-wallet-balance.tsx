@@ -9,7 +9,7 @@ import { useMarketWalletBalance } from "@/components/market/market-wallet-balanc
 import { DASHBOARD_ACCOUNT_WALLET_PATH, WALLET_ACTIONS_ID } from "@/lib/dashboard-nav";
 import { formatWalletUnits, formatWalletUnitsAsCny } from "@/lib/market-wallet-money";
 
-// Loaded on first open: top-up, C2C and sending stay out of every page's first bundle.
+// Loaded on first open: top-up, vouchers and sending stay out of every page's first bundle.
 const WalletQuickDialog = React.lazy(() =>
   import("@/components/market/wallet-quick-dialog").then((module) => ({ default: module.WalletQuickDialog })));
 

@@ -13,7 +13,7 @@ export const financeSettingsSchema = {
     ["wallet", "wallet_general", "wallet_general"],
     ["wallet", "payment_channels", "payment_channels"],
     ["wallet", "wallet_risk", "wallet_risk"],
-    ["wallet", "wallet_c2c", "wallet_c2c"],
+    ["wallet", "wallet_vouchers", "wallet_vouchers"],
   ].map(([category, id, panel]) => ({ id, category, label: id, groups: [], panels: [panel] })),
   groups: [],
   fields: [],

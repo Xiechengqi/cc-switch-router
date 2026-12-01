@@ -1,5 +1,5 @@
 import { authFetch, readAuthState, type AuthState } from "@/lib/auth";
-import { C2CClock } from "@/lib/market-c2c";
+import { ServerClock } from "@/lib/server-clock";
 import { ApiError, parseJson } from "@/lib/api";
 
 const USER = "/v1/market-wallet/vouchers";
@@ -7,7 +7,6 @@ const ADMIN = "/v1/admin/market-finance/vouchers";
 export const voucherFaces = [100, 1000, 2000, 5000, 10000] as const;
 export type VoucherPolicy = {
   version: number;
-  cutover: boolean;
   issuing: boolean;
   trading: boolean;
   exporting: boolean;
@@ -122,13 +121,42 @@ export type VoucherCommand =
       version: number;
       decision: "deliver" | "return" | "falsePayment" | "closeLate" | "clearRestriction";
       reason: string;
-    };
+    }
+  | { action: "handler"; email: string; version: number; enabled: boolean }
+  | { action: "suspend"; userId: string; version: number; suspended: boolean; reason: string };
+/** Owner-only: independent administrators allowed to resolve voucher disputes. */
+export type VoucherHandler = {
+  userId: string;
+  email: string;
+  version: number;
+  enabled: boolean;
+  updatedAt: string;
+  isAdmin: boolean;
+};
+/** Owner-only: voucher sellers and anyone whose selling is suspended. */
+export type VoucherSeller = {
+  userId: string;
+  email: string;
+  version: number;
+  suspended: boolean;
+  reason: string | null;
+  activeListings: number;
+  openOrders: number;
+  updatedAt: string | null;
+};
 
-const clock = new C2CClock();
+const clock = new ServerClock();
 export const voucherNow = () => clock.now();
 const voucherId = (v: unknown): v is string => typeof v === "string" && /^[a-f0-9]{48}$/.test(v);
 function validReceipt(value: Receipt, command?: VoucherCommand) {
-  if (!value || !(voucherId(value.id) || (value.id === "wallet" && (!command || command.action === "policy"))))
+  const accountReceipt =
+    (command?.action === "handler" || command?.action === "suspend") &&
+    typeof value?.id === "string" &&
+    /^[A-Za-z0-9_.@:-]{1,128}$/.test(value.id);
+  if (
+    !value ||
+    !(accountReceipt || voucherId(value.id) || (value.id === "wallet" && (!command || command.action === "policy")))
+  )
     throw new Error("Missing voucher receipt. Retry to check the transaction.");
   if (
     (command?.action === "redeemCode" || command?.action === "redeemCard") &&
@@ -171,12 +199,12 @@ export async function voucherRead<T>(
     view === "policy" &&
     (!Number.isSafeInteger(data.remainingIssueMinor) ||
       !data.policy ||
-      typeof data.policy.cutover !== "boolean" ||
+      typeof data.policy.trading !== "boolean" ||
       !/^\d+$/.test(data.mintableUnits))
   )
     throw new Error("Invalid voucher settings");
   if (
-    ["listings", "myListings", "cards", "orders", "cases", "exports", "events"].includes(view) &&
+    ["listings", "myListings", "cards", "orders", "cases", "exports", "events", "handlers", "sellers"].includes(view) &&
     (!Array.isArray(data.items) || (data.next !== null && typeof data.next !== "string"))
   )
     throw new Error("Invalid voucher page");

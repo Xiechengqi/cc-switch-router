@@ -158,11 +158,7 @@ fn every_financial_email_is_english_and_uses_the_shared_layout() {
         assert!(html.matches("max-width:560px").count() >= 3);
         assert!(text.contains("USD 12.34"));
         assert!(text.contains("Maintenance fee: USD 0.66"));
-        assert!(text.contains(if kind.kind.starts_with("c2c_") {
-            "External payment total: USD 13.00"
-        } else {
-            "Payment total: USD 13.00"
-        }));
+        assert!(text.contains("Payment total: USD 13.00"));
         assert!(!html.contains("If this email was unexpected, no action is required"));
     }
 }
@@ -179,25 +175,20 @@ fn mail_has_escaped_structured_facts_safe_links_and_honest_receipt_instructions(
     assert!(!text.contains("ledger units"));
     assert!(text.contains("If you did not authorize this transfer"));
     let mut i = item(
-        "c2c_order_updated",
-        json!({"orderId":"o&x=1","status":"paid","action":"paid","role":"seller","amountUnits":"86400000","payMinor":7000,"currency":"CNY"}),
+        "voucher_order_updated",
+        json!({"orderId":"o&x=1","state":"paid","action":"paid","role":"seller","payMinor":7000,"currency":"CNY"}),
     );
     let (subject, html, text) = render_email(&i, "https://router.example");
-    assert!(subject.contains("buyer reported payment"));
-    assert!(text.contains("not proof of receipt"));
-    assert!(text.contains("External payment total: CNY 70.00"));
-    assert!(html.contains("c2cOrder=o%26x%3D1"));
-    assert!(!text.contains("release code"));
-    i.payload["action"] = json!("overdue_escalated");
-    assert!(
-        render_email(&i, "https://router.example")
-            .0
-            .contains("escalated")
-    );
+    assert!(subject.contains("Voucher order updated"));
+    assert!(text.contains("Payment total: CNY 70.00"));
+    assert!(html.contains("voucherOrder=o%26x%3D1"));
     i.payload["role"] = json!("handler");
-    i.payload["status"] = json!("disputed");
     let (_, html, _) = render_email(&i, "https://router.example");
-    assert!(html.contains("/operations/?section=finance&amp;view=c2c-orders&amp;c2cOrder="));
+    assert!(html.contains("/operations/?section=finance&amp;view=vouchers&amp;voucherOrder="));
+    let seller = item("voucher_seller_changed", json!({"suspended":true}));
+    let (subject, _, text) = render_email(&seller, "https://router.example");
+    assert!(subject.contains("Voucher selling suspended"));
+    assert!(text.contains("/account/wallet/?task=vouchers"));
     for bad in ["javascript:alert(1)", "https://user:pass@router.example/"] {
         assert!(!render_email(&i, bad).1.contains("href="));
     }
@@ -228,47 +219,39 @@ fn recipient_and_purpose_policy_suppresses_noise_without_erasing_history() {
     for kind in ["topup_closed_unpaid", "earnings_converted", "refund_status"] {
         assert!(purpose(&item(kind, json!({}))).is_none());
     }
-    for action in ["created", "note", "cancelled", "expired", "accepted"] {
+    for action in ["created", "note", "cancelled", "expired"] {
         for role in ["buyer", "seller"] {
             assert!(
                 purpose(&item(
-                    "c2c_order_updated",
+                    "voucher_order_updated",
                     json!({"action":action,"role":role})
                 ))
                 .is_none()
             );
         }
     }
-    assert!(purpose(&item("c2c_seller_changed", json!({"reason":"saved"}))).is_none());
-    assert!(purpose(&item("c2c_seller_changed", json!({"reason":"suspended"}))).is_some());
+    assert!(purpose(&item("voucher_seller_changed", json!({"suspended":true}))).is_some());
     assert!(
         purpose(&item(
-            "c2c_order_updated",
+            "voucher_order_updated",
             json!({"action":"paid","role":"buyer"})
         ))
         .is_none()
     );
     assert_eq!(
         purpose(&item(
-            "c2c_order_updated",
+            "voucher_order_updated",
             json!({"action":"paid","role":"seller"})
         )),
-        Some("c2c_payment_reported")
-    );
-    assert!(
-        purpose(&item(
-            "c2c_order_updated",
-            json!({"action":"disputed","role":"buyer","actorId":"user"})
-        ))
-        .is_none()
+        Some("voucher_payment_reported")
     );
     for role in ["buyer", "seller"] {
         assert_eq!(
             purpose(&item(
-                "c2c_order_updated",
-                json!({"action":"released","role":role})
+                "voucher_order_updated",
+                json!({"action":"delivered","role":role})
             )),
-            Some("c2c_receipt")
+            Some("voucher_delivery")
         );
     }
     let conn = db();
@@ -309,21 +292,20 @@ fn mandatory_receipts_ignore_historical_preferences_and_optional_alerts_do_not()
 fn semantic_dedup_is_per_recipient_channel_and_action_not_mutable_order_version() {
     let conn = db();
     let mut one = task(&conn);
-    one.event_kind = "c2c_order_updated".into();
-    one.payload = json!({"orderId":"o","action":"paid","role":"seller"});
+    one.event_kind = "voucher_order_updated".into();
+    one.payload = json!({"orderId":"o","action":"paid","role":"seller","notificationEventKey":"voucher:o:paid"});
     let mut other = task(&conn);
-    other.payload =
-        json!({"orderId":"o","action":"paid","role":"seller","note":"later","version":12});
+    other.payload = json!({"orderId":"o","action":"paid","role":"seller","note":"later","version":12,"notificationEventKey":"voucher:o:paid"});
     assert_eq!(
-        semantic_key(&one, "c2c_payment_reported"),
-        semantic_key(&other, "c2c_payment_reported")
+        semantic_key(&one, "voucher_payment_reported"),
+        semantic_key(&other, "voucher_payment_reported")
     );
     let a = sending(
         prepare_tx(
             &conn,
             &one,
             "email",
-            "c2c_payment_reported",
+            "voucher_payment_reported",
             envelope(),
             true,
             AT,
@@ -332,14 +314,14 @@ fn semantic_dedup_is_per_recipient_channel_and_action_not_mutable_order_version(
     );
     finish_attempt_tx(&conn, &a, &Ok("message-1".into()), AT).unwrap();
     assert!(
-        matches!(prepare_tx(&conn,&other,"email","c2c_payment_reported",envelope(),true,AT).unwrap(),Prepared::Done(s) if s=="sent")
+        matches!(prepare_tx(&conn,&other,"email","voucher_payment_reported",envelope(),true,AT).unwrap(),Prepared::Done(s) if s=="sent")
     );
     assert!(matches!(
         prepare_tx(
             &conn,
             &other,
             "telegram",
-            "c2c_payment_reported",
+            "voucher_payment_reported",
             envelope(),
             true,
             AT

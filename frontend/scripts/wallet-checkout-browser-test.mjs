@@ -121,11 +121,6 @@ try {
       return route.fulfill({ contentType: "application/json", body: JSON.stringify({ mode: "router" }) });
     }
     const path = new URL(route.request().url()).pathname;
-    if (path === "/v1/market-wallet/c2c/policy") return route.fulfill({ contentType: "application/json", body: JSON.stringify({
-      policy: { version: 1, enabled: false, admissionMinor: 10000, minMinor: 100, maxMinor: 500000, paymentMinutes: 30 },
-      available: false, blockers: ["C2C_DISABLED"], canManagePolicy: false, verified: true, termsVersion: 3, independentDisputeHandlerAvailable: false, claimGraceSeconds: 120, firstPurchaseMaxMinor: 10000,
-    }) });
-    if (path === "/v1/market-wallet/c2c/orders") return route.fulfill({ contentType: "application/json", body: JSON.stringify({ items: [], next: null }) });
     if (path === "/v1/client-market/terminations") return route.fulfill({ contentType: "application/json", body: JSON.stringify({ items: [], nextCursor: null }) });
     await route.fulfill({ contentType: "application/json", body: "{}" });
   });
@@ -773,9 +768,6 @@ try {
       criticalCases: 0, staleTopupReviews: 0, verifiedLiveTopups: 1,
       paymentChannelBlockers: [], canEnable: false };
     else if (path === "/v1/admin/market-finance/overview") data = overview;
-    else if (path === "/v1/admin/market-finance/c2c/policy") data = { policy: { version: 1, enabled: false,
-      admissionMinor: 10000, minMinor: 100, maxMinor: 500000, paymentMinutes: 30 }, blockers: ["C2C_DISABLED"], canManage: policy.canEdit, canResolve: true };
-    else if (path === "/v1/admin/market-finance/c2c/orders" || path === "/v1/admin/market-finance/c2c/sellers") data = { items: [], next: null };
     else if (path === "/v1/admin/market/client-termination-policy") data = { version: 1, rateBps: 1000, canEdit: true };
     else if (path === "/v1/admin/market/client-terminations") data = { items: [], nextCursor: null };
     else if (path === "/v1/admin/market/trial-policy") {
@@ -1012,7 +1004,7 @@ try {
   // at a time and fetches the second server page only when it is needed.
   const older = Array.from({ length: 11 }, (_, i) => ({
     id: `entry-old-${i}`, sourceKind: "topup", action: "credit", deltaUnits: "8640000", heldDeltaUnits: "0",
-    createdAt: new Date(Date.parse(time) - (i + 1) * 60_000).toISOString(), transferId: null, counterpartyEmail: null, c2cOrderId: null,
+    createdAt: new Date(Date.parse(time) - (i + 1) * 60_000).toISOString(), transferId: null, counterpartyEmail: null,
   }));
   const ledgerCursors = [];
   await page.context().route("**/v1/market-wallet/transactions*", route => {
@@ -1022,7 +1014,7 @@ try {
       ? { items: older.slice(7), nextCursor: null }
       : { items: [{
         id: "entry-received", sourceKind: "wallet_transfer", action: "transfer", deltaUnits: "8640000", heldDeltaUnits: "0",
-        createdAt: time, transferId: receivedId, counterpartyEmail: "sender@example.invalid", c2cOrderId: null,
+        createdAt: time, transferId: receivedId, counterpartyEmail: "sender@example.invalid",
       }, ...older.slice(0, 7)], nextCursor: "older" });
   });
   await page.goto(`${baseUrl}/account/wallet/`);

@@ -19,7 +19,7 @@ function supportsPopover(element: HTMLElement) {
  * in the top layer so modal `<dialog>`s and scrolling lists do not clip it.
  */
 export function InfoHint({ label, children, className }: {
-  /** Accessible name of the trigger, e.g. "About C2C". */
+  /** Accessible name of the trigger, e.g. "About vouchers". */
   label?: string;
   children: React.ReactNode;
   className?: string;

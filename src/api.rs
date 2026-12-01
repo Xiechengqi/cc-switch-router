@@ -313,7 +313,6 @@ pub fn router(state: ServerState) -> Router {
         .merge(crate::market_commission::router())
         .merge(crate::market_wallet_transfers::router())
         .merge(crate::market_earning_conversions::router())
-        .merge(crate::market_c2c::router())
         .merge(crate::market_vouchers::router())
         .merge(crate::market_security::router())
         .merge(crate::market_risk::router())

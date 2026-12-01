@@ -119,9 +119,9 @@ export function WalletBadge({ children, tone = "neutral", pulse = false, classNa
   );
 }
 
-/** Gradient primary action (Electric Blue), 44px+ target. */
+/** Primary action, 44px+ target. White like HeroUI `variant="primary"`: buttons never get a blue or black fill. */
 export const WALLET_PRIMARY_BUTTON = cn(
-  "group inline-flex min-h-11 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-gradient-to-r from-[#0052FF] to-[#4D7CFF] px-5 text-sm font-semibold text-white shadow-sm transition-all duration-200 ease-out hover:-translate-y-0.5 hover:brightness-110 hover:shadow-[0_8px_24px_rgba(0,82,255,0.35)] active:scale-[0.98] disabled:pointer-events-none disabled:opacity-50 motion-reduce:transition-none motion-reduce:hover:translate-y-0",
+  "group inline-flex min-h-11 items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-slate-300 bg-white px-5 text-sm font-semibold text-slate-900 shadow-sm transition-colors duration-200 hover:border-slate-400 hover:bg-slate-50 active:bg-slate-100 disabled:pointer-events-none disabled:opacity-50 motion-reduce:transition-none",
   FOCUS_RING,
 );
 

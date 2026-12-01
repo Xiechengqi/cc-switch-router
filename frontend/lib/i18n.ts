@@ -11,7 +11,6 @@ import { walletPolicyMessagesEn, walletPolicyMessagesZh } from "@/lib/wallet-pol
 import { earningConversionMessagesEn, earningConversionMessagesZh } from "@/lib/earning-conversion-messages";
 import { walletSecurityMessagesEn, walletSecurityMessagesZh } from "@/lib/wallet-security-messages";
 import { walletMessagesEn, walletMessagesZh } from "@/lib/wallet-messages";
-import { marketC2CMessagesEn, marketC2CMessagesZh } from "@/lib/market-c2c-messages";
 import { passwordMessagesEn, passwordMessagesZh } from "@/lib/password-messages";
 import { clientTerminationMessagesEn, clientTerminationMessagesZh } from "@/lib/client-termination-messages";
 import { shareTerminationMessagesEn, shareTerminationMessagesZh } from "@/lib/share-termination-messages";
@@ -83,7 +82,6 @@ export const messages = {
     "marketAccess.decision.inherit": "Use default",
     "marketAccess.decision.allow": "Allow",
     "marketAccess.decision.deny": "Deny",
-    ...marketC2CMessagesEn,
     ...walletSecurityMessagesEn,
     ...walletMessagesEn,
     ...earningConversionMessagesEn,
@@ -1038,7 +1036,7 @@ export const messages = {
     "online.diskSize": "{size} GB disk",
     "online.clientColumn": "Client",
     "settings.marketFinance.title": "Platform wallet",
-    "settings.marketFinance.description": "Test official top-ups in shadow mode before opening them to users. Existing balance spending, sending, C2C and earnings are independent.",
+    "settings.marketFinance.description": "Test official top-ups in shadow mode before opening them to users. Existing balance spending, sending, vouchers and earnings are independent.",
     "settings.marketFinance.refresh": "Refresh",
     "settings.marketFinance.mode": "Official top-up mode",
     "settings.marketFinance.mode.disabled": "Disabled",
@@ -1052,7 +1050,7 @@ export const messages = {
     "settings.marketFinance.resume": "Resume",
     "settings.marketFinance.statusPaused": "Paused",
     "settings.marketFinance.statusOpen": "Open",
-    "settings.marketFinance.pauseNote": "Market purchase pauses do not pause sending balance or C2C. Existing contracts, orders, callbacks and reconciliation continue.",
+    "settings.marketFinance.pauseNote": "Market purchase pauses do not pause sending balance or vouchers. Existing contracts, orders, callbacks and reconciliation continue.",
     "settings.marketFinance.verifiedTopups": "Verified credits: {count}",
     "settings.marketFinance.channelBlockers": "Channel readiness blockers: {count}",
     "settings.marketFinance.criticalCases": "Open critical finance cases: {count}",
@@ -1230,7 +1228,7 @@ export const messages = {
 
     "marketWallet.title": "Platform wallet",
     "marketWallet.subtitle": "One balance for Share Market and Client Market.",
-    "marketWallet.notOpen": "Official top-ups are closed. Existing balance spending, sending and C2C are unaffected.",
+    "marketWallet.notOpen": "Official top-ups are closed. Existing balance spending, sending and vouchers are unaffected.",
 
     "marketWallet.topupUnavailable": "Top-ups are temporarily unavailable. Existing wallet funds and transactions remain visible.",
     "marketWallet.available": "Available balance",
@@ -1266,7 +1264,7 @@ export const messages = {
     "marketWallet.abandonedLimit": "Three abandoned deposits are still open at the gateway. Wait for their verified final status before starting another.",
     "marketWallet.reviewLimit": "Too many deposits need review. Contact the Router owner before starting another.",
     "marketWallet.reviewHelp": "This order needs a payment check. Do not pay it again; contact the Router owner if it remains here.",
-    "marketWallet.shadow": "Official top-ups are owner-test only. Existing balance spending, sending and C2C are unaffected.",
+    "marketWallet.shadow": "Official top-ups are owner-test only. Existing balance spending, sending and vouchers are unaffected.",
     "marketWallet.more": "Load more",
     "marketWallet.renewal.auto": "Auto-renews from wallet",
     "marketWallet.renewal.manual": "Ends after this month",
@@ -3210,7 +3208,6 @@ export const messages = {
     "marketAccess.decision.inherit": "使用默认策略",
     "marketAccess.decision.allow": "允许",
     "marketAccess.decision.deny": "拒绝",
-    ...marketC2CMessagesZh,
     ...walletSecurityMessagesZh,
     ...walletMessagesZh,
     ...earningConversionMessagesZh,
@@ -4148,7 +4145,7 @@ export const messages = {
     "online.diskSize": "{size} GB 磁盘",
     "online.clientColumn": "Client",
     "settings.marketFinance.title": "平台钱包",
-    "settings.marketFinance.description": "先在影子模式验证官方充值，再向用户开放；已有余额消费、转出、C2C 和收益入账独立运行。",
+    "settings.marketFinance.description": "先在影子模式验证官方充值，再向用户开放；已有余额消费、转出、卡密和收益入账独立运行。",
     "settings.marketFinance.refresh": "刷新",
     "settings.marketFinance.mode": "官方充值模式",
     "settings.marketFinance.mode.disabled": "已关闭",
@@ -4162,7 +4159,7 @@ export const messages = {
     "settings.marketFinance.resume": "恢复",
     "settings.marketFinance.statusPaused": "已暂停",
     "settings.marketFinance.statusOpen": "开放中",
-    "settings.marketFinance.pauseNote": "暂停市场新租用不影响余额转出和 C2C；已有合同、订单、支付回调和对账照常进行。",
+    "settings.marketFinance.pauseNote": "暂停市场新租用不影响余额转出和卡密；已有合同、订单、支付回调和对账照常进行。",
     "settings.marketFinance.verifiedTopups": "已核验入账：{count}",
     "settings.marketFinance.channelBlockers": "渠道验收阻塞：{count}",
     "settings.marketFinance.criticalCases": "未处理的严重财务对账异常：{count}",
@@ -4340,7 +4337,7 @@ export const messages = {
 
     "marketWallet.title": "平台钱包",
     "marketWallet.subtitle": "Share Market 和 Client Market 共用一份余额。",
-    "marketWallet.notOpen": "官方充值暂未开放，不影响已有余额消费、转出和 C2C。",
+    "marketWallet.notOpen": "官方充值暂未开放，不影响已有余额消费、转出和卡密。",
 
     "marketWallet.topupUnavailable": "充值暂不可用，已有钱包余额和交易记录仍可查看。",
     "marketWallet.available": "可用余额",
@@ -4376,7 +4373,7 @@ export const messages = {
     "marketWallet.abandonedLimit": "已有 3 笔放弃的充值单尚未在网关终结，请等待核实终态后再发起新充值。",
     "marketWallet.reviewLimit": "待核对充值过多，请联系 Router 管理员处理后再发起新充值。",
     "marketWallet.reviewHelp": "此订单需要核对，请勿重复付款；若长时间未处理，请联系 Router 管理员。",
-    "marketWallet.shadow": "官方充值仅供 Owner 测试，不影响已有余额消费、转出和 C2C。",
+    "marketWallet.shadow": "官方充值仅供 Owner 测试，不影响已有余额消费、转出和卡密。",
     "marketWallet.more": "加载更多",
     "marketWallet.renewal.auto": "从钱包自动续费",
     "marketWallet.renewal.manual": "本月结束后到期",

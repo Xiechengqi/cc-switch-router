@@ -129,6 +129,8 @@ export function defaultDashboardRouteFromSearch(search: string): DashboardRoute 
   const params = new URLSearchParams(search);
   if (params.get("drawerKind") === "market") return DASHBOARD_SHARE_MARKET_PATH;
   if (params.has("topup") || params.has("amount") || params.has("returnTo")) return DASHBOARD_ACCOUNT_WALLET_PATH;
+  // Links from the retired user-to-user balance trade (old emails and
+  // notifications) still land on the wallet page, which now hosts vouchers.
   if (params.has("c2cOrder") || params.get("c2cSell") === "1") return DASHBOARD_ACCOUNT_WALLET_PATH;
   return DASHBOARD_CLIENTS_PATH;
 }

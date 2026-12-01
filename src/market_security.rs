@@ -8,8 +8,8 @@
 //! - Top-ups and spending never ask for confirmation.
 //! - Transfers credit at once. The first transfer to a recipient asks for the
 //!   password.
-//! - Large irreversible operations (US$500+ transfers to anyone, US$500+ C2C
-//!   release, Owner finance writes) ask for the password and are unavailable for
+//! - Large irreversible operations (US$500+ transfers to anyone, US$500+
+//!   voucher deliveries and exports, Owner finance writes) ask for the password and are unavailable for
 //!   [`PASSWORD_COOLDOWN_HOURS`] after the password was set or changed from a
 //!   web session, because any live session may set a password.
 use crate::{
@@ -44,7 +44,7 @@ const CONFIRMATION_TTL_MINUTES: i64 = 5;
 /// Hours after a password is set or changed before it may confirm money that
 /// moves immediately.
 pub(crate) const PASSWORD_COOLDOWN_HOURS: i64 = 24;
-/// Transfers and C2C releases at or above this many US cents need confirmation.
+/// Transfers and voucher deliveries at or above this many US cents need confirmation.
 pub(crate) const LARGE_AMOUNT_MINOR: i64 = 50_000;
 
 fn hash(bytes: impl AsRef<[u8]>) -> String {
@@ -258,24 +258,6 @@ pub(crate) fn risk_tx(
         } else {
             Risk::None
         });
-    }
-    if path.ends_with("/release") && path.contains("/c2c/orders/") {
-        let id = decoded_segment(
-            path.trim_end_matches("/release")
-                .rsplit('/')
-                .next()
-                .unwrap_or(""),
-        )?;
-        let high: bool = conn
-            .query_row(
-                "SELECT amount_units>=?2 AND status!='released' FROM market_c2c_orders WHERE id=?1",
-                params![id, large],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(db_error("classify C2C risk"))?
-            .unwrap_or(false);
-        return Ok(if high { Risk::Immediate } else { Risk::None });
     }
     if let Some(rest) = path.strip_suffix("/return/approve") {
         // Retired feature: requests created before the retirement can still be
@@ -869,32 +851,35 @@ mod tests {
     }
 
     #[test]
-    fn encoded_order_ids_cannot_skip_large_release_confirmation() {
+    fn encoded_ids_classify_the_same_object_as_the_handler() {
         let conn = crate::test_support::database().unwrap();
         let actor = crate::market_finance_auth::test_session(&conn, "encoded-path");
-        conn.execute_batch("CREATE TEMP TABLE market_c2c_orders(id TEXT PRIMARY KEY, amount_units INTEGER, status TEXT);
-            INSERT INTO market_c2c_orders VALUES('c2c-large',4320000000,'paid'),('c2c-small',8640000,'paid');").unwrap();
-        for id in ["c2c-large", "%632c-large", "c2c-%6carge"] {
+        // Temporary tables shadow the real ones, so only the decoding is tested.
+        conn.execute_batch("CREATE TEMP TABLE market_wallet_transfers(id TEXT PRIMARY KEY, recipient_user_id TEXT);
+            CREATE TEMP TABLE market_transfer_returns(transfer_id TEXT PRIMARY KEY, status TEXT);
+            INSERT INTO market_wallet_transfers VALUES('t-done','encoded-path'),('t-open','encoded-path');
+            INSERT INTO market_transfer_returns VALUES('t-done','approved'),('t-open','requested');").unwrap();
+        for id in ["t-done", "%74-done", "t-%64one"] {
             assert_eq!(
                 risk_tx(
                     &conn,
                     &actor,
-                    &format!("/v1/market-wallet/c2c/orders/{id}/release"),
+                    &format!("/v1/market-wallet/transfers/{id}/return/approve"),
                     b"{}"
                 )
                 .unwrap(),
-                Risk::Immediate
+                Risk::None
             );
         }
         assert_eq!(
             risk_tx(
                 &conn,
                 &actor,
-                "/v1/market-wallet/c2c/orders/%632c-small/release",
+                "/v1/market-wallet/transfers/%74-open/return/approve",
                 b"{}"
             )
             .unwrap(),
-            Risk::None
+            Risk::Immediate
         );
         assert_eq!(
             risk_tx(

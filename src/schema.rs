@@ -490,6 +490,10 @@ const MIGRATIONS: &[(i64, &str)] = &[
         141,
         include_str!("../schema/0141_model_hub_agent_route_default.sql"),
     ),
+    (
+        C2C_RETIREMENT_VERSION,
+        include_str!("../schema/0142_retire_c2c.sql"),
+    ),
 ];
 
 pub fn apply(conn: &Connection) -> Result<(), AppError> {
@@ -591,6 +595,9 @@ fn apply_pending_migrations(conn: &Connection, applied_versions: usize) -> Resul
         if version == LEGACY_TOKEN_MARKET_PHYSICAL_RETIREMENT_VERSION {
             validate_legacy_token_market_archive(&transaction)?;
         }
+        if version == C2C_RETIREMENT_VERSION {
+            validate_c2c_retirement(&transaction)?;
+        }
         transaction.execute_batch(sql).map_err(|error| {
             AppError::Internal(format!(
                 "apply database migration {version} failed: {error}"
@@ -615,6 +622,33 @@ fn apply_pending_migrations(conn: &Connection, applied_versions: usize) -> Resul
                 "commit database migration {version} failed: {error}"
             ))
         })?;
+    }
+    Ok(())
+}
+
+const C2C_RETIREMENT_VERSION: i64 = 142;
+
+/// Removing C2C must never strand reserved credit or an open adjudication.
+/// Operators finish or cancel such orders on the previous release first.
+fn validate_c2c_retirement(conn: &Connection) -> Result<(), AppError> {
+    let (orders, reviews, cases): (i64, i64, i64) = conn
+        .query_row(
+            "SELECT
+               (SELECT COUNT(*) FROM market_c2c_orders
+                WHERE status IN ('awaiting_seller','awaiting_payment','paid','disputed')),
+               (SELECT COUNT(*) FROM market_c2c_payment_reviews WHERE resolved_at IS NULL),
+               (SELECT COUNT(*) FROM market_finance_reconciliation_cases
+                WHERE status='open' AND code IN ('c2c_evidence_mismatch','c2c_orphan_journal'))",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .map_err(|error| AppError::Internal(format!("check C2C retirement failed: {error}")))?;
+    if orders + reviews + cases > 0 {
+        return Err(AppError::Internal(format!(
+            "C2C retirement (migration {C2C_RETIREMENT_VERSION}) needs every C2C order settled first: \
+             {orders} unfinished order(s), {reviews} open payment review(s), {cases} open C2C \
+             reconciliation case(s). Finish them on the previous release, then upgrade."
+        )));
     }
     Ok(())
 }
@@ -1123,7 +1157,19 @@ mod tests {
     // Migrations 137–139 add the Agent detection policy, three capture audit
     // tables and the per-Agent routing layer settings.
     // Migration 140 adds voucher inventory, orders, configuration and evidence (ten tables).
-    const CURRENT_SCHEMA_TABLE_COUNT: i64 = 315;
+    const CURRENT_SCHEMA_TABLE_COUNT: i64 = 318;
+    /// Voucher-owned trust tables migration 142 creates when it retires C2C.
+    const C2C_RETIREMENT_TABLES: i64 = 3;
+
+    /// The C2C reservation evidence view still proves the order's hold.
+    fn c2c_reservation_preserved(conn: &Connection, order_id: &str) -> bool {
+        conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM market_verified_c2c_reservation_evidence WHERE id=?1)",
+            params![order_id],
+            |r| r.get(0),
+        )
+        .unwrap()
+    }
 
     #[test]
     fn migration_114_revokes_existing_sessions_and_rotation_grace_only_once() {
@@ -2509,8 +2555,8 @@ mod tests {
                 .unwrap();
             snapshots.push((sql, rows));
         }
-        apply(&conn).unwrap();
-        apply(&conn).unwrap();
+        // Unfinished C2C orders block migration 142, so stop just before it.
+        upgrade_schema_through(&conn, C2C_RETIREMENT_VERSION - 1);
         for (sql, before) in snapshots {
             let after = conn
                 .prepare(&sql)
@@ -2533,7 +2579,7 @@ mod tests {
             0
         );
         assert_eq!(conn.query_row("SELECT COUNT(*) FROM pragma_table_info('market_c2c_policy') WHERE name='acceptance_minutes'",[],|r|r.get::<_,i64>(0)).unwrap(),0);
-        assert_eq!(conn.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",[],|r|r.get::<_,i64>(0)).unwrap(),CURRENT_SCHEMA_TABLE_COUNT);
+        assert_eq!(conn.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",[],|r|r.get::<_,i64>(0)).unwrap(),CURRENT_SCHEMA_TABLE_COUNT - C2C_RETIREMENT_TABLES);
         for id in [
             "awaiting_seller",
             "awaiting_payment",
@@ -2543,10 +2589,7 @@ mod tests {
             "expired",
             "released",
         ] {
-            assert!(
-                crate::market_c2c::evidence_valid_tx(&conn, id).unwrap(),
-                "{id}"
-            );
+            assert!(c2c_reservation_preserved(&conn, id), "{id}");
         }
         crate::market_wallet::reconcile_wallet_tx(&conn, "seller").unwrap();
         assert!(
@@ -2612,8 +2655,8 @@ mod tests {
                 r.get(0)
             })
             .unwrap();
-        apply(&conn).unwrap();
-        apply(&conn).unwrap();
+        // Unfinished C2C orders block migration 142, so stop just before it.
+        upgrade_schema_through(&conn, C2C_RETIREMENT_VERSION - 1);
         let after = crate::market_wallet::wallet_snapshot_tx(&conn, "seller").unwrap();
         assert_eq!(
             (before.posted_units, before.held_units, before.version),
@@ -2655,7 +2698,7 @@ mod tests {
             .unwrap(),
             0
         );
-        assert!(crate::market_c2c::evidence_valid_tx(&conn, "order83").unwrap());
+        assert!(c2c_reservation_preserved(&conn, "order83"));
         crate::market_wallet::reconcile_wallet_tx(&conn, "seller").unwrap();
         assert!(conn.execute("UPDATE market_c2c_orders SET payment_deadline='2026-10-23T15:00:00Z' WHERE id='order83'", []).is_err());
     }
@@ -2835,8 +2878,8 @@ mod tests {
         conn.execute("INSERT INTO market_c2c_orders(id,quote_id,buyer_id,seller_id,idempotency_key,amount_units,hold_id,status,terms_version,payment_deadline,created_ip,created_at,updated_at)
             VALUES('old-order','old-quote','buyer','seller','old-key',?1,?2,'awaiting_payment',1,?3,'127.0.0.1',?3,?3)",params![amount,hold,at]).unwrap();
         let before = crate::market_wallet::wallet_snapshot_tx(&conn, "seller").unwrap();
-        apply(&conn).unwrap();
-        apply(&conn).unwrap();
+        // Unfinished C2C orders block migration 142, so stop just before it.
+        upgrade_schema_through(&conn, C2C_RETIREMENT_VERSION - 1);
         let after = crate::market_wallet::wallet_snapshot_tx(&conn, "seller").unwrap();
         assert_eq!(
             (before.posted_units, before.held_units, before.version),
@@ -3610,6 +3653,9 @@ mod tests {
             if migration_version == LEGACY_TOKEN_MARKET_PHYSICAL_RETIREMENT_VERSION {
                 validate_legacy_token_market_archive(conn)
                     .expect("validate legacy Token Market archive");
+            }
+            if migration_version == C2C_RETIREMENT_VERSION {
+                validate_c2c_retirement(conn).expect("validate C2C retirement");
             }
             conn.execute_batch(sql)
                 .unwrap_or_else(|error| panic!("apply migration {migration_version}: {error}"));
@@ -6876,5 +6922,82 @@ mod tests {
         .unwrap();
         upgrade_schema_through(&conn, 141);
         assert_eq!(read(&conn), ("observe".into(), 3));
+    }
+
+    #[test]
+    fn migration_142_retires_c2c_only_after_every_order_is_settled() {
+        let conn = memory_connection();
+        install_schema_through(&conn, C2C_RETIREMENT_VERSION - 1);
+        let at = "2026-11-30T00:00:00Z";
+        for user in ["owner", "handler", "seller"] {
+            conn.execute(
+                "INSERT INTO users(id,email_normalized,status,email_verified_at,created_at,last_login_at)
+                 VALUES(?1,?2,'active',?3,?3,?3)",
+                params![user, format!("{user}@example.test"), at],
+            )
+            .unwrap();
+        }
+        conn.execute(
+            "INSERT INTO market_c2c_dispute_handlers(user_id,version,enabled,granted_by,updated_at)
+             VALUES('handler',2,1,'owner',?1)",
+            params![at],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO market_c2c_sellers(user_id,version,enabled,suspended,display_name,currency,price_bps,min_minor,max_minor,created_at,updated_at)
+             VALUES('seller',3,0,1,'Seller','USD',10000,100,10000,?1,?1)",
+            params![at],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO market_finance_reconciliation_cases(id,code,object_kind,object_id,status,created_at)
+             VALUES('case','c2c_evidence_mismatch','c2c_order','order','open',?1)",
+            params![at],
+        )
+        .unwrap();
+
+        let error = validate_c2c_retirement(&conn).unwrap_err().to_string();
+        assert!(error.contains("1 open C2C reconciliation case"), "{error}");
+
+        conn.execute(
+            "UPDATE market_finance_reconciliation_cases SET status='resolved', resolved_at=?1 WHERE id='case'",
+            params![at],
+        )
+        .unwrap();
+        upgrade_schema_through(&conn, C2C_RETIREMENT_VERSION);
+        apply(&conn).unwrap();
+
+        let handler: (i64, bool, String) = conn
+            .query_row(
+                "SELECT version,enabled,granted_by FROM market_voucher_dispute_handlers WHERE user_id='handler'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(handler, (2, true, "owner".into()));
+        let suspended: bool = conn
+            .query_row(
+                "SELECT suspended FROM market_voucher_seller_suspensions WHERE user_id='seller'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(suspended);
+        let (cutover, issuing): (bool, bool) = conn
+            .query_row(
+                "SELECT cutover,issuing FROM market_voucher_policy WHERE id=1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert!(cutover && !issuing);
+        let c2c_enabled: bool = conn
+            .query_row(
+                "SELECT enabled FROM market_c2c_policy WHERE id=1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(!c2c_enabled);
     }
 }

@@ -24,11 +24,14 @@ fn json_rows<P: Params>(c: &Connection, sql: &str, args: P) -> Result<Vec<Value>
         })
         .collect()
 }
-fn page(mut items: Vec<Value>) -> Value {
+fn page(items: Vec<Value>) -> Value {
+    page_by(items, "id")
+}
+fn page_by(mut items: Vec<Value>, key: &str) -> Value {
     let more = items.len() > 50;
     items.truncate(50);
     let next = if more {
-        items.last().and_then(|v| v["id"].as_str())
+        items.last().and_then(|v| v[key].as_str())
     } else {
         None
     };
@@ -64,6 +67,7 @@ pub(super) fn get(
     a: &AuthSession,
     q: &Query,
     admin: bool,
+    admins: &std::collections::HashSet<String>,
     time: &str,
 ) -> Result<Value, AppError> {
     if q.id.len() > 128 || q.search.len() > 100 || q.before.len() > 100 {
@@ -109,7 +113,7 @@ pub(super) fn get(
             }
             let mut rows = json_rows(
                 c,
-                "WITH inventory AS (SELECT l.*, (SELECT COUNT(*) FROM market_voucher_cards v WHERE v.listing_id=l.id AND v.state='listed' AND v.frozen=0) AS stock FROM market_voucher_listings l WHERE l.id<?2 AND l.active=1 AND ((?3 AND l.seller=?1) OR (NOT ?3 AND l.seller!=?1 AND EXISTS(SELECT 1 FROM users u WHERE u.id=l.seller AND u.status='active' AND u.email_verified_at IS NOT NULL) AND NOT EXISTS(SELECT 1 FROM market_c2c_sellers s WHERE s.user_id=l.seller AND s.suspended) AND NOT EXISTS(SELECT 1 FROM market_voucher_unsettled_payments p WHERE p.seller=l.seller AND julianday(p.paid_at)<=julianday(?4)-1.0/24)))) SELECT json_object('id',id,'faceMinor',face_minor,'priceMinor',price_minor,'currency',currency,'method',method,'stock',stock,'version',version,'sellerTag',seller) FROM inventory WHERE (?3 OR stock>0) ORDER BY id DESC LIMIT 51",
+                "WITH inventory AS (SELECT l.*, (SELECT COUNT(*) FROM market_voucher_cards v WHERE v.listing_id=l.id AND v.state='listed' AND v.frozen=0) AS stock FROM market_voucher_listings l WHERE l.id<?2 AND l.active=1 AND ((?3 AND l.seller=?1) OR (NOT ?3 AND l.seller!=?1 AND EXISTS(SELECT 1 FROM users u WHERE u.id=l.seller AND u.status='active' AND u.email_verified_at IS NOT NULL) AND NOT EXISTS(SELECT 1 FROM market_voucher_seller_suspensions s WHERE s.user_id=l.seller AND s.suspended=1) AND NOT EXISTS(SELECT 1 FROM market_voucher_unsettled_payments p WHERE p.seller=l.seller AND julianday(p.paid_at)<=julianday(?4)-1.0/24)))) SELECT json_object('id',id,'faceMinor',face_minor,'priceMinor',price_minor,'currency',currency,'method',method,'stock',stock,'version',version,'sellerTag',seller) FROM inventory WHERE (?3 OR stock>0) ORDER BY id DESC LIMIT 51",
                 params![user, before, own, time],
             )?;
             for row in &mut rows {
@@ -199,6 +203,32 @@ pub(super) fn get(
                 json!({"issuedMinor":issued,"redeemedMinor":redeemed,"outstandingMinor":open,"frozenMinor":frozen,"sales":sales}),
             )
         }
+        // Owner-only views: `admin_read` limits dispute handlers to cases.
+        "handlers" if admin => {
+            let mut rows = json_rows(
+                c,
+                "SELECT json_object('userId',h.user_id,'email',u.email_normalized,'version',h.version,'enabled',json(CASE WHEN h.enabled THEN 'true' ELSE 'false' END),'updatedAt',h.updated_at) FROM market_voucher_dispute_handlers h JOIN users u ON u.id=h.user_id WHERE h.user_id<?1 ORDER BY h.user_id DESC LIMIT 51",
+                params![before],
+            )?;
+            for row in &mut rows {
+                let email = row["email"].as_str().unwrap_or_default().to_owned();
+                row["isAdmin"] = json!(admins.contains(&email));
+            }
+            Ok(page_by(rows, "userId"))
+        }
+        "sellers" if admin => Ok(page_by(json_rows(
+            c,
+            "WITH sellers AS (SELECT seller AS id FROM market_voucher_listings UNION SELECT user_id FROM market_voucher_seller_suspensions)
+             SELECT json_object('userId',u.id,'email',u.email_normalized,'version',COALESCE(s.version,0),
+                'suspended',json(CASE WHEN s.suspended THEN 'true' ELSE 'false' END),'reason',s.reason,
+                'activeListings',(SELECT COUNT(*) FROM market_voucher_listings l WHERE l.seller=u.id AND l.active=1),
+                'openOrders',(SELECT COUNT(*) FROM market_voucher_orders o WHERE o.seller=u.id AND o.state IN('awaiting_payment','paid','disputed')),
+                'updatedAt',s.updated_at)
+             FROM sellers x JOIN users u ON u.id=x.id LEFT JOIN market_voucher_seller_suspensions s ON s.user_id=u.id
+             WHERE u.id<?1 AND (?2='' OR instr(u.email_normalized,lower(?2))>0 OR u.id=?2)
+             ORDER BY u.id DESC LIMIT 51",
+            params![before, q.search],
+        )?, "userId")),
         _ => Err(invalid("Unknown voucher view")),
     }
 }

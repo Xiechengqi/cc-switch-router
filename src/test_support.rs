@@ -139,7 +139,7 @@ mod tests {
             "SELECT COUNT(*) FROM sqlite_master WHERE type='view'",
             "SELECT MAX(version) FROM schema_migrations",
             "SELECT COUNT(*) FROM schema_migrations",
-            "SELECT COUNT(*) FROM market_c2c_policy",
+            "SELECT COUNT(*) FROM market_voucher_policy",
             "SELECT COUNT(*) FROM market_wallet_policy",
             "SELECT COUNT(*) FROM market_commission_policies",
         ] {
@@ -152,7 +152,7 @@ mod tests {
         };
         assert_eq!(schema(&real), schema(&copy));
         copy.pragma_update(None, "foreign_keys", "ON").unwrap();
-        assert!(copy.execute("INSERT INTO market_c2c_events(id,order_id,actor_id,action,created_at) VALUES('bad','missing','actor','test','t')", []).is_err());
+        assert!(copy.execute("INSERT INTO market_voucher_batches(id,issuer,face_minor,quantity,created_at) VALUES('bad','missing',100,1,'t')", []).is_err());
         crate::market_wallet::credit_verified_topup_tx(
             &copy, "buyer", "topup", 100, "receipt", "t",
         )
@@ -172,9 +172,12 @@ mod tests {
         let first = database().unwrap();
         let second = database().unwrap();
         first
-            .execute("UPDATE market_c2c_policy SET enabled=1", [])
+            .execute("UPDATE market_voucher_policy SET issuing=1", [])
             .unwrap();
-        assert_eq!(scalar(&second, "SELECT enabled FROM market_c2c_policy"), 0);
+        assert_eq!(
+            scalar(&second, "SELECT issuing FROM market_voucher_policy"),
+            0
+        );
         let path: String = first
             .query_row(
                 "SELECT file FROM pragma_database_list WHERE name='main'",
@@ -183,7 +186,7 @@ mod tests {
             )
             .unwrap();
         let mut statement = first
-            .prepare("SELECT enabled FROM market_c2c_policy")
+            .prepare("SELECT issuing FROM market_voucher_policy")
             .unwrap();
         drop(first);
         assert!(Path::new(&path).exists());
@@ -210,14 +213,14 @@ mod tests {
                 .unwrap(),
             2
         );
-        conn.execute("UPDATE market_c2c_policy SET enabled=1", [])
+        conn.execute("UPDATE market_voucher_policy SET issuing=1", [])
             .unwrap();
         drop(conn);
         assert!(database_at(&path).is_err());
         let reopened = Connection::open(&path).unwrap();
         crate::schema::apply(&reopened).unwrap();
         assert_eq!(
-            scalar(&reopened, "SELECT enabled FROM market_c2c_policy"),
+            scalar(&reopened, "SELECT issuing FROM market_voucher_policy"),
             1
         );
         drop(reopened);
@@ -235,7 +238,7 @@ mod tests {
             .unwrap();
         let transaction = conn.transaction().unwrap();
         let mut statement = transaction
-            .prepare("SELECT enabled FROM market_c2c_policy")
+            .prepare("SELECT issuing FROM market_voucher_policy")
             .unwrap();
         transaction.commit().unwrap();
         drop(conn);
@@ -259,9 +262,12 @@ mod tests {
             .map(|_| {
                 std::thread::spawn(|| {
                     let conn = database().unwrap();
-                    conn.execute("UPDATE market_c2c_policy SET version=123", [])
+                    conn.execute("UPDATE market_voucher_policy SET payment_minutes=45", [])
                         .unwrap();
-                    assert_eq!(scalar(&conn, "SELECT version FROM market_c2c_policy"), 123);
+                    assert_eq!(
+                        scalar(&conn, "SELECT payment_minutes FROM market_voucher_policy"),
+                        45
+                    );
                 })
             })
             .collect();
@@ -271,9 +277,9 @@ mod tests {
         assert_eq!(
             scalar(
                 &database().unwrap(),
-                "SELECT version FROM market_c2c_policy"
+                "SELECT payment_minutes FROM market_voucher_policy"
             ),
-            1
+            30
         );
     }
 }

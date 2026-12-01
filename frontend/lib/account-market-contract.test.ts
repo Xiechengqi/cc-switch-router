@@ -13,7 +13,7 @@ test("full and quick wallets share one guarded top-up implementation", () => {
     assert.match(code, /<WalletTopupForm\b/);
     assert.doesNotMatch(code, /createMarketWalletTopup\s*\(/);
     // Top-up is the primary task: always mounted, never behind task tabs, so
-    // the draft and idempotency key survive opening the send/C2C drawers.
+    // the draft and idempotency key survive opening the send drawer.
     assert.doesNotMatch(code, /SegmentedControl|task === "topup"/);
   }
   const form = source("components/market/wallet-topup-form.tsx");
@@ -66,12 +66,8 @@ test("navbar actions are lazy and refocus the existing wallet instead of duplica
   // Reopening is a new read barrier: the shared snapshot hook resets readiness.
   assert.match(quick, /useWalletSnapshot\(open\)/);
   assert.match(source("components/market/in-place-topup.tsx"), /setReady\(false\)/);
-  // The quick dialog only tops up; sending and C2C live on the balance page.
-  assert.doesNotMatch(quick, /C2CBuyPanel|WalletTransferPanel|getC2COrders/);
-  const c2c = source("components/dashboard/c2c-buy-panel.tsx");
-  assert.match(c2c, /inline=\{inlineConfirmation\}/);
-  assert.match(c2c, /previewForm\.current\?\.querySelector<HTMLButtonElement>/);
-  assert.match(c2c, /<C2CError>\{!quote \|\| pending \? error : ""\}<\/C2CError>/, "confirmation errors appear once, inside the active confirmation");
+  // The quick dialog only tops up; sending and voucher trading live on the balance page.
+  assert.doesNotMatch(quick, /VoucherMarket|WalletTransferPanel/);
 });
 
 test("account section labels have both languages", async () => {
@@ -97,12 +93,7 @@ test("wallet action copy has both languages", async () => {
   for (const value of [...Object.values(walletActionsMessagesEn), ...Object.values(walletActionsMessagesZh)]) assert.ok(value.trim());
 });
 
-test("short consent labels keep the full terms one tap away", () => {
-  assert.match(source("components/dashboard/c2c-buy-panel.tsx"), /hint=\{t\("c2c\.ack"\)\}>\{t\("c2c\.ackShort"\)\}/);
-  const orders = source("components/dashboard/c2c-orders-panel.tsx");
-  assert.match(orders, /hint=\{t\("c2c\.releaseAck"\)\}>\{t\("c2c\.releaseAckShort"\)\}/);
-  assert.match(orders, /hint=\{intent === "paid" \? t\("c2c\.paidAck"\)/);
-  assert.match(source("components/dashboard/c2c-seller-panel.tsx"), /\{t\("c2c\.sellerAck"\)\}[\s\S]*\{t\("c2c\.sellerAckShort"\)\}/);
+test("info hints render above modal dialogs", () => {
   // Hints render in the top layer so a modal <dialog> cannot hide them.
   assert.match(source("components/common/info-hint.tsx"), /setAttribute\("popover", "manual"\)/);
 });

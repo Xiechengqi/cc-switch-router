@@ -9,8 +9,8 @@ import type { MarketTopupBuyerState, MarketWalletTopup, MarketWalletTransaction 
 import { formatMinorUsd, formatWalletUnits, walletTopupCheckoutHref } from "@/lib/market-wallet-money";
 import { cn } from "@/lib/utils";
 
-export type LedgerFilter = "all" | "topup" | "transfer" | "c2c" | "voucher" | "market";
-const FILTERS: LedgerFilter[] = ["all", "topup", "transfer", "c2c", "voucher", "market"];
+export type LedgerFilter = "all" | "topup" | "transfer" | "voucher" | "market";
+const FILTERS: LedgerFilter[] = ["all", "topup", "transfer", "voucher", "market"];
 /** Rows per page. Every row is h-16, so the card never changes size. */
 export const LEDGER_PAGE_SIZE = 8;
 const ROW = "flex h-16 min-w-0 items-center gap-3";
@@ -22,9 +22,14 @@ function big(raw: string) {
   try { return BigInt(raw); } catch { return 0n; }
 }
 
-function category(entry: MarketWalletTransaction): Exclude<LedgerFilter, "all" | "topup"> | "topup" {
+/**
+ * Rows flagged `legacyTrade` come from the retired user-to-user balance trade
+ * (its journals and reservations). They read as transfers with a neutral label
+ * and no link, because that market no longer has a view to open.
+ */
+function category(entry: MarketWalletTransaction): Exclude<LedgerFilter, "all"> {
   if (entry.sourceKind === "voucher") return "voucher";
-  if (entry.c2cOrderId) return "c2c";
+  if (entry.legacyTrade) return "transfer";
   if (entry.sourceKind.startsWith("wallet_transfer")) return "transfer";
   if (entry.sourceKind === "topup" || entry.sourceKind.startsWith("topup")) return "topup";
   return "market";
@@ -33,11 +38,7 @@ function category(entry: MarketWalletTransaction): Exclude<LedgerFilter, "all" |
 /** Entry label keys stay compatible with the existing ledger vocabulary. */
 function entryKey(entry: MarketWalletTransaction): MessageKey {
   if (entry.sourceKind === "voucher") return entry.action === "issue" ? "marketWallet.entry.voucherIssue" : "marketWallet.entry.voucherRedeem";
-  if (entry.c2cOrderId) {
-    if (entry.action.startsWith("reserve:")) return "marketWallet.entry.c2cHold";
-    if (entry.sourceKind === "hold" || entry.action === "release_hold") return "marketWallet.entry.c2cReleaseHold";
-    if (entry.action === "release") return big(entry.deltaUnits) > 0n ? "marketWallet.entry.c2cReleaseIn" : "marketWallet.entry.c2cReleaseOut";
-  }
+  if (entry.legacyTrade) return "marketWallet.entry.legacyBalanceTrade";
   if (entry.sourceKind === "wallet_transfer") {
     return big(entry.deltaUnits) > 0n ? "marketWallet.entry.transferIn" : "marketWallet.entry.transferOut";
   }
@@ -77,7 +78,6 @@ export function WalletLedger({
   hasMoreTransactions,
   loadMore,
   onSendBack,
-  onOpenC2COrder,
 }: {
   topups: MarketWalletTopup[];
   transactions: MarketWalletTransaction[];
@@ -85,7 +85,6 @@ export function WalletLedger({
   hasMoreTransactions: boolean;
   loadMore: (kind: "topups" | "transactions") => Promise<void>;
   onSendBack: (email: string, amountUnits: string) => void;
-  onOpenC2COrder: (id: string) => void;
 }) {
   const { t, locale } = useLocaleText();
   const [filter, setFilter] = React.useState<LedgerFilter>("all");
@@ -219,11 +218,7 @@ export function WalletLedger({
                 return (
                   <li key={entry.id} className={ROW}>
                     <div className="grid min-w-0 flex-1 gap-0.5">
-                      {entry.c2cOrderId ? (
-                        <button type="button" onClick={() => onOpenC2COrder(entry.c2cOrderId!)} className="min-w-0 truncate text-left text-sm font-medium text-accent hover:underline focus-visible:outline-2 focus-visible:outline-ring">
-                          {label}
-                        </button>
-                      ) : <p className="truncate text-sm font-medium">{label}</p>}
+                      <p className="truncate text-sm font-medium">{label}</p>
                       <p className="truncate text-xs text-muted-foreground">{date(entry.createdAt)}{counterparty && !label.includes(entry.counterpartyEmail ?? "\u0000") ? ` · ${counterparty}` : ""}</p>
                     </div>
                     {incomingTransfer ? (

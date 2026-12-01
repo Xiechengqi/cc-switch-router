@@ -258,7 +258,7 @@ function SettingsWorkspace() {
     const { orderId } = financeDeskLocation(url.searchParams);
     // The old settings page consumed its panel selector but left the order ID in the address bar.
     if (orderId && (legacy || (!panel && !section))) {
-      window.location.replace(financeDeskHref("c2c-orders", orderId));
+      window.location.replace(financeDeskHref("vouchers", orderId));
       return;
     }
     const requested = legacy || (section === "wallet_risk" && !canManageFinance) ? "wallet_general" : section;
@@ -601,8 +601,8 @@ function SettingsWorkspace() {
         return <MarketPaymentChannelsPanel canEdit={canManageFinance} active={activeSectionId === "payment_channels" && !searching} source={finance} />;
       case "wallet_risk":
         return canManageFinance ? <WalletRiskPolicySettings active={activeSectionId === "wallet_risk" && !searching} /> : null;
-      case "wallet_c2c":
-        return <VoucherFinanceSettings active={activeSectionId === "wallet_c2c" && !searching} onWallet={() => selectSection("wallet", "wallet_general")} />;
+      case "wallet_vouchers":
+        return <VoucherFinanceSettings active={activeSectionId === "wallet_vouchers" && !searching} />;
       case "email_health":
         return (
           <EmailChannelPanel

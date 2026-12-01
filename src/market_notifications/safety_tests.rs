@@ -127,14 +127,14 @@ fn service_circuit_does_not_spend_or_block_financial_receipt_slots() {
         "topup_credited",
         "wallet_transfer_sent",
         "wallet_transfer_received",
-        "c2c_order_updated",
+        "voucher_order_updated",
     ]
     .iter()
     .enumerate()
     {
         let mut i = notice(&c, 20 + n, kind, "receipt", AT);
-        if *kind == "c2c_order_updated" {
-            i.payload["action"] = json!("released");
+        if *kind == "voucher_order_updated" {
+            i.payload["action"] = json!("delivered");
         }
         send(prepare(&c, &i, AT, &limits));
     }
