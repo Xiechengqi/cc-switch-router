@@ -91,7 +91,8 @@ test("Client catalog: a Mine tab left of All shows the buyer's rentals and their
 test("the tenant's rental card follows the Share card and opens the console in the dashboard window", () => {
   const rentals = readFileSync(new URL("./my-rentals.tsx", import.meta.url), "utf8");
   const actions = readFileSync(new URL("./lease-actions.tsx", import.meta.url), "utf8");
-  assert.match(rentals, /className=\{MARKET_SHARE_CARD_GRID_CLASS\}/);
+  // Share card grid on the market page; one card wide in the board's "My rental" dialog.
+  assert.match(rentals, /className=\{installationId \? "grid min-w-0 grid-cols-1 gap-3" : MARKET_SHARE_CARD_GRID_CLASS\}/);
   assert.match(rentals, /"grid min-w-0 scroll-mt-20 content-start gap-2\.5 rounded-xl border bg-white p-3 shadow-sm outline-none"/);
   assert.match(rentals, /openConsole\(\{ clientId: lease\.leaseId, kind: "console", url: lease\.clientUrl/);
   assert.match(rentals, /t\("dashboard\.clientConsole"\)/);
