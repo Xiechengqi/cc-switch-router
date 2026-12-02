@@ -133,15 +133,17 @@
   --router-destructive: 220 38 38;
   --router-destructive-foreground: 255 255 255;
   --router-border: 226 232 240;
-  --router-input: 226 232 240;
+  /* Slate 300. Slate 200 (the card border) is 1.2:1 on white and disappears on
+     a field. A field's edge must read as a boundary; see CLAUDE.md "Contrast traps". */
+  --router-input: 203 213 225;
   --router-ring: 0 82 255;
   --radius: 0.625rem;
 
-  /* HeroUI field tokens — neutral hairline border, no focus halo */
-  --field-border: rgb(var(--router-border));
+  /* HeroUI field tokens — slate-300 field border, no focus halo */
+  --field-border: rgb(var(--router-input));
   --field-border-width: 1px;
-  --color-field-border: rgb(var(--router-border));
-  --color-field-border-hover: rgb(15 23 42 / 0.18);
+  --color-field-border: rgb(var(--router-input));
+  --color-field-border-hover: rgb(148 163 184);
   --color-field-border-focus: rgb(15 23 42 / 0.32);
   --color-field-focus: rgb(var(--router-card));
 }
@@ -169,6 +171,77 @@
   outline: none;
   outline-offset: 0;
   box-shadow: inset 0 0 0 2px rgb(var(--router-ring) / 0.45);
+}
+
+/* Hand-rolled native fields get the same rule: their focus outline or ring-2
+   is drawn inside the border. Drawn outside, any overflow container (a modal
+   body with overflow-y-auto, a scroll list) cuts off its sides. */
+:is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), textarea, select):focus-visible {
+  outline-offset: -2px;
+  --tw-ring-inset: inset;
+}
+
+/*
+ * HeroUI defaults that are too faint on this theme, fixed once here so every
+ * dialog, drawer and notice gets them without per-call classes. In the
+ * components layer: HeroUI's rules lose to these, a call site's utility
+ * classes still win.
+ */
+@layer components {
+  /* Dialog close: HeroUI draws a 24px pale-gray circle that reads as disabled.
+     Make it the white bordered button every other dialog action uses. */
+  :is(.modal__close-trigger, .drawer__close-trigger, .alert-dialog__close-trigger) {
+    width: 2.25rem;
+    height: 2.25rem;
+    border: 1px solid rgb(var(--router-input));
+    border-radius: 0.5rem;
+    background-color: #ffffff;
+    color: rgb(51 65 85);
+    box-shadow: 0 1px 2px rgb(15 23 42 / 0.06);
+  }
+  :is(.modal__close-trigger, .drawer__close-trigger, .alert-dialog__close-trigger):is(:hover, [data-hovered="true"]) {
+    border-color: rgb(148 163 184);
+    background-color: rgb(248 250 252);
+    color: rgb(15 23 42);
+  }
+  :is(.modal__close-trigger, .drawer__close-trigger, .alert-dialog__close-trigger):is(:active, [data-pressed="true"]) {
+    background-color: rgb(241 245 249);
+  }
+  :is(.modal__close-trigger, .drawer__close-trigger, .alert-dialog__close-trigger):is(:focus-visible, [data-focus-visible="true"]) {
+    outline: 2px solid rgb(var(--router-ring));
+    outline-offset: 2px;
+  }
+
+  /* Alert: HeroUI gives it no border, a white fill and a 4% shadow, and colors
+     only Alert.Title. Plain-text alerts (most of ours) vanish on a white dialog.
+     Give each status a tinted fill, a visible border and readable ink. */
+  .alert {
+    border: 1px solid rgb(var(--router-input));
+    border-radius: 0.5rem;
+    background-color: rgb(248 250 252);
+    color: rgb(30 41 59);
+    box-shadow: none;
+  }
+  .alert--accent {
+    border-color: rgb(186 230 253);
+    background-color: rgb(240 249 255);
+    color: rgb(12 74 110);
+  }
+  .alert--success {
+    border-color: rgb(167 243 208);
+    background-color: rgb(236 253 245);
+    color: rgb(6 78 59);
+  }
+  .alert--warning {
+    border-color: rgb(253 230 138);
+    background-color: rgb(255 251 235);
+    color: rgb(120 53 15);
+  }
+  .alert--danger {
+    border-color: rgb(254 205 211);
+    background-color: rgb(255 241 242);
+    color: rgb(159 18 57);
+  }
 }
 
 /* Chinese locale: put the loaded Noto Sans SC face first. English keeps the
@@ -852,21 +925,6 @@ textarea:-webkit-autofill:focus {
 .share-edit-surface :is(.modal__header, .modal__footer, [data-slot="modal-header"], [data-slot="modal-footer"]) {
   border: 0 !important;
   box-shadow: none !important;
-}
-
-/* Quota dialogs are portalled outside the parent light surface. */
-.share-edit-surface .share-quota-close {
-  color: rgb(var(--router-foreground)) !important;
-  background: rgb(var(--router-muted)) !important;
-  opacity: 1;
-}
-.share-edit-surface .share-quota-close:hover,
-.share-edit-surface .share-quota-close:active {
-  background: rgb(var(--router-border)) !important;
-}
-.share-edit-surface .share-quota-close:focus-visible {
-  outline: 2px solid rgb(var(--router-accent));
-  outline-offset: 2px;
 }
 
 .mono-label {

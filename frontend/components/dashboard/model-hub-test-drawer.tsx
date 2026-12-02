@@ -82,7 +82,7 @@ export function ModelHubTestDrawer({ open, onOpenChange, actorKey, app, profile,
   );
   return <Drawer.Backdrop isOpen={open} onOpenChange={onOpenChange}>
     <Drawer.Content placement="right"><Drawer.Dialog className="w-full max-w-2xl bg-card text-foreground">
-      <Drawer.CloseTrigger className="!h-11 !w-11 !bg-secondary !text-foreground" />
+      <Drawer.CloseTrigger className="!h-11 !w-11" />
       <Drawer.Header><Drawer.Heading className="pr-12 text-base">{t("modelHub.test.title")}</Drawer.Heading></Drawer.Header>
       <Drawer.Body className="grid min-w-0 content-start gap-4 overflow-y-auto pb-6">
         <p className="text-sm leading-relaxed text-muted-foreground">{t("modelHub.test.scope")}</p>

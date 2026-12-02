@@ -273,7 +273,7 @@ export function useClientCheckout({
     <Modal.Backdrop isOpen={isOpen} isDismissable={!busy && !topupBusy} onOpenChange={(next) => !next && !busy && !topupBusy && reset()}>
       <Modal.Container placement="center" className="p-0 sm:p-4">
         <Modal.Dialog className="light flex h-dvh w-full max-w-none flex-col overflow-hidden rounded-none bg-card text-card-foreground sm:h-auto sm:max-h-[calc(100dvh-2rem)] sm:max-w-[32rem] sm:rounded-2xl">
-          <Modal.CloseTrigger className="!bg-slate-100 !text-slate-700 hover:!bg-slate-200" isDisabled={busy || topupBusy} />
+          <Modal.CloseTrigger isDisabled={busy || topupBusy} />
           <Modal.Header className="grid shrink-0 gap-1.5">
             <Modal.Heading className="flex items-center gap-2 break-all pr-8">
               {topupOpen ? <Wallet className="size-5 shrink-0 text-muted-foreground" aria-hidden /> : null}

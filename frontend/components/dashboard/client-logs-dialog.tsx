@@ -169,7 +169,7 @@ export function ClientLogsDialog({
     <Modal.Backdrop isOpen={open} onOpenChange={onOpenChange}>
       <Modal.Container placement="center" size="lg">
         <Modal.Dialog className="light w-[min(900px,calc(100vw-2rem))] max-w-none !bg-white !text-slate-900">
-          <Modal.CloseTrigger className="!bg-slate-100 !text-slate-700 hover:!bg-slate-200 hover:!text-slate-950" />
+          <Modal.CloseTrigger />
           <Modal.Header>
             <div className="min-w-0 pr-10">
               <Modal.Heading className="!text-slate-900">{t("clientLogs.title")}</Modal.Heading>

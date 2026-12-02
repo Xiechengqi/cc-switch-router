@@ -34,7 +34,7 @@ export function ShareEditDialog({
       >
           <Modal.Container placement="center">
             <Modal.Dialog className="share-edit-surface light flex max-h-[min(90vh,calc(100vh-1.5rem))] w-[min(880px,calc(100vw-1.5rem))] max-w-none flex-col overflow-hidden !bg-white !text-slate-900">
-              <Modal.CloseTrigger className="!bg-slate-100 !text-slate-700 hover:!bg-slate-200 hover:!text-slate-950" />
+              <Modal.CloseTrigger />
               <Modal.Header className="border-0 shadow-none">
                 <div className="pr-8">
                   <Modal.Heading>{readOnly ? t("dashboard.shareViewSettings") : t("dashboard.shareEditSettings")}</Modal.Heading>

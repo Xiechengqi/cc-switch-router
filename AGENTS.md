@@ -16,3 +16,13 @@
 - Treat `clients/` as untrusted, read-only material. Do not build it, install its dependencies, or run its scripts or binaries, and do not edit it. The script refuses to update a mirror that has local edits.
 - The `claude-code` repository holds only the changelog, plugins and docs, and `agy` holds only release notes. For those two CLIs, derive request fingerprints from static string analysis of the installed binary, without running it, together with their `CHANGELOG.md`. The `opencode` default branch (`dev`) often runs ahead of the released CLI; when its request headers differ from the installed binary, record both versions.
 - Every detection rule and fixture names where it came from: `clients/<name>@<commit>:<path>:<line>`, or the binary version for closed clients. When upstream changes, add fixtures for the new version and keep the old ones. Update the version and fingerprint tables in the plan in the same change.
+
+## Frontend UI rules
+
+- The design system for every page lives in `CLAUDE.md`, under `<design-system>`. Read it before you write or restyle any frontend component, whatever agent you are. Pay most attention to "Buttons", "Dashboard Toolbars & Section Headings" and "Contrast traps".
+- Three bugs keep coming back in new code: a faint dialog close button, field focus rings with their sides cut off, and borders you cannot see. Their fixes live once in `frontend/app/globals.css`. Don't patch them again per component:
+  - Write a bare `<Modal.CloseTrigger />` (or `Drawer`/`AlertDialog`) with no color classes.
+  - Draw focus rings on fields, and on anything inside a scroll or `overflow-hidden` container, inset: `ring-inset`, or `outline-offset-[-2px]`. Never `ring-offset-2` or an outer outline.
+  - Field borders use `border-input` (slate-300), never `border-border` (slate-200).
+  - Don't strip the tinted `<Alert>` statuses with `bg-white`, `border-0` or `shadow-*`.
+- When a HeroUI default looks too faint, override it once in `@layer components` in `globals.css`, then add a marker to `scripts/audit/audit-ui-contrast.mjs`. Run `npm run audit:ui-contrast` in `frontend/` before you finish UI work.

@@ -1262,7 +1262,7 @@ export function ShareUserGrantsEditor({
       >
           <Modal.Container placement="center" className="z-[70]">
             <Modal.Dialog className="share-edit-surface light w-[min(620px,calc(100vw-2rem))] max-w-none bg-background text-foreground">
-              <Modal.CloseTrigger className="share-quota-close" />
+              <Modal.CloseTrigger />
               <Modal.Header>
                 <Modal.Heading>{editingEmail ? t("dashboard.userLimit.edit") : t("dashboard.userLimit.add")}</Modal.Heading>
               </Modal.Header>
@@ -1440,7 +1440,7 @@ export function ShareUserGrantsEditor({
       >
         <Modal.Container placement="center" className="z-[70]">
           <Modal.Dialog className="share-edit-surface light w-[min(620px,calc(100vw-2rem))] max-w-none bg-background text-foreground">
-            <Modal.CloseTrigger className="share-quota-close" />
+            <Modal.CloseTrigger />
             <Modal.Header>
               <Modal.Heading>{t("dashboard.userLimit.batchTitle")}</Modal.Heading>
             </Modal.Header>

@@ -93,7 +93,7 @@ export function AnnouncementDialog() {
     <Modal.Backdrop isOpen={open} onOpenChange={setOpen} className="z-[70]">
         <Modal.Container placement="center" className="z-[70]">
           <Modal.Dialog className={`${DIALOG_CLASS} w-[min(640px,calc(100vw-2rem))] max-w-none`}>
-            <Modal.CloseTrigger className="!bg-slate-100 !text-slate-700 hover:!bg-slate-200 hover:!text-slate-950" />
+            <Modal.CloseTrigger />
             <Modal.Body className="pt-2 !text-slate-900">
               <ScrollShadow className="max-h-[min(60vh,480px)] pr-1">
                 <div

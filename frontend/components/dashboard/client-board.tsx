@@ -1443,7 +1443,7 @@ export function ClientBoard({
       <Drawer.Backdrop isOpen={!!selectedClient} onOpenChange={closeClientDrawer}>
         <Drawer.Content placement="right">
           <Drawer.Dialog className={drawerDialogClassName}>
-            <Drawer.CloseTrigger className="!bg-slate-100 !text-slate-700 hover:!bg-slate-200 hover:!text-slate-950" />
+            <Drawer.CloseTrigger />
             <Drawer.Header>
               <Drawer.Heading className="pr-8 text-base">{t("dashboard.client")}</Drawer.Heading>
             </Drawer.Header>
@@ -1546,7 +1546,7 @@ export function ClientBoard({
       <Drawer.Backdrop isOpen={!!selectedShare} onOpenChange={closeShareDrawer}>
         <Drawer.Content placement="right">
           <Drawer.Dialog className={drawerDialogClassName}>
-            <Drawer.CloseTrigger className="!bg-slate-100 !text-slate-700 hover:!bg-slate-200 hover:!text-slate-950" />
+            <Drawer.CloseTrigger />
             <Drawer.Header>
               <div>
                 <Drawer.Heading className="break-all font-mono text-base">

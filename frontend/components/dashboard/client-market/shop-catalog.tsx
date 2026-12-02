@@ -260,7 +260,7 @@ function ClientDetailDrawer({
     <Drawer.Backdrop isOpen={!!listing} onOpenChange={(open) => !open && onClose()}>
       <Drawer.Content placement="right">
         <Drawer.Dialog className={drawerDialogClassName}>
-          <Drawer.CloseTrigger className="!bg-slate-100 !text-slate-700 hover:!bg-slate-200" />
+          <Drawer.CloseTrigger />
           <Drawer.Header>
             <div className="min-w-0 pr-10">
               <Drawer.Heading className="truncate text-base">{listing ? clientDisplayName(listing) : ""}</Drawer.Heading>

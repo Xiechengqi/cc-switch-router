@@ -62,7 +62,7 @@ test("parallel CI retains every existing financial gate and separates profile ca
   assert.doesNotMatch(source, /path: frontend\/\.next\s*$/m);
   assert.match(job("frontend"), /name: frontend-\$\{\{ github.sha \}\}/);
   assert.match(job("build"), /name: frontend-\$\{\{ github.sha \}\}/);
-  for (const command of ["test:flags", "test:token-units", "test:usd-micros", "test:market-wallet", "test:market-notifications", "test:share-model-probe", "test:share-model-health-heatmap", "audit:settings-i18n", "audit:market-billing-contract", "audit:web-token-units", "audit:share-model-health-contract", "audit:model-prices", "test:auth-password", "test:share-market", "test:client-market", "test:providers", "test:share-value-quota", "test:model-routing"]) {
+  for (const command of ["test:flags", "test:token-units", "test:usd-micros", "test:market-wallet", "test:market-notifications", "test:share-model-probe", "test:share-model-health-heatmap", "audit:settings-i18n", "audit:market-billing-contract", "audit:web-token-units", "audit:share-model-health-contract", "audit:model-prices", "audit:ui-contrast", "test:auth-password", "test:share-market", "test:client-market", "test:providers", "test:share-value-quota", "test:model-routing"]) {
     assert.ok(job("frontend").includes(`npm run ${command}`), `lost frontend gate: ${command}`);
   }
   assert.doesNotMatch(source, /npm run test:[a-z0-9-]*browser|playwright|chromium|google-chrome/i, "GitHub Actions must not run UI automation");

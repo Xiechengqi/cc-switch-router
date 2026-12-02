@@ -38,6 +38,7 @@
     "audit:web-token-units": "node ../scripts/audit/audit-web-token-units.mjs --check",
     "audit:share-model-health-contract": "node ../scripts/audit/audit-share-model-health-contract.mjs --check",
     "audit:model-prices": "node ../scripts/audit/audit-model-prices.mjs --check",
+    "audit:ui-contrast": "node ../scripts/audit/audit-ui-contrast.mjs",
     "test:client-workspace-browser": "node scripts/client-workspace-browser-test.mjs",
     "test:client-checkout-browser": "node scripts/client-checkout-browser-test.mjs",
     "test:client-termination-browser": "node scripts/client-termination-browser-test.mjs",

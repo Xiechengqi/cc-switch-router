@@ -118,7 +118,7 @@ export function LoginDialog({ open, onOpenChange, resetPassword = false }: { ope
     <Modal.Backdrop isOpen={open} onOpenChange={(next) => { if (!busy && !resending) onOpenChange(next); }}>
         <Modal.Container placement="center">
           <Modal.Dialog className="light !bg-white !text-slate-900">
-            {!busy && !resending ? <Modal.CloseTrigger className="!bg-slate-100 !text-slate-700 hover:!bg-slate-200 hover:!text-slate-950" /> : null}
+            {!busy && !resending ? <Modal.CloseTrigger /> : null}
             <Modal.Header>
               <div>
                 <Modal.Heading className="!text-slate-900">{isCodeStep ? t("auth.verifyTitle") : t("auth.title")}</Modal.Heading>

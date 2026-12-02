@@ -18,7 +18,7 @@ function WalletDrawer({ open, onClose, busy, title, children }: {
     <Drawer.Backdrop isOpen={open} onOpenChange={(next) => { if (!next && !busy) onClose(); }}>
       <Drawer.Content placement="right">
         <Drawer.Dialog className={cn(drawerDialogClassName, "h-full !w-[min(560px,calc(100vw-0.5rem))]")}>
-          {!busy ? <Drawer.CloseTrigger className="!h-11 !w-11 !bg-slate-100 !text-slate-700 hover:!bg-slate-200" /> : null}
+          {!busy ? <Drawer.CloseTrigger className="!h-11 !w-11" /> : null}
           <Drawer.Header>
             <Drawer.Heading className="text-lg">{title}</Drawer.Heading>
           </Drawer.Header>

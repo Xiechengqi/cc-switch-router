@@ -534,7 +534,7 @@ export function ShareMarketBuyerCatalog({
       <Drawer.Backdrop isOpen={!!selected && !checkout.interactionActive && !accessTarget} onOpenChange={(open) => !open && setSelected(null)}>
         <Drawer.Content placement="right">
           <Drawer.Dialog className={drawerDialogClassName}>
-            <Drawer.CloseTrigger className="!bg-slate-100 !text-slate-700 hover:!bg-slate-200" />
+            <Drawer.CloseTrigger />
             <Drawer.Header>
               <div className="min-w-0 pr-10">
                 <Drawer.Heading className="truncate text-base">{selected?.listing.shareName}</Drawer.Heading>

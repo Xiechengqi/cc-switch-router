@@ -387,7 +387,7 @@ export function useShareSeatCheckout({
   const dialog = (<Modal.Backdrop isOpen={isOpen} isDismissable={!busy && !unknown} onOpenChange={(next) => !next && closeRentDialog()}>
     <Modal.Container placement="center" className="p-0 sm:p-4">
       <Modal.Dialog className="light flex h-dvh w-full max-w-none flex-col overflow-hidden rounded-none bg-card text-card-foreground sm:h-auto sm:max-h-[calc(100dvh-2rem)] sm:max-w-[32rem] sm:rounded-2xl">
-        <Modal.CloseTrigger className="!bg-slate-100 !text-slate-700 hover:!bg-slate-200 hover:!text-slate-950" isDisabled={busy || unknown} />
+        <Modal.CloseTrigger isDisabled={busy || unknown} />
         <Modal.Header>
           <div className="min-w-0 pr-8">
             <Modal.Heading className="flex items-center gap-2 break-words">

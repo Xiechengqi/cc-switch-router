@@ -90,6 +90,7 @@ jobs:
           npm run audit:web-token-units
           npm run audit:share-model-health-contract
           npm run audit:model-prices
+          npm run audit:ui-contrast
 
       - name: Build frontend assets
         working-directory: frontend
