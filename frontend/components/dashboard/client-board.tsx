@@ -1615,7 +1615,10 @@ export function ClientBoard({
         titleKey="dashboard.joinClient"
         descriptionKey="dashboard.installClientHint"
         commandLabelKey="dashboard.installCommand"
-        command={buildClientInstallCommand({ ownerEmail: session?.user?.email })}
+        command={buildClientInstallCommand({
+          ownerEmail: session?.user?.email || t("dashboard.installClientCommandOwnerPlaceholder"),
+          passwordPlaceholder: t("dashboard.installClientCommandPasswordPlaceholder"),
+        })}
       />
     </section>
   );

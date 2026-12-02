@@ -462,13 +462,15 @@ export async function unbanShareClient(shareId: string, banId: string) {
   );
 }
 
+// Public, but sent with the session: the Router shows the viewer their own email
+// and masks the other users' unless the viewer owns the Share or is an admin.
 export async function getShareUsageByEmail(
   shareId: string,
   period: "24h" | "1w" | "30d",
 ) {
   const params = new URLSearchParams({ period });
   return parseJson<ShareUsageByEmailResponse>(
-    await fetch(`/v1/shares/${encodeURIComponent(shareId)}/usage-by-email?${params}`, {
+    await authFetch(`/v1/shares/${encodeURIComponent(shareId)}/usage-by-email?${params}`, {
       cache: "no-store",
     }),
   );
@@ -476,7 +478,7 @@ export async function getShareUsageByEmail(
 
 export async function getShareUserLimitStatus(shareId: string) {
   return parseJson<ShareUserLimitStatusResponse>(
-    await fetch(`/v1/shares/${encodeURIComponent(shareId)}/user-limit-status`, {
+    await authFetch(`/v1/shares/${encodeURIComponent(shareId)}/user-limit-status`, {
       cache: "no-store",
     }),
   );

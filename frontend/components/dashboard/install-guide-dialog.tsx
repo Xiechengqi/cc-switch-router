@@ -16,7 +16,7 @@ export function buildClientInstallCommand(options?: {
     "",
   );
   const ownerEmail = options?.ownerEmail?.trim() || "user-email";
-  const password = options?.passwordPlaceholder?.trim() || "web登陆密码";
+  const password = options?.passwordPlaceholder?.trim() || "web-login-password";
   return `curl -SsL ${base}/install-client.sh | bash -s ${base} ${ownerEmail} ${password}`;
 }
 

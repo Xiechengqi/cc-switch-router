@@ -91,7 +91,9 @@ export function useShareUserUsageBreakdown(shareId?: string) {
       const key = email.trim().toLowerCase();
       if (!key) return;
       if ((!force && loadedKeys.current.has(key)) || inflight.current.has(key)) return;
-      if (unauthorized.current) {
+      // Another user's email arrives masked (`a***e@example.com`) unless the
+      // viewer manages the Share, and the Router would refuse it anyway.
+      if (unauthorized.current || key.includes("***")) {
         loadedKeys.current.add(key);
         setLoaded((current) => (key in current ? current : { ...current, [key]: true }));
         return;

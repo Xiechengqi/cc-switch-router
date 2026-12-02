@@ -1455,7 +1455,7 @@ export function ShareUserLimitsTable({
           </tr>
         </thead>
         <tbody>
-          {displayRows.map((row) => {
+          {displayRows.map((row, rowIndex) => {
             const period = row.tokenPeriod || "lifetime";
             const limit = row.tokenLimit;
             const used = row.tokensUsed || 0;
@@ -1504,7 +1504,7 @@ export function ShareUserLimitsTable({
               </div>
             );
             return (
-              <React.Fragment key={`${row.role}:${row.email}`}>
+              <React.Fragment key={`${row.role}:${row.email}:${rowIndex}`}>
               <tr className="border-t border-border">
                 {leading ? (
                   <td className="px-2 py-2.5 align-middle">{leading.cell(row)}</td>
@@ -1678,7 +1678,7 @@ export function ShareUsageTrend({
       <div className="flex flex-wrap gap-2">
         {rows.map((row, idx) => (
           <div
-            key={row.email}
+            key={`${row.email}:${idx}`}
             className="flex max-w-full items-center gap-1.5 text-xs text-muted-foreground"
           >
             <span
@@ -1875,7 +1875,7 @@ export function ShareUsageTrendChart({
           .map((bucket, idx) => point(bucket.totalTokens, idx))
           .join(" ");
         return (
-          <React.Fragment key={row.email}>
+          <React.Fragment key={`${row.email}:${rowIdx}`}>
             <polyline
               points={points}
               fill="none"

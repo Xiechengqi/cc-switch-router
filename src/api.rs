@@ -7408,7 +7408,11 @@ async fn unban_share_client(
 // ---------------------------------------------------------------------------
 // Per-buyer usage surface: unauthenticated on purpose.
 //
-// `usage-by-email` and `user-limit-status` read no credentials by design.
+// `usage-by-email` and `user-limit-status` need no credentials by design. They
+// read the session only to decide who sees full emails: an admin and the Share
+// owner see every email, everyone else sees their own and masked ones for the
+// rest (`share_email_visibility`). The numbers stay public; the identities do
+// not.
 // `user-usage-breakdown` no longer belongs here: it is priced with the Share
 // owner's private per-client prices and offers price editing, so it requires
 // a session (see its handler). The rest of this note covers the other two. Market transparency is the
@@ -7440,17 +7444,71 @@ async fn unban_share_client(
 // later breaks no shipped screen.
 // ---------------------------------------------------------------------------
 
+/// Who may read a Share's user emails in full. An admin and the Share owner see
+/// every email; anyone else, signed in or not, sees only their own and
+/// `a***e@example.com` for the rest. The dashboard applies the same rule to the
+/// request logs it ships (see `apply_dashboard_request_log_visibility`).
+struct ShareEmailVisibility {
+    reveal_all: bool,
+    viewer_email: Option<String>,
+}
+
+impl ShareEmailVisibility {
+    fn mask(&self, email: &mut Option<String>) {
+        if !self.reveal_all {
+            mask_foreign_request_email(email, self.viewer_email.as_deref());
+        }
+    }
+
+    fn mask_string(&self, email: &mut String) {
+        if self.reveal_all {
+            return;
+        }
+        let mut value = Some(std::mem::take(email));
+        self.mask(&mut value);
+        *email = value.unwrap_or_default();
+    }
+}
+
+async fn share_email_visibility(
+    state: &ServerState,
+    headers: &HeaderMap,
+    share_id: &str,
+) -> Result<ShareEmailVisibility, AppError> {
+    let Some(viewer_email) = extract_session_email(state, headers).await? else {
+        return Ok(ShareEmailVisibility {
+            reveal_all: false,
+            viewer_email: None,
+        });
+    };
+    let is_admin = state.dynamic.read().await.is_admin(&viewer_email);
+    let reveal_all = is_admin
+        || state
+            .store
+            .lookup_share_owner_email(share_id)
+            .await?
+            .is_some_and(|owner| owner.trim().eq_ignore_ascii_case(viewer_email.trim()));
+    Ok(ShareEmailVisibility {
+        reveal_all,
+        viewer_email: Some(viewer_email),
+    })
+}
+
 async fn share_usage_by_email(
     State(state): State<ServerState>,
+    headers: HeaderMap,
     Path(share_id): Path<String>,
     Query(query): Query<ShareUsageByEmailQuery>,
 ) -> Result<Json<crate::models::ShareUsageByEmailResponse>, AppError> {
-    Ok(Json(
-        state
-            .store
-            .share_usage_by_email(&share_id, query.period.as_deref().unwrap_or("24h"))
-            .await?,
-    ))
+    let visibility = share_email_visibility(&state, &headers, &share_id).await?;
+    let mut usage = state
+        .store
+        .share_usage_by_email(&share_id, query.period.as_deref().unwrap_or("24h"))
+        .await?;
+    for row in &mut usage.rows {
+        visibility.mask_string(&mut row.email);
+    }
+    Ok(Json(usage))
 }
 
 /// Per-user quota status for a Share.
@@ -7463,9 +7521,15 @@ async fn share_usage_by_email(
 /// it, this is the endpoint to split, not `user-usage-breakdown`.
 async fn share_user_limit_status(
     State(state): State<ServerState>,
+    headers: HeaderMap,
     Path(share_id): Path<String>,
 ) -> Result<Json<crate::models::ShareUserLimitStatusResponse>, AppError> {
-    Ok(Json(state.store.share_user_limit_status(&share_id).await?))
+    let visibility = share_email_visibility(&state, &headers, &share_id).await?;
+    let mut status = state.store.share_user_limit_status(&share_id).await?;
+    for row in &mut status.rows {
+        visibility.mask_string(&mut row.email);
+    }
+    Ok(Json(status))
 }
 
 /// The per-user equivalent-USD breakdown (§9.1), priced with the Share
@@ -11152,17 +11216,22 @@ async fn list_share_image_generation_request_logs(
     Query(query): Query<ImageGenerationRequestLogsQuery>,
 ) -> Result<Json<ImageGenerationRequestLogsResponse>, AppError> {
     let view = image_request_log_view_context(&state, &headers, &share_id).await?;
+    let visibility = share_email_visibility(&state, &headers, &share_id).await?;
 
     let mut logs = state
         .store
         .list_image_generation_request_logs_for_share(&share_id, query.limit.unwrap_or(10).min(10))
         .await?;
     apply_image_generation_log_visibility(&mut logs, &view);
+    for log in &mut logs {
+        visibility.mask(&mut log.created_by_email);
+    }
     Ok(Json(ImageGenerationRequestLogsResponse { logs }))
 }
 
 async fn list_share_request_logs(
     State(state): State<ServerState>,
+    headers: HeaderMap,
     Path(share_id): Path<String>,
     Query(query): Query<ShareRequestLogsQuery>,
 ) -> Result<Json<ShareRequestLogsResponse>, AppError> {
@@ -11171,6 +11240,7 @@ async fn list_share_request_logs(
         .get_share_for_test(&share_id)
         .await?
         .ok_or_else(|| AppError::NotFound("share not found".into()))?;
+    let visibility = share_email_visibility(&state, &headers, &share_id).await?;
     let mut page = state
         .store
         .list_share_request_logs_page(
@@ -11183,6 +11253,9 @@ async fn list_share_request_logs(
         )
         .await?;
     remove_share_request_session_ids(&mut page.logs);
+    for log in &mut page.logs {
+        visibility.mask(&mut log.user_email);
+    }
     Ok(Json(ShareRequestLogsResponse {
         logs: page.logs,
         next_cursor: page.next_cursor,
