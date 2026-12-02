@@ -140,13 +140,16 @@ export function catalogOwnerOptions(
   );
 }
 
-export function listingFamilyTabs(listings: ShareMarketListing[]) {
+/**
+ * One tab per provider type that has a listing. The count is how many Shares
+ * the tab would show: every listing, or with `idleOnly` only those with a free seat.
+ */
+export function listingFamilyTabs(listings: ShareMarketListing[], idleOnly = false) {
   return PROVIDER_CATEGORY_ORDER.map((value) => ({
     value,
-    idle: listings.reduce((sum, listing) => {
-      if (!listingMatchesFamily(listing, value)) return sum;
-      return sum + listingIdleCount(listing);
-    }, 0),
+    count: listings.filter((listing) =>
+      listingMatchesFamily(listing, value) && (!idleOnly || listingIdleCount(listing) > 0)
+    ).length,
   })).filter((item) => listings.some((listing) => listingMatchesFamily(listing, item.value)));
 }
 

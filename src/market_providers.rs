@@ -135,6 +135,8 @@ pub struct MarketProviderShareSupplyView {
     pub share_id: String,
     pub share_name: String,
     pub apps: Vec<String>,
+    /// Which model provider the Share serves, so the detail can group by logo.
+    pub provider_identity: crate::provider_presentation::PublicProviderIdentity,
     pub available_seats: i64,
     pub total_seats: i64,
 }
@@ -607,7 +609,8 @@ fn share_supply(
                                     THEN seat.id END),
                 COUNT(DISTINCT CASE
                     WHEN seat.status IN ('available', 'reserved', 'occupied', 'revoking')
-                         AND seat.retired_at IS NULL THEN seat.id END)
+                         AND seat.retired_at IS NULL THEN seat.id END),
+                COALESCE(share.bindings_json, '{}'), share.app_providers_json
          FROM share_market_listings listing
          JOIN shares share ON share.share_id = listing.share_id
          LEFT JOIN share_market_seats seat ON seat.listing_id = listing.id
@@ -622,7 +625,8 @@ fn share_supply(
                  AND visible_seat.status IN ('available', 'reserved', 'occupied', 'revoking')
            )
          GROUP BY listing.id, share.share_id, share.subdomain,
-                  share.enabled_claude, share.enabled_codex, share.enabled_gemini
+                  share.enabled_claude, share.enabled_codex, share.enabled_gemini,
+                  share.bindings_json, share.app_providers_json
          ORDER BY listing.created_at, listing.id",
     )
     .and_then(|mut statement| {
@@ -640,11 +644,17 @@ fn share_supply(
                 if row.get::<_, i64>(5)? != 0 {
                     apps.push("gemini".into());
                 }
+                let bindings_json = row.get::<_, String>(8)?;
+                let app_providers_json = row.get::<_, Option<String>>(9)?;
                 Ok(MarketProviderShareSupplyView {
                     share_name: public_share_name(&listing_id, &subdomain),
                     share_id: row.get(1)?,
                     listing_id,
                     apps,
+                    provider_identity: crate::provider_presentation::identity_from_json(
+                        &bindings_json,
+                        app_providers_json.as_deref(),
+                    ),
                     available_seats: row.get(6)?,
                     total_seats: row.get(7)?,
                 })
@@ -1345,6 +1355,7 @@ mod tests {
                 share_id: "share".into(),
                 share_name: "share".into(),
                 apps: vec!["claude".into(), "codex".into()],
+                provider_identity: crate::provider_presentation::identity_from_json("{}", None),
                 available_seats: 0,
                 total_seats: 2,
             }],

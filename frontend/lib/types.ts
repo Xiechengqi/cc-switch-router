@@ -33,10 +33,18 @@ export type MapViewportSettings = {
   visibleStartPx: number;
 };
 
+/** The Router's point on the map, set by hand when the IP lookup is wrong. */
+export type MapServerLocation = {
+  lat: number;
+  lon: number;
+};
+
 export type MapDisplaySettings = {
   showFlows: boolean;
   showHeat: boolean;
   viewport: MapViewportSettings;
+  /** `null` keeps the location found from the Router's public IP. */
+  serverLocation?: MapServerLocation | null;
   revision: string;
 };
 
@@ -45,6 +53,8 @@ export type MapDisplaySettingsUpdate = {
   showFlows?: boolean;
   showHeat?: boolean;
   viewport?: Partial<MapViewportSettings>;
+  /** Only the Router owner may send this; `null` goes back to the IP lookup. */
+  serverLocation?: MapServerLocation | null;
 };
 
 export type AnnouncementSettings = {
@@ -3054,6 +3064,8 @@ export type MarketProviderDetail = MarketProvider & {
     shareId?: string;
     shareName: string;
     apps: string[];
+    /** Missing from Routers older than the logo grouping; those count as unknown. */
+    providerIdentity?: PublicProviderIdentity;
     availableSeats: number;
     totalSeats: number;
   }>;

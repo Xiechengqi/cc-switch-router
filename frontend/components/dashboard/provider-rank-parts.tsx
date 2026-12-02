@@ -73,21 +73,23 @@ export function RankChange({ change }: { change?: number }) {
   );
 }
 
-export function RankMark({ provider }: { provider: MarketProvider }) {
+/** `inline` keeps the mark on one line, with the rank change beside it, for single-line rows. */
+export function RankMark({ provider, inline = false }: { provider: MarketProvider; inline?: boolean }) {
   const { t } = useLocaleText();
   if (!isFormallyRanked(provider)) {
     return (
-      <span className="inline-flex min-h-7 items-center whitespace-nowrap rounded-full bg-muted px-2.5 text-xs font-medium text-muted-foreground">
+      <span className={cn("inline-flex items-center whitespace-nowrap rounded-full bg-muted px-2.5 text-xs font-medium text-muted-foreground", inline ? "h-6" : "min-h-7")}>
         {t("providers.collecting")}
       </span>
     );
   }
   const leader = provider.rankPosition === 1;
   return (
-    <span className="inline-flex flex-col items-start gap-0.5">
+    <span className={cn("inline-flex", inline ? "items-center gap-1" : "flex-col items-start gap-0.5")}>
       <span
         className={cn(
-          "inline-flex min-w-11 items-baseline justify-center gap-0.5 rounded-lg px-2 py-0.5 font-mono text-lg font-semibold tabular-nums",
+          "inline-flex min-w-11 items-baseline justify-center gap-0.5 rounded-lg px-2 font-mono font-semibold tabular-nums",
+          inline ? "py-0 text-base" : "py-0.5 text-lg",
           leader
             ? "bg-gradient-to-br from-accent to-accent-secondary text-white shadow-[0_4px_14px_rgba(0,82,255,0.25)]"
             : "text-foreground",

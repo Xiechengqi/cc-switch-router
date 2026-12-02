@@ -12,6 +12,7 @@ import {
   providerLoadError,
   providerMarketFilter,
   rankProgress,
+  shareSupplyGroups,
 } from "./providers-page-utils";
 
 test("private snapshots are hidden synchronously when the authenticated actor changes", () => {
@@ -174,4 +175,25 @@ test("coded Router errors map to page states", () => {
   assert.equal(providerLoadError(new ApiError(404, "x", "provider_not_found")), "notFound");
   assert.equal(providerLoadError(new ApiError(500, "x")), "generic");
   assert.equal(providerLoadError(new Error("offline")), "generic");
+});
+
+test("Share supply collapses into one logo group per provider family in catalog order", () => {
+  const identity = (category: string) => ({ schemaVersion: 1, category, displayName: category, catalogVersion: "fixture" });
+  const row = (listingId: string, availableSeats: number, category?: string) => ({
+    listingId,
+    shareName: listingId,
+    apps: [],
+    providerIdentity: category ? identity(category) : undefined,
+    availableSeats,
+    totalSeats: 3,
+  });
+  assert.deepEqual(
+    shareSupplyGroups([row("a", 1, "openai"), row("b", 0, "anthropic"), row("c", 2, "openai"), row("d", 1)]),
+    [
+      { category: "anthropic", shares: 1, availableSeats: 0 },
+      { category: "openai", shares: 2, availableSeats: 3 },
+      { category: "unknown", shares: 1, availableSeats: 1 },
+    ],
+  );
+  assert.deepEqual(shareSupplyGroups([]), []);
 });

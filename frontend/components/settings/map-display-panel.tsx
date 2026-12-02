@@ -1,16 +1,18 @@
 "use client";
 
-import { Loader2, RotateCcw } from "lucide-react";
+import { Loader2, LocateFixed, MapPin, RotateCcw } from "lucide-react";
 import { Alert, Button, Card, Checkbox, Chip, Input } from "@heroui/react";
 import * as React from "react";
 import { InfoHint } from "@/components/common/info-hint";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import { getMapDisplay } from "@/lib/api";
-import { DEFAULT_MAP_DISPLAY } from "@/lib/map-display-settings";
-import type { MapDisplaySettings } from "@/lib/types";
+import { DEFAULT_MAP_DISPLAY, parseServerLocation, sameServerLocation } from "@/lib/map-display-settings";
+import type { MapDisplaySettings, MapServerLocation } from "@/lib/types";
 
 type MapDisplayPanelProps = {
   canEdit?: boolean;
+  /** Only the Router owner may move the Router's own point on the map. */
+  canEditLocation?: boolean;
   value?: MapDisplaySettings;
   onChange?: (next: MapDisplaySettings) => void;
   dirty?: boolean;
@@ -19,6 +21,7 @@ type MapDisplayPanelProps = {
 
 export function MapDisplayPanel({
   canEdit = false,
+  canEditLocation = false,
   value,
   onChange,
   dirty = false,
@@ -134,6 +137,13 @@ export function MapDisplayPanel({
                 }))}
               />
             </div>
+
+            <ServerLocationField
+              value={display.serverLocation ?? null}
+              disabled={!canEdit || !canEditLocation}
+              ownerOnlyHint={canEdit && !canEditLocation}
+              onChange={(next) => updateSettings((prev) => ({ ...prev, serverLocation: next }))}
+            />
           </>
         )}
       </Card.Content>
@@ -225,5 +235,128 @@ function ViewportField({
       />
       <span className="text-xs text-muted-foreground">{description}</span>
     </label>
+  );
+}
+
+const COORDINATE_PAIR = /^\s*(-?\d+(?:\.\d+)?)\s*[,，\s]\s*(-?\d+(?:\.\d+)?)\s*$/;
+
+function formatCoordinate(value: number | undefined) {
+  return value == null ? "" : String(value);
+}
+
+/**
+ * The Router's own point on the map. Both fields commit together when focus
+ * leaves the pair, so typing the latitude first never saves half a location.
+ */
+function ServerLocationField({
+  value,
+  disabled,
+  ownerOnlyHint,
+  onChange,
+}: {
+  value: MapServerLocation | null;
+  disabled: boolean;
+  ownerOnlyHint: boolean;
+  onChange: (value: MapServerLocation | null) => void;
+}) {
+  const { t } = useLocaleText();
+  const [lat, setLat] = React.useState(formatCoordinate(value?.lat));
+  const [lon, setLon] = React.useState(formatCoordinate(value?.lon));
+  const [invalid, setInvalid] = React.useState(false);
+
+  React.useEffect(() => {
+    setLat(formatCoordinate(value?.lat));
+    setLon(formatCoordinate(value?.lon));
+    setInvalid(false);
+  }, [value?.lat, value?.lon]);
+
+  const commit = (nextLat = lat, nextLon = lon) => {
+    if (!nextLat.trim() && !nextLon.trim()) {
+      setInvalid(false);
+      if (value) onChange(null);
+      return;
+    }
+    const parsed = parseServerLocation(nextLat, nextLon);
+    setInvalid(!parsed);
+    if (parsed && !sameServerLocation(parsed, value)) onChange(parsed);
+  };
+
+  // A copied "lat, lon" pair (map apps copy it that way) fills both fields.
+  const pastePair = (event: React.ClipboardEvent<HTMLInputElement>) => {
+    const match = COORDINATE_PAIR.exec(event.clipboardData.getData("text"));
+    if (!match) return;
+    event.preventDefault();
+    setLat(match[1]);
+    setLon(match[2]);
+    commit(match[1], match[2]);
+  };
+
+  const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    commit();
+  };
+
+  return (
+    <div
+      className="grid gap-3 rounded-lg border bg-background px-4 py-4"
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) commit();
+      }}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="inline-flex items-center gap-1">
+            <span className="text-sm font-medium">{t("settings.mapServerLocationTitle")}</span>
+            <InfoHint>{t("settings.mapServerLocationDescription")}</InfoHint>
+          </span>
+          <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+            {value ? <MapPin className="h-3.5 w-3.5 text-primary" aria-hidden="true" /> : <LocateFixed className="h-3.5 w-3.5" aria-hidden="true" />}
+            {value ? t("settings.mapServerLocationManual") : t("settings.mapServerLocationAuto")}
+          </span>
+        </div>
+        {!disabled ? (
+          <Button variant="outline" size="sm" onPress={() => onChange(null)} isDisabled={!value}>
+            <LocateFixed className="h-3.5 w-3.5" />
+            {t("settings.mapServerLocationUseAuto")}
+          </Button>
+        ) : null}
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="grid gap-1.5" htmlFor="map-server-lat">
+          <span className="text-xs font-medium text-slate-600">{t("settings.mapServerLocationLat")}</span>
+          <Input
+            id="map-server-lat"
+            inputMode="decimal"
+            placeholder="1.2897"
+            value={lat}
+            disabled={disabled}
+            aria-invalid={invalid || undefined}
+            onChange={(event) => setLat(event.target.value)}
+            onPaste={pastePair}
+            onKeyDown={onKeyDown}
+          />
+        </label>
+        <label className="grid gap-1.5" htmlFor="map-server-lon">
+          <span className="text-xs font-medium text-slate-600">{t("settings.mapServerLocationLon")}</span>
+          <Input
+            id="map-server-lon"
+            inputMode="decimal"
+            placeholder="103.8501"
+            value={lon}
+            disabled={disabled}
+            aria-invalid={invalid || undefined}
+            onChange={(event) => setLon(event.target.value)}
+            onPaste={pastePair}
+            onKeyDown={onKeyDown}
+          />
+        </label>
+      </div>
+      {invalid ? (
+        <span className="text-xs text-danger" role="alert">{t("settings.mapServerLocationInvalid")}</span>
+      ) : ownerOnlyHint ? (
+        <span className="text-xs text-muted-foreground">{t("settings.mapServerLocationOwnerOnly")}</span>
+      ) : null}
+    </div>
   );
 }

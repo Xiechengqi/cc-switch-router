@@ -2334,6 +2334,12 @@ async fn admin_map_display_update(
     Json(input): Json<MapDisplaySettingsUpdate>,
 ) -> Result<Json<MapDisplaySettings>, AppError> {
     let session = require_admin_session(&state, &headers).await?;
+    // Only the Router owner moves the Router's own point on the map.
+    if input.server_location.is_some() && !is_finance_owner(&state.config, &session.email) {
+        return Err(AppError::Forbidden(
+            "Router owner privilege required to set the Router location".into(),
+        ));
+    }
     let updated = state.store.update_map_display_settings(input).await?;
     let metadata = extract_client_metadata(&headers, addr);
     let payload = serde_json::to_value(&updated).unwrap_or_else(|_| serde_json::json!({}));

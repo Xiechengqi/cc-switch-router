@@ -55,16 +55,16 @@ use crate::models::{
     InstallationSetupCompletedStatus, InstallationUpgradeTaskReportPayload,
     InstallationUpgradeTaskReportRequest, InstallationUpgradeTaskReportResponse,
     InstallationUpgradeView, InstallationView, IssueLeaseRequest, IssueLeaseResponse, LatLonPoint,
-    MIN_SHARE_CONTRACT_VERSION, MapDisplaySettings, MapDisplaySettingsUpdate, MapViewportSettings,
-    ModelHealthSummary, OperationalReason, OperationalSummary, PublicMapClientPoint,
-    PublicMapPointsResponse, PublicNetworkStatsResponse, RefreshSessionRequest,
-    RegisterAuthDeviceRequest, RegisterAuthDeviceResponse, RegisterGatewayRequest,
-    RegisterGatewayResponse, RegisterInstallationRequest, RegisterInstallationResponse,
-    RenewLeaseRequest, RenewLeaseResponse, RequestEmailCodeRequest, RequestEmailCodeResponse,
-    SHARE_CONTRACT_VERSION, SessionStatusResponse, ShareAppAvailability, ShareAppProviders,
-    ShareAppRuntimes, ShareBatchSyncRequest, ShareClaimPayload, ShareClaimSubdomainRequest,
-    ShareDeleteRequest, ShareDescriptor, ShareDescriptorSyncAck, ShareEditAckRequest,
-    ShareEditView, ShareHeartbeatRequest, ShareModelHealthCalendarDay,
+    MIN_SHARE_CONTRACT_VERSION, MapDisplaySettings, MapDisplaySettingsUpdate, MapServerLocation,
+    MapViewportSettings, ModelHealthSummary, OperationalReason, OperationalSummary,
+    PublicMapClientPoint, PublicMapPointsResponse, PublicNetworkStatsResponse,
+    RefreshSessionRequest, RegisterAuthDeviceRequest, RegisterAuthDeviceResponse,
+    RegisterGatewayRequest, RegisterGatewayResponse, RegisterInstallationRequest,
+    RegisterInstallationResponse, RenewLeaseRequest, RenewLeaseResponse, RequestEmailCodeRequest,
+    RequestEmailCodeResponse, SHARE_CONTRACT_VERSION, SessionStatusResponse, ShareAppAvailability,
+    ShareAppProviders, ShareAppRuntimes, ShareBatchSyncRequest, ShareClaimPayload,
+    ShareClaimSubdomainRequest, ShareDeleteRequest, ShareDescriptor, ShareDescriptorSyncAck,
+    ShareEditAckRequest, ShareEditView, ShareHeartbeatRequest, ShareModelHealthCalendarDay,
     ShareModelHealthCalendarResponse, ShareModelHealthCheckEntry, ShareModelHealthProbeEpoch,
     ShareModelHealthSummary, SharePendingEditsPayload, SharePendingEditsRequest,
     SharePendingEditsResponse, SharePruneRequest, ShareRequestLogBatchSyncRequest,
@@ -13646,10 +13646,8 @@ impl AppStore {
                 total_active_requests,
             },
             map: DashboardMap {
-                server: server_geo
-                    .lat
-                    .zip(server_geo.lon)
-                    .map(|(lat, lon)| DashboardMapPoint {
+                server: effective_server_point(&map_display, server_geo).map(|(lat, lon)| {
+                    DashboardMapPoint {
                         id: "server".into(),
                         label: "server".into(),
                         point_type: "server".into(),
@@ -13663,7 +13661,8 @@ impl AppStore {
                         last_seen_at: Some(now),
                         is_active: true,
                         active_requests: 0,
-                    }),
+                    }
+                }),
                 countries: country_map_points,
             },
             clients: client_views,
@@ -13715,6 +13714,12 @@ impl AppStore {
             if let Some(visible_start_px) = viewport.visible_start_px {
                 current.viewport.visible_start_px = visible_start_px;
             }
+        }
+        if let Some(server_location) = update.server_location {
+            if let Some(location) = server_location {
+                validate_map_server_location(location)?;
+            }
+            current.server_location = server_location;
         }
         current = sanitize_map_display_settings(current);
         write_map_display_settings(&conn, &current)?;
@@ -15347,10 +15352,9 @@ impl AppStore {
                 .then_with(|| a.lon.total_cmp(&b.lon))
         });
 
+        let map_display = read_map_display_settings(&conn)?;
         Ok(PublicMapPointsResponse {
-            server: server_geo
-                .lat
-                .zip(server_geo.lon)
+            server: effective_server_point(&map_display, server_geo)
                 .map(|(lat, lon)| LatLonPoint { lat, lon }),
             client_count,
             clients,
@@ -18996,7 +19000,35 @@ fn write_announcement_settings(
 
 fn sanitize_map_display_settings(mut settings: MapDisplaySettings) -> MapDisplaySettings {
     settings.viewport.visible_start_px = settings.viewport.visible_start_px.clamp(0, 5000);
+    settings.server_location = settings
+        .server_location
+        .filter(|location| validate_map_server_location(*location).is_ok());
     settings
+}
+
+fn validate_map_server_location(location: MapServerLocation) -> Result<(), AppError> {
+    let valid = location.lat.is_finite()
+        && location.lon.is_finite()
+        && (-90.0..=90.0).contains(&location.lat)
+        && (-180.0..=180.0).contains(&location.lon);
+    if valid {
+        Ok(())
+    } else {
+        Err(AppError::BadRequest(
+            "latitude must be within -90..90 and longitude within -180..180".into(),
+        ))
+    }
+}
+
+/// The owner's manual location wins over the one found from the public IP.
+fn effective_server_point(
+    settings: &MapDisplaySettings,
+    server_geo: &ServerGeo,
+) -> Option<(f64, f64)> {
+    settings
+        .server_location
+        .map(|location| (location.lat, location.lon))
+        .or_else(|| server_geo.lat.zip(server_geo.lon))
 }
 
 #[derive(Debug, Deserialize)]
@@ -19007,6 +19039,8 @@ struct StoredMapDisplaySettings {
     #[serde(default = "default_show_heat")]
     show_heat: bool,
     viewport: StoredMapViewportSettings,
+    #[serde(default)]
+    server_location: Option<MapServerLocation>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -19037,6 +19071,7 @@ fn normalize_stored_map_display_settings(stored: StoredMapDisplaySettings) -> Ma
             visible_start_px: (stored.viewport.visible_start_px - stored.viewport.vertical_pan_px)
                 .clamp(0, 5000),
         },
+        server_location: stored.server_location,
         revision: "0".into(),
     }
 }
@@ -59249,6 +59284,7 @@ pub(crate) mod tests {
                 show_flows: Some(false),
                 show_heat: None,
                 viewport: None,
+                server_location: None,
             })
             .await
             .expect("update map");
@@ -59260,6 +59296,7 @@ pub(crate) mod tests {
                 show_flows: None,
                 show_heat: Some(false),
                 viewport: None,
+                server_location: None,
             })
             .await
             .expect_err("stale map revision must fail");
@@ -59271,6 +59308,97 @@ pub(crate) mod tests {
             .expect("read current map");
         assert!(!current.show_flows);
         assert!(current.show_heat);
+        let _ = std::fs::remove_file(&config.database.path);
+    }
+
+    #[tokio::test]
+    async fn map_server_location_overrides_the_ip_lookup_until_cleared() {
+        let (store, config) = setup_store("map-server-location").await;
+        let detected = ServerGeo {
+            lat: Some(37.75),
+            lon: Some(-97.82),
+        };
+        let initial = store
+            .map_display_settings()
+            .await
+            .expect("read default map");
+        assert_eq!(initial.server_location, None);
+        assert_eq!(
+            effective_server_point(&initial, &detected),
+            Some((37.75, -97.82))
+        );
+
+        let invalid = store
+            .update_map_display_settings(MapDisplaySettingsUpdate {
+                expected_revision: initial.revision.clone(),
+                show_flows: None,
+                show_heat: None,
+                viewport: None,
+                server_location: Some(Some(MapServerLocation {
+                    lat: 91.0,
+                    lon: 0.0,
+                })),
+            })
+            .await
+            .expect_err("latitude beyond 90 must fail");
+        assert!(matches!(invalid, AppError::BadRequest(_)));
+
+        let pinned = store
+            .update_map_display_settings(MapDisplaySettingsUpdate {
+                expected_revision: initial.revision,
+                show_flows: None,
+                show_heat: None,
+                viewport: None,
+                server_location: Some(Some(MapServerLocation {
+                    lat: 1.29,
+                    lon: 103.85,
+                })),
+            })
+            .await
+            .expect("pin location");
+        assert_eq!(
+            store
+                .map_display_settings()
+                .await
+                .expect("read pinned map")
+                .server_location,
+            Some(MapServerLocation {
+                lat: 1.29,
+                lon: 103.85,
+            })
+        );
+        assert_eq!(
+            effective_server_point(&pinned, &detected),
+            Some((1.29, 103.85))
+        );
+
+        let untouched = store
+            .update_map_display_settings(MapDisplaySettingsUpdate {
+                expected_revision: pinned.revision,
+                show_flows: Some(false),
+                show_heat: None,
+                viewport: None,
+                server_location: None,
+            })
+            .await
+            .expect("update another field");
+        assert!(untouched.server_location.is_some());
+
+        let cleared = store
+            .update_map_display_settings(MapDisplaySettingsUpdate {
+                expected_revision: untouched.revision,
+                show_flows: None,
+                show_heat: None,
+                viewport: None,
+                server_location: Some(None),
+            })
+            .await
+            .expect("clear location");
+        assert_eq!(cleared.server_location, None);
+        assert_eq!(
+            effective_server_point(&cleared, &detected),
+            Some((37.75, -97.82))
+        );
         let _ = std::fs::remove_file(&config.database.path);
     }
 

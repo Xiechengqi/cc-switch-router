@@ -3776,12 +3776,24 @@ impl Default for MapViewportSettings {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+/// Where the Router sits on the map. Set by the Router owner when the IP
+/// lookup is wrong, for example a US address announced from Singapore.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MapServerLocation {
+    pub lat: f64,
+    pub lon: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct MapDisplaySettings {
     pub show_flows: bool,
     pub show_heat: bool,
     pub viewport: MapViewportSettings,
+    /// `None` keeps the location found from the Router's public IP.
+    #[serde(default)]
+    pub server_location: Option<MapServerLocation>,
     #[serde(default)]
     pub revision: String,
 }
@@ -3792,6 +3804,7 @@ impl Default for MapDisplaySettings {
             show_flows: true,
             show_heat: true,
             viewport: MapViewportSettings::default(),
+            server_location: None,
             revision: "0".into(),
         }
     }
@@ -3810,6 +3823,20 @@ pub struct MapDisplaySettingsUpdate {
     pub show_flows: Option<bool>,
     pub show_heat: Option<bool>,
     pub viewport: Option<MapViewportSettingsUpdate>,
+    /// Missing leaves the location alone; `null` goes back to the IP lookup.
+    #[serde(default, deserialize_with = "deserialize_optional_nullable_location")]
+    pub server_location: Option<Option<MapServerLocation>>,
+}
+
+fn deserialize_optional_nullable_location<'de, D>(
+    deserializer: D,
+) -> Result<Option<Option<MapServerLocation>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Some(Option::<MapServerLocation>::deserialize(
+        deserializer,
+    )?))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

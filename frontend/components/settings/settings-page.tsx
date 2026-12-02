@@ -587,7 +587,7 @@ function SettingsWorkspace() {
       case "map_display":
         return (
           <>
-            <MapDisplayPanel canEdit value={mapDraft} onChange={setMapDraft} dirty={mapDirty} loading={mapLoading} />
+            <MapDisplayPanel canEdit canEditLocation={canManageFinance} value={mapDraft} onChange={setMapDraft} dirty={mapDirty} loading={mapLoading} />
             {mapError ? <Alert status="danger">{mapError}</Alert> : null}
           </>
         );

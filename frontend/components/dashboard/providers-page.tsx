@@ -5,8 +5,8 @@
  * The list is a published ranking, so every row says where its number comes
  * from: a formal rank with its score, or how far a collecting Provider is
  * from earning one. Market and the open Provider live in the URL; the
- * search text does not, like every other market search. The Provider detail
- * and the ranking rules open as dialogs over the list.
+ * search text does not, like every other market search. Each Provider is one
+ * row; clicking it opens the detail dialog, and the ranking rules open the same way.
  */
 
 import * as React from "react";
@@ -26,6 +26,7 @@ import {
   X,
 } from "lucide-react";
 import { CountryFlag } from "@/components/common/country-flag";
+import { ShareProviderLogo } from "@/components/dashboard/share-provider-logo";
 import { InfoHint } from "@/components/common/info-hint";
 import { SegmentedControl } from "@/components/common/segmented-control";
 import {
@@ -38,6 +39,7 @@ import { useLocaleText } from "@/components/i18n/locale-provider";
 import { getMarketProvider, getMarketProviders } from "@/lib/api";
 import { rememberedView, rememberView } from "@/lib/cached-resource";
 import { clientMarketHref, shareMarketHref } from "@/lib/dashboard-nav";
+import { providerCategoryIdentity, providerCategoryLabel } from "@/lib/provider-presentation";
 import type {
   MarketProvider,
   MarketProviderDetail,
@@ -53,6 +55,7 @@ import {
   isFormallyRanked,
   providerLoadError,
   providerMarketFilter,
+  shareSupplyGroups,
   type ProviderLoadError,
   type ProviderMarketFilter,
 } from "@/components/dashboard/providers-page-utils";
@@ -122,7 +125,7 @@ function SupplySummary({ provider }: { provider: MarketProvider }) {
       : null,
   ].filter((item): item is { key: string; available: number; label: string } => !!item);
   return (
-    <span className="flex min-w-0 flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
+    <span className="flex min-w-0 items-center gap-3 overflow-hidden text-xs text-muted-foreground">
       {supply.length ? supply.map((item) => (
         <span key={item.key} className="inline-flex items-center gap-1.5 whitespace-nowrap">
           <span
@@ -132,12 +135,16 @@ function SupplySummary({ provider }: { provider: MarketProvider }) {
           {item.label}
         </span>
       )) : (
-        <span>{t("providers.supply.noneAvailable")}</span>
+        <span className="whitespace-nowrap">{t("providers.supply.noneAvailable")}</span>
       )}
     </span>
   );
 }
 
+/**
+ * One line per Provider: rank, name, then what it offers and its score. The
+ * middle facts drop out as the screen narrows; the whole row opens the details.
+ */
 function ProviderRankRow({
   provider,
   generation,
@@ -153,24 +160,27 @@ function ProviderRankRow({
   return (
     <button
       type="button"
+      aria-haspopup="dialog"
       className={cn(
-        "grid min-h-11 w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-3 px-4 py-4 text-left outline-none transition-colors hover:bg-muted/60 active:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:grid-cols-[4.5rem_minmax(0,1fr)_auto] sm:items-center sm:px-5",
+        "flex min-h-12 w-full min-w-0 items-center gap-3 px-4 py-2 text-left outline-none transition-colors hover:bg-muted/60 active:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:gap-4 sm:px-5",
         provider.status === "paused" && "opacity-75",
       )}
       onClick={() => onOpen(provider.id)}
     >
-      <span className="col-start-1 row-start-1 self-start sm:self-center">
-        <RankMark provider={provider} />
+      <span className="flex w-16 shrink-0 items-center sm:w-20">
+        <RankMark provider={provider} inline />
       </span>
-      <span className="col-span-2 col-start-1 row-start-2 grid min-w-0 gap-2 sm:col-span-1 sm:col-start-2 sm:row-start-1">
-        <span className="flex min-w-0 flex-wrap items-center gap-2">
-          <strong className="min-w-0 text-sm font-semibold text-foreground [overflow-wrap:anywhere]">
-            {nameOf(provider)}
-          </strong>
+      <span className="flex min-w-0 flex-1 items-center gap-2">
+        <strong className="min-w-0 truncate text-sm font-semibold text-foreground" title={nameOf(provider)}>
+          {nameOf(provider)}
+        </strong>
+        <span className="hidden shrink-0 sm:inline-flex">
           <ProviderBadges provider={provider} />
         </span>
+      </span>
+      <span className="hidden min-w-0 shrink items-center overflow-hidden lg:flex">
         {ranked ? (
-          <span className="flex min-w-0 flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
+          <span className="flex items-center gap-3 whitespace-nowrap text-xs text-muted-foreground">
             <span>
               {t("providers.component.serviceQuality")}{" "}
               <strong className="font-mono font-semibold tabular-nums text-foreground">
@@ -187,23 +197,20 @@ function ProviderRankRow({
         ) : (
           <RankProgressChips provider={provider} generation={generation} />
         )}
+      </span>
+      <span className="hidden min-w-0 shrink md:flex">
         <SupplySummary provider={provider} />
       </span>
-      <span className="col-start-2 row-start-1 flex shrink-0 items-center justify-end gap-3 sm:col-start-3">
-        {ranked ? (
-          <span className="text-right">
-            <span className="block text-[11px] text-muted-foreground">{t("providers.score")}</span>
-            <strong className="mt-0.5 block font-mono text-base font-semibold tabular-nums text-foreground sm:text-lg">
-              {formatBasisPointScore(provider.scoreBps, locale)}
-            </strong>
-          </span>
-        ) : null}
-        <span className="hidden items-center gap-1 whitespace-nowrap text-xs font-semibold text-primary md:inline-flex">
-          {t("providers.viewSupply")}
-          <ChevronRight className="h-4 w-4" aria-hidden="true" />
+      {ranked ? (
+        <span className="flex shrink-0 items-baseline gap-1.5" title={t("providers.score")}>
+          <span className="hidden text-[11px] text-muted-foreground sm:inline">{t("providers.score")}</span>
+          <strong className="font-mono text-base font-semibold tabular-nums text-foreground">
+            <span className="sr-only sm:hidden">{t("providers.score")} </span>
+            {formatBasisPointScore(provider.scoreBps, locale)}
+          </strong>
         </span>
-        <ChevronRight className="h-4 w-4 text-muted-foreground md:hidden" aria-hidden="true" />
-      </span>
+      ) : null}
+      <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
     </button>
   );
 }
@@ -265,10 +272,10 @@ function DialogShell({
         <Modal.Dialog
           className={cn(
             "light flex max-h-[min(90vh,calc(100vh-1.5rem))] max-w-none flex-col overflow-hidden !bg-white !text-slate-900",
-            width === "wide" ? "w-[min(680px,calc(100vw-1.5rem))]" : "w-[min(560px,calc(100vw-1.5rem))]",
+            width === "wide" ? "w-[min(640px,calc(100vw-1.5rem))]" : "w-[min(560px,calc(100vw-1.5rem))]",
           )}
         >
-          <Modal.CloseTrigger className="!bg-slate-100 !text-slate-700 hover:!bg-slate-200 hover:!text-slate-950" />
+          <Modal.CloseTrigger />
           {children}
         </Modal.Dialog>
       </Modal.Container>
@@ -276,29 +283,52 @@ function DialogShell({
   );
 }
 
-function SupplyHeading({ title, href, linkLabel }: { title: string; href?: string; linkLabel: string }) {
+function RentLink({ href }: { href: string }) {
   const { t } = useLocaleText();
   return (
-    <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
-      <h3 className="flex items-center gap-2 text-sm font-semibold">
-        {title}
-        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-emerald-700">
-          <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 motion-safe:animate-pulse" aria-hidden="true" />
-          {t("providers.detail.live")}
-        </span>
-      </h3>
-      {href ? (
-        <Link
-          href={href}
-          className="inline-flex min-h-11 shrink-0 items-center gap-1 whitespace-nowrap text-sm font-medium text-primary outline-none hover:underline active:text-primary/70 focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          {linkLabel}
-          <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
-        </Link>
-      ) : null}
-    </div>
+    <Link
+      href={href}
+      className="inline-flex h-9 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1 text-xs font-semibold text-primary outline-none hover:underline active:text-primary/70 focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      {t("providers.detail.rent")}
+      <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+    </Link>
   );
 }
+
+/** One market's supply: a titled block with its chips and the way into that market. */
+function SupplyBlock({
+  title,
+  href,
+  empty,
+  children,
+}: {
+  title: string;
+  href?: string;
+  empty?: string;
+  children?: React.ReactNode;
+}) {
+  const { t } = useLocaleText();
+  return (
+    <section className="grid min-w-0 content-start gap-2 rounded-lg border border-border px-3 py-2.5">
+      <div className="flex min-h-9 min-w-0 items-center justify-between gap-2">
+        <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500">
+          {title}
+          <span
+            className="h-1.5 w-1.5 rounded-full bg-emerald-500 motion-safe:animate-pulse"
+            title={t("providers.detail.live")}
+            aria-hidden="true"
+          />
+          <span className="sr-only">{t("providers.detail.live")}</span>
+        </h3>
+        {href ? <RentLink href={href} /> : null}
+      </div>
+      {empty ? <p className="text-xs text-muted-foreground">{empty}</p> : children}
+    </section>
+  );
+}
+
+const SUPPLY_CHIP = "inline-flex h-8 min-w-0 items-center gap-1.5 rounded-md bg-slate-100 px-2 text-xs";
 
 function ProviderDetailDialog({
   providerId,
@@ -328,21 +358,29 @@ function ProviderDetailDialog({
       return null;
     }
   }, [locale]);
+  const shareGroups = React.useMemo(() => shareSupplyGroups(detail?.shareSupply ?? []), [detail]);
   const performance = provider?.performance;
   const hasPerformance = performance?.averageTtftMs != null || performance?.averageTps != null;
+  const facts = provider ? [
+    [t("providers.independentBuyers"), String(provider.independentBuyerCount)],
+    [t("providers.observationDays"), String(provider.observationDays)],
+    [t("providers.quality"), `${provider.quality.fulfillmentSuccesses}/${provider.quality.fulfillmentTotal}`],
+    [t("providers.joinedAt"), formatDate(provider.joinedAt, locale)],
+  ] as const : [];
   return (
     <DialogShell open={!!providerId} width="wide" onClose={onClose}>
-      <Modal.Header className="border-0 shadow-none">
-        <div className="min-w-0 pr-10">
+      <Modal.Header className="border-0 pb-2 shadow-none">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 pr-10">
+          {provider ? <RankMark provider={provider} inline /> : null}
           <Modal.Heading className="min-w-0 text-lg [overflow-wrap:anywhere]">
             {provider ? nameOf(provider) : t("providers.detail.title")}
           </Modal.Heading>
-          {provider ? <div className="mt-2"><ProviderBadges provider={provider} /></div> : null}
+          {provider ? <ProviderBadges provider={provider} /> : null}
         </div>
       </Modal.Header>
-      <Modal.Body className="grid min-h-0 flex-1 content-start gap-6 overflow-y-auto pb-8">
+      <Modal.Body className="grid min-h-0 flex-1 content-start gap-3 overflow-y-auto pb-6">
         {loading && !provider ? (
-          <div className="flex min-h-40 items-center justify-center gap-2 text-sm text-muted-foreground">
+          <div className="flex min-h-32 items-center justify-center gap-2 text-sm text-muted-foreground">
             <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
             {t("common.loading")}
           </div>
@@ -354,123 +392,110 @@ function ProviderDetailDialog({
         ) : null}
         {provider ? (
           <>
-            <section className="grid gap-4">
+            <section className="grid gap-3 rounded-lg bg-muted/60 px-3 py-3" aria-label={ranked ? t("providers.score") : t("providers.progress.label")}>
               {ranked ? (
-                <>
-                  <div className="flex min-w-0 flex-wrap items-end justify-between gap-3">
-                    <div>
-                      <span className="block text-xs text-muted-foreground">{t("providers.score")}</span>
-                      <strong className="mt-1 block font-mono text-3xl font-semibold tabular-nums">
-                        {formatBasisPointScore(provider.scoreBps, locale)}
-                      </strong>
-                    </div>
-                    <RankMark provider={provider} />
+                <div className="grid min-w-0 gap-3 sm:grid-cols-[auto_minmax(0,1fr)] sm:items-center sm:gap-5">
+                  <div>
+                    <span className="block text-[11px] text-muted-foreground">{t("providers.score")}</span>
+                    <strong className="block font-mono text-2xl font-semibold leading-tight tabular-nums">
+                      {formatBasisPointScore(provider.scoreBps, locale)}
+                    </strong>
                   </div>
                   <ScoreComponents provider={provider} />
-                </>
+                </div>
               ) : (
-                <div className="grid gap-2 rounded-lg border border-dashed border-border px-3 py-3">
-                  <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-                    <span className="text-sm font-semibold">{t("providers.progress.label")}</span>
-                    <RankMark provider={provider} />
-                  </div>
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600">
+                    {t("providers.progress.label")}
+                    <InfoHint>{t("providers.component.unranked")}</InfoHint>
+                  </span>
                   {generation ? <RankProgressChips provider={provider} generation={generation} /> : null}
-                  <p className="text-xs leading-5 text-muted-foreground">{t("providers.component.unranked")}</p>
                 </div>
               )}
-              <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
-                <div><dt className="text-xs text-muted-foreground">{t("providers.independentBuyers")}</dt><dd className="mt-1 font-mono font-semibold tabular-nums">{provider.independentBuyerCount}</dd></div>
-                <div><dt className="text-xs text-muted-foreground">{t("providers.observationDays")}</dt><dd className="mt-1 font-mono font-semibold tabular-nums">{provider.observationDays}</dd></div>
-                <div><dt className="text-xs text-muted-foreground">{t("providers.quality")}</dt><dd className="mt-1 font-mono font-semibold tabular-nums">{provider.quality.fulfillmentSuccesses}/{provider.quality.fulfillmentTotal}</dd></div>
-                <div><dt className="text-xs text-muted-foreground">{t("providers.joinedAt")}</dt><dd className="mt-1 font-medium">{formatDate(provider.joinedAt, locale)}</dd></div>
+              <dl className="grid grid-cols-2 gap-x-4 gap-y-2 border-t border-border/70 pt-2.5 sm:grid-cols-4">
+                {facts.map(([label, value]) => (
+                  <div key={label} className="flex min-w-0 items-baseline justify-between gap-2 sm:grid sm:justify-start sm:gap-0.5">
+                    <dt className="truncate text-[11px] text-muted-foreground">{label}</dt>
+                    <dd className="font-mono text-sm font-semibold tabular-nums">{value}</dd>
+                  </div>
+                ))}
               </dl>
+              {hasPerformance && performance ? (
+                <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 border-t border-border/70 pt-2.5 text-xs">
+                  <span className="inline-flex items-center gap-1 font-semibold text-slate-600">
+                    <Gauge className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+                    {t("providers.performance.title")}
+                    <InfoHint>
+                      {performance.sampleCount && generation?.windows
+                        ? `${t("providers.performance.samples", { count: performance.sampleCount, days: generation.windows.performanceDays })} `
+                        : ""}
+                      {t("providers.performance.displayOnly")}
+                    </InfoHint>
+                  </span>
+                  <span className="text-muted-foreground">
+                    TTFT{" "}
+                    <strong className="font-mono font-semibold tabular-nums text-foreground">
+                      {performance.averageTtftMs == null ? "—" : `${Math.round(performance.averageTtftMs)} ms`}
+                    </strong>
+                  </span>
+                  <span className="text-muted-foreground">
+                    TPS{" "}
+                    <strong className="font-mono font-semibold tabular-nums text-foreground">
+                      {performance.averageTps == null ? "—" : performance.averageTps.toFixed(1)}
+                    </strong>
+                  </span>
+                </div>
+              ) : null}
             </section>
 
-            {hasPerformance && performance ? (
-              <section className="grid gap-3 rounded-lg bg-muted/60 px-3 py-3">
-                <div className="flex items-center gap-2">
-                  <Gauge className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
-                  <h3 className="text-sm font-semibold">{t("providers.performance.title")}</h3>
-                </div>
-                <dl className="grid grid-cols-2 gap-3">
-                  <div><dt className="text-xs text-muted-foreground">TTFT</dt><dd className="mt-1 font-mono text-sm font-semibold tabular-nums">{performance.averageTtftMs == null ? "—" : `${Math.round(performance.averageTtftMs)} ms`}</dd></div>
-                  <div><dt className="text-xs text-muted-foreground">TPS</dt><dd className="mt-1 font-mono text-sm font-semibold tabular-nums">{performance.averageTps == null ? "—" : performance.averageTps.toFixed(1)}</dd></div>
-                </dl>
-                <p className="text-xs leading-5 text-muted-foreground">
-                  {performance.sampleCount && generation?.windows
-                    ? `${t("providers.performance.samples", { count: performance.sampleCount, days: generation.windows.performanceDays })} `
-                    : ""}
-                  {t("providers.performance.displayOnly")}
-                </p>
-              </section>
-            ) : null}
-
             {detail ? (
-              <section className="grid gap-5">
-                <div className="grid gap-2">
-                  <SupplyHeading
-                    title={t("providers.detail.shareSupply")}
-                    href={detail.inventory.hasShareMarket ? shareMarketHref({ providerId: detail.id }) : undefined}
-                    linkLabel={t("providers.viewShareMarket")}
-                  />
-                  {detail.shareSupply.length ? (
-                    <div className="grid gap-1">
-                      {detail.shareSupply.map((supply) => {
-                        const body = (
-                          <>
-                            <span className="min-w-0">
-                              <strong className="block truncate">{supply.shareName}</strong>
-                              <span className="block truncate text-xs text-muted-foreground">{supply.apps.join(" · ") || "—"}</span>
-                            </span>
-                            <span className="flex items-center gap-2 whitespace-nowrap font-mono text-xs tabular-nums text-muted-foreground">
-                              {t("providers.detail.seatsValue", { available: supply.availableSeats, total: supply.totalSeats })}
-                              {supply.shareId ? <ChevronRight className="h-4 w-4" aria-hidden="true" /> : null}
-                            </span>
-                          </>
-                        );
-                        const rowClass = "grid min-h-11 min-w-0 gap-1 rounded-md bg-muted/60 px-3 py-2 text-sm sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:gap-3";
-                        return supply.shareId ? (
-                          <Link
-                            key={supply.listingId}
-                            href={shareMarketHref({ shareId: supply.shareId, providerId: detail.id })}
-                            aria-label={t("providers.detail.openShare", { name: supply.shareName })}
-                            className={cn(rowClass, "outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring")}
-                          >
-                            {body}
-                          </Link>
-                        ) : (
-                          <div key={supply.listingId} className={rowClass}>{body}</div>
-                        );
-                      })}
-                    </div>
-                  ) : <p className="text-sm text-muted-foreground">{t("providers.detail.noShareSupply")}</p>}
-                </div>
-
-                <div className="grid gap-2">
-                  <SupplyHeading
-                    title={t("providers.detail.clientSupply")}
-                    href={detail.inventory.hasClientMarket ? clientMarketHref({ providerId: detail.id }) : undefined}
-                    linkLabel={t("providers.viewClientMarket")}
-                  />
-                  {detail.clientSupply.length ? (
-                    <div className="grid gap-1 sm:grid-cols-2">
-                      {detail.clientSupply.map((supply) => {
-                        const known = supply.countryCode.length === 2;
-                        const name = known ? regionNames?.of(supply.countryCode) || supply.countryCode : supply.countryCode;
-                        return (
-                          <div key={supply.countryCode} className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-md bg-muted/60 px-3 py-2 text-sm">
-                            <span className="flex min-w-0 items-center gap-2">
-                              {known ? <CountryFlag code={supply.countryCode} title={name} /> : null}
-                              <strong className="truncate">{name}</strong>
-                            </span>
-                            <span className="whitespace-nowrap font-mono text-xs tabular-nums text-muted-foreground">{t("providers.detail.hostsValue", { idle: supply.idleHosts, total: supply.totalHosts })}</span>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  ) : <p className="text-sm text-muted-foreground">{t("providers.detail.noClientSupply")}</p>}
-                </div>
-              </section>
+              <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+                <SupplyBlock
+                  title={t("providers.detail.shareSupply")}
+                  href={detail.inventory.hasShareMarket ? shareMarketHref({ providerId: detail.id }) : undefined}
+                  empty={shareGroups.length ? undefined : t("providers.detail.noShareSupply")}
+                >
+                  <ul className="flex min-w-0 flex-wrap gap-1.5">
+                    {shareGroups.map((group) => {
+                      const label = t("providers.detail.shareGroup", {
+                        family: providerCategoryLabel(group.category, locale),
+                        count: group.shares,
+                        available: group.availableSeats,
+                      });
+                      return (
+                        <li key={group.category} className={SUPPLY_CHIP} title={label}>
+                          <ShareProviderLogo provider={{ providerIdentity: providerCategoryIdentity(group.category, locale) }} size={16} />
+                          <span className="font-mono font-semibold tabular-nums text-slate-700" aria-hidden="true">{group.shares}</span>
+                          <span className="sr-only">{label}</span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </SupplyBlock>
+                <SupplyBlock
+                  title={t("providers.detail.clientSupply")}
+                  href={detail.inventory.hasClientMarket ? clientMarketHref({ providerId: detail.id }) : undefined}
+                  empty={detail.clientSupply.length ? undefined : t("providers.detail.noClientSupply")}
+                >
+                  <ul className="flex min-w-0 flex-wrap gap-1.5">
+                    {detail.clientSupply.map((supply) => {
+                      const known = supply.countryCode.length === 2;
+                      const name = known ? regionNames?.of(supply.countryCode) || supply.countryCode : supply.countryCode;
+                      const label = `${name} · ${t("providers.detail.hostsValue", { idle: supply.idleHosts, total: supply.totalHosts })}`;
+                      return (
+                        <li key={supply.countryCode} className={SUPPLY_CHIP} title={label}>
+                          {known ? <CountryFlag code={supply.countryCode} title={name} /> : <span className="text-slate-500">{name}</span>}
+                          <span className="font-mono tabular-nums text-slate-700" aria-hidden="true">
+                            <strong className="font-semibold">{supply.idleHosts}</strong>
+                            <span className="text-slate-400">/{supply.totalHosts}</span>
+                          </span>
+                          <span className="sr-only">{label}</span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </SupplyBlock>
+              </div>
             ) : null}
           </>
         ) : null}

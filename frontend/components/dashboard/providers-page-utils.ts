@@ -1,5 +1,11 @@
 import { ApiError } from "@/lib/api";
-import type { MarketProvider, MarketProviderRankGeneration } from "@/lib/types";
+import { PROVIDER_CATEGORY_ORDER, providerCategory } from "@/lib/provider-presentation";
+import type {
+  MarketProvider,
+  MarketProviderDetail,
+  MarketProviderRankGeneration,
+  ShareProviderCategory,
+} from "@/lib/types";
 
 export const PROVIDER_MARKET_FILTERS = ["all", "share", "client"] as const;
 export type ProviderMarketFilter = (typeof PROVIDER_MARKET_FILTERS)[number];
@@ -107,4 +113,23 @@ export function isFormallyRanked(
     && Number.isFinite(provider.scoreBps)
     && provider.scoreBps >= 0
     && provider.scoreBps <= 10_000;
+}
+
+export type ShareSupplyGroup = {
+  category: ShareProviderCategory;
+  shares: number;
+  availableSeats: number;
+};
+
+/** A Provider's Shares counted per model provider, in the catalog's order. */
+export function shareSupplyGroups(supply: MarketProviderDetail["shareSupply"]): ShareSupplyGroup[] {
+  const groups = new Map<ShareProviderCategory, ShareSupplyGroup>();
+  for (const row of supply) {
+    const category = providerCategory(row.providerIdentity);
+    const group = groups.get(category) ?? { category, shares: 0, availableSeats: 0 };
+    group.shares += 1;
+    group.availableSeats += row.availableSeats;
+    groups.set(category, group);
+  }
+  return PROVIDER_CATEGORY_ORDER.flatMap((category) => groups.get(category) ?? []);
 }

@@ -135,6 +135,9 @@ test("family and search filters match catalog listing fields", () => {
   ] as ShareMarketListing[];
 
   assert.deepEqual(listingFamilyTabs(listings).map((item) => item.value), ["anthropic", "openai"]);
+  // Tabs count every Share, and only rentable ones once "只看可租" is on; a family never disappears.
+  assert.deepEqual(listingFamilyTabs(listings).map((item) => item.count), [1, 1]);
+  assert.deepEqual(listingFamilyTabs(listings, true).map((item) => item.count), [0, 1]);
   assert.deepEqual(filterMarketListings(listings, "openai", "").map((item) => item.id), ["openai"]);
   assert.deepEqual(filterMarketListings(listings, "all", "opus").map((item) => item.id), ["anthropic"]);
   assert.deepEqual(filterMarketListings(listings, "all", "", ["other@example.com"]).map((item) => item.id), ["anthropic"]);

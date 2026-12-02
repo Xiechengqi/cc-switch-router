@@ -55,7 +55,7 @@ export function MarketListingFilters({
   onSortChange?: (sort: MarketCatalogSort) => void;
 }) {
   const { t, locale } = useLocaleText();
-  const familyTabs = listingFamilyTabs(listings);
+  const familyTabs = listingFamilyTabs(listings, idleOnly);
   const showMine = !!onMineChange;
   const showIdleOnly = !!onIdleOnlyChange;
   const showSort = !!onSortChange && !!sort;
@@ -115,7 +115,7 @@ export function MarketListingFilters({
         ) : null}
         {familyTabs.map((item) => {
           const selectedFamily = !mine && family === item.value;
-          const label = t("shareMarket.catalog.familyIdleHint", { family: providerCategoryLabel(item.value, locale), count: item.idle });
+          const label = t(idleOnly ? "shareMarket.catalog.familyRentableHint" : "shareMarket.catalog.familyCountHint", { family: providerCategoryLabel(item.value, locale), count: item.count });
           return (
             <button
               key={item.value}
@@ -136,7 +136,7 @@ export function MarketListingFilters({
               }}
             >
               <ShareProviderLogo provider={{ providerIdentity: providerCategoryIdentity(item.value, locale) }} size={16} />
-              <span className={cn("tabular-nums", selectedFamily ? "text-sky-600" : "text-slate-400")}>{item.idle}</span>
+              <span className={cn("tabular-nums", selectedFamily ? "text-sky-600" : "text-slate-400")}>{item.count}</span>
             </button>
           );
         })}
