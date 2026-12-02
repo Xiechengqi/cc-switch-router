@@ -19,15 +19,6 @@ fn fixture(minor: i64) -> (Connection, AuthSession, AuthSession) {
     let c = crate::test_support::database().unwrap();
     let seller = actor(&c, "issuer");
     let buyer = actor(&c, "buyer");
-    // Issuing, trading and exporting stay off until the finance Owner opens them.
-    let p = policy(&c).unwrap();
-    assert!(!p.issuing && !p.trading && !p.exporting);
-    assert!(cards::issue(&c, &seller, 100, 1, AT).is_err());
-    c.execute(
-        "UPDATE market_voucher_policy SET issuing=1,trading=1,exporting=1",
-        [],
-    )
-    .unwrap();
     crate::market_wallet::credit_verified_topup_tx(
         &c,
         &seller.user_id,
@@ -548,7 +539,8 @@ fn public_listings_show_terms_but_never_payment_details() {
     assert!(own["items"].as_array().unwrap().is_empty());
     assert!(read::public_listings(&c, None, &query(json!({"face":200})), AT).is_err());
 
-    c.execute("UPDATE market_voucher_policy SET trading=0", [])
+    // Pausing wallet transfers is the voucher market's emergency stop.
+    c.execute("UPDATE market_wallet_policy SET transfers_paused=1", [])
         .unwrap();
     let closed = read::public_listings(&c, None, &query(json!({})), AT).unwrap();
     assert_eq!(closed["trading"], json!(false));

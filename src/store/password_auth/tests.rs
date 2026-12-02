@@ -686,7 +686,7 @@ async fn security_notices_are_frozen_leased_bounded_english_and_logged_once() {
     assert!(!first.envelope.text.contains("new-password"));
     assert!(!first.envelope.html.contains("new-password"));
     assert!(!first.envelope.html.contains("<new-password>"));
-    // Set through the host operator's CLI: no wallet confirmation wait.
+    // No password, however it was set, waits before confirming payments.
     assert!(
         !first
             .envelope

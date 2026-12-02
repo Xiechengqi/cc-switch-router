@@ -81,21 +81,7 @@ function VoucherSettings({ actor, owner }: { actor: string; owner: boolean }) {
   const changed =
     !!current &&
     !!draft &&
-    (minor !== current.outstandingMinor ||
-      windowMinutes !== current.paymentMinutes ||
-      (["issuing", "trading", "exporting"] as const).some((k) => draft[k] !== current[k]));
-  const toggle = (key: "issuing" | "trading" | "exporting", en: string, zh: string) =>
-    draft && (
-      <label className="flex items-center gap-2">
-        <input
-          type="checkbox"
-          checked={draft[key]}
-          disabled={!owner || work.busy}
-          onChange={(e) => setDraft({ ...draft, [key]: e.target.checked })}
-        />
-        {t(en, zh)}
-      </label>
-    );
+    (minor !== current.outstandingMinor || windowMinutes !== current.paymentMinutes);
   return (
     <div className="grid min-w-0 gap-5">
       <section className={panel}>
@@ -118,22 +104,11 @@ function VoucherSettings({ actor, owner }: { actor: string; owner: boolean }) {
                 void work.run({
                   action: "policy",
                   version: draft.version,
-                  issuing: draft.issuing,
-                  trading: draft.trading,
-                  exporting: draft.exporting,
                   outstandingMinor: minor,
                   paymentMinutes: windowMinutes,
                 });
             }}
           >
-            <fieldset disabled={!owner || work.busy} className="flex flex-wrap gap-4">
-              <legend className="mb-2 text-sm text-muted-foreground">
-                {t("Accept new operations", "开放新业务")}
-              </legend>
-              {toggle("issuing", "Issue cards", "发行卡密")}
-              {toggle("trading", "Marketplace sales", "站内挂售交易")}
-              {toggle("exporting", "Export codes", "导出通用卡密")}
-            </fieldset>
             <div className="grid gap-3 sm:grid-cols-2">
               <label>
                 {t("Unredeemed face value per issuer (USD)", "每人未兑发卡面额上限（USD）")}

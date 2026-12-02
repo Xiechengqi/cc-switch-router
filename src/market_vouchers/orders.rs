@@ -34,9 +34,6 @@ impl Terms {
 }
 fn seller_open(c: &Connection, user: &str, time: &str) -> Result<Policy, AppError> {
     let policy = policy(c)?;
-    if !policy.trading {
-        return Err(conflict("New voucher trades are paused"));
-    }
     verified(c, user)?;
     transferable(c)?;
     safe(c, user)?;

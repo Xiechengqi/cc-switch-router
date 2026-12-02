@@ -7,7 +7,7 @@
  */
 
 import * as React from "react";
-import { KeyRound, Loader2, Plus, RefreshCw, SlidersHorizontal } from "lucide-react";
+import { ChevronRight, KeyRound, Loader2, RefreshCw, SlidersHorizontal } from "lucide-react";
 import { Alert, Button, Modal } from "@heroui/react";
 import { InfoHint } from "@/components/common/info-hint";
 import { ConfirmAlertDialog } from "@/components/common/confirm-alert-dialog";
@@ -21,6 +21,7 @@ import { paymentTokenLabel } from "@/lib/market-payment-tokens";
 import { ownerDateText, ownerErrorText } from "@/components/settings/market-finance-shared";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import { ApiError } from "@/lib/api";
+import { cn } from "@/lib/utils";
 import {
   createMarketPaymentChannel,
   getMarketPaymentChannels,
@@ -44,7 +45,9 @@ type FormState = {
   emergencyRevokePrevious: boolean;
 };
 
-type DialogState = { kind: "create" | "details" | "api" | "webhook" | "archive"; channel?: MarketPaymentChannel };
+type FormKind = "create" | "details" | "api" | "webhook" | "archive";
+/** Create lives inline in the card; every other change is a dialog on one channel. */
+type DialogState = { kind: Exclude<FormKind, "create">; channel: MarketPaymentChannel };
 
 const EMPTY_FORM: FormState = {
   displayName: "DujiaoPay",
@@ -60,6 +63,14 @@ function message(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
 
+function formValid(kind: FormKind, form: FormState, channel?: MarketPaymentChannel) {
+  if (kind === "archive") return true;
+  return (kind !== "create" && kind !== "details" || (!!form.displayName.trim() && Number.isSafeInteger(Number(form.sortOrder))))
+    && (kind !== "create" && kind !== "api" || (!!form.apiKeyId.trim() && form.apiSecret.length >= 16))
+    && (kind !== "create" && kind !== "webhook" || form.webhookMode === "poll_only" || form.webhookSecret.length >= 16)
+    && !(kind === "webhook" && channel?.webhookMode === "poll_only" && form.webhookMode === "poll_only");
+}
+
 export function MarketPaymentChannelsPanel({ canEdit, active, source }: { canEdit: boolean; active: boolean; source: ReturnType<typeof useFinanceReadiness> }) {
   const { locale, t } = useLocaleText();
   const webhookUrl = source.readiness?.webhookUrl;
@@ -70,6 +81,10 @@ export function MarketPaymentChannelsPanel({ canEdit, active, source }: { canEdi
   const loadVersion = React.useRef(0);
   const [form, setForm] = React.useState<FormState>(EMPTY_FORM);
   const [dialog, setDialog] = React.useState<DialogState | null>(null);
+  const [draft, setDraft] = React.useState<FormState>(EMPTY_FORM);
+  const [open, setOpen] = React.useState(true);
+  const headingId = React.useId();
+  const bodyId = React.useId();
   const [showArchived, setShowArchived] = React.useState(false);
   const [manageChannelId, setManageChannelId] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState("");
@@ -94,7 +109,7 @@ export function MarketPaymentChannelsPanel({ canEdit, active, source }: { canEdi
   }, [active, reloadChannels]);
 
   React.useEffect(() => {
-    if (!active) { setDialog(null); setForm(EMPTY_FORM); setSettingsChannel(null); setRewrapOpen(false); }
+    if (!active) { setDialog(null); setForm(EMPTY_FORM); setDraft(EMPTY_FORM); setSettingsChannel(null); setRewrapOpen(false); }
   }, [active]);
 
   const perform = async (name: string, action: () => Promise<unknown>) => {
@@ -135,14 +150,14 @@ export function MarketPaymentChannelsPanel({ canEdit, active, source }: { canEdi
     setNotice(t("settings.marketFinance.rewrap.done", { count: result.rewrapped, version: result.keyVersion }));
   }).finally(() => setRewrapOpen(false));
 
-  const openDialog = (kind: DialogState["kind"], channel?: MarketPaymentChannel) => {
+  const openDialog = (kind: DialogState["kind"], channel: MarketPaymentChannel) => {
     setError("");
     setDialog({ kind, channel });
     setForm({
       ...EMPTY_FORM,
-      displayName: channel?.displayName ?? "DujiaoPay",
-      sortOrder: String(channel?.sortOrder ?? channels.length),
-      webhookMode: kind === "webhook" ? "signed" : channel?.webhookMode ?? "signed",
+      displayName: channel.displayName,
+      sortOrder: String(channel.sortOrder),
+      webhookMode: kind === "webhook" ? "signed" : channel.webhookMode ?? "signed",
     });
   };
 
@@ -157,56 +172,84 @@ export function MarketPaymentChannelsPanel({ canEdit, active, source }: { canEdi
     if (!dialog) return;
     const channel = dialog.channel;
     await perform(dialog.kind, async () => {
-      if (dialog.kind === "create") {
-        await createMarketPaymentChannel({
-          displayName: form.displayName.trim(), sortOrder: Number(form.sortOrder),
-          apiKeyId: form.apiKeyId.trim(), apiSecret: form.apiSecret,
-          webhookSecret: form.webhookMode === "signed" ? form.webhookSecret : undefined,
-          webhookMode: form.webhookMode, allowedMethods: [],
-        });
-      } else if (channel && dialog.kind === "details") {
+      if (dialog.kind === "details") {
         await updateMarketPaymentChannelDetails(channel.id, {
           displayName: form.displayName.trim(), sortOrder: Number(form.sortOrder), expectedVersion: channel.version,
         });
-      } else if (channel && dialog.kind === "api") {
+      } else if (dialog.kind === "api") {
         await rotateMarketPaymentChannelApi(channel.id, {
           apiKeyId: form.apiKeyId.trim(), apiSecret: form.apiSecret, expectedVersion: channel.version,
         });
-      } else if (channel && dialog.kind === "webhook") {
+      } else if (dialog.kind === "webhook") {
         await rotateMarketPaymentChannelWebhook(channel.id, {
           webhookMode: form.webhookMode,
           webhookSecret: form.webhookMode === "signed" ? form.webhookSecret : undefined,
           emergencyRevokePrevious: form.emergencyRevokePrevious,
           expectedVersion: channel.version,
         });
-      } else if (channel && dialog.kind === "archive") {
+      } else {
         await setMarketPaymentChannelArchived(channel.id, !channel.archivedAt, channel.version);
       }
       closeDialog();
     });
   };
 
+  const submitCreate = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    await perform("create", async () => {
+      await createMarketPaymentChannel({
+        displayName: draft.displayName.trim(), sortOrder: channels.length,
+        apiKeyId: draft.apiKeyId.trim(), apiSecret: draft.apiSecret,
+        webhookSecret: draft.webhookMode === "signed" ? draft.webhookSecret : undefined,
+        webhookMode: draft.webhookMode, allowedMethods: [],
+      });
+      setDraft(EMPTY_FORM);
+    });
+  };
+
   const activeChannels = channels.filter((channel) => !channel.archivedAt);
   const archivedChannels = channels.filter((channel) => !!channel.archivedAt);
-  const dialogValid = !!dialog && (dialog.kind === "archive" || (
-    (dialog.kind !== "create" && dialog.kind !== "details" || (!!form.displayName.trim() && Number.isSafeInteger(Number(form.sortOrder))))
-    && (dialog.kind !== "create" && dialog.kind !== "api" || (!!form.apiKeyId.trim() && form.apiSecret.length >= 16))
-    && (dialog.kind !== "create" && dialog.kind !== "webhook" || form.webhookMode === "poll_only" || form.webhookSecret.length >= 16)
-    && !(dialog.kind === "webhook" && dialog.channel?.webhookMode === "poll_only" && form.webhookMode === "poll_only")
-  ));
+  const dialogValid = !!dialog && formValid(dialog.kind, form, dialog.channel);
+  const lead = activeChannels[0];
+  const leadRollout = lead ? lead.rolloutState ?? (lead.enabled ? "live" : "off") : null;
+  // Only one channel can take orders per method, so the add form only appears while nothing is active.
+  const showCreate = canEdit && loaded && !activeChannels.length;
 
   return (
-    <section className="grid min-w-0 gap-4" aria-label={t("settings.section.payment_channels")}>
-      <header className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-semibold">{t("settings.marketFinance.channels")}</h3>
-        <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant="ghost" isDisabled={!!busy} onPress={() => { void Promise.all([reloadChannels(), source.refresh()]).catch(cause => setError(message(cause))); }}><RefreshCw className="size-4" />{t("settings.marketFinance.refresh")}</Button>
-          {canEdit && <Button size="sm" isDisabled={!!busy} onPress={() => openDialog("create")}><Plus className="size-4" />{t("settings.marketFinance.addChannel")}</Button>}
-        </div>
+    <section className="min-w-0 rounded-lg border border-border" aria-labelledby={headingId}>
+      <header className="flex min-w-0 flex-wrap items-center gap-2 px-4 py-2 sm:px-5">
+        <h3 id={headingId} className="min-w-0">
+          <button type="button" aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen(value => !value)}
+            className="-ml-1 flex h-9 min-w-0 items-center gap-2 rounded-md px-1 text-left font-semibold transition-colors hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+            <ChevronRight className={cn("size-4 shrink-0 text-slate-400 transition-transform duration-200", open && "rotate-90")} aria-hidden="true" />
+            <span className="truncate">{t("settings.marketFinance.channels")}</span>
+          </button>
+        </h3>
+        {loaded ? leadRollout
+          ? <WalletBadge tone={leadRollout === "live" ? "success" : leadRollout === "canary" ? "accent" : "neutral"} pulse={leadRollout === "canary"}>{t(`settings.marketFinance.channel.rollout.${leadRollout}`)}</WalletBadge>
+          : <span className="text-xs text-slate-500">{t("settings.marketFinance.channelsNotSet")}</span> : null}
+        <Button size="sm" variant="ghost" className="ml-auto h-9" isDisabled={!!busy} onPress={() => { void Promise.all([reloadChannels(), source.refresh()]).catch(cause => setError(message(cause))); }}><RefreshCw className="size-4" />{t("settings.marketFinance.refresh")}</Button>
       </header>
-      {!loaded && !error && <p role="status">{t("common.loading")}</p>}
+      <div id={bodyId} hidden={!open} className="grid min-w-0 gap-4 border-t border-border px-4 py-4 sm:px-5">
+      {!loaded && !error && <p role="status" className="text-sm text-slate-500">{t("common.loading")}</p>}
       {error && !dialog && !settingsChannel && <Alert status="danger" role="alert">{error}</Alert>}
       {notice && <Alert status="success" role="status">{notice}</Alert>}
+      {showCreate ? (
+        <form className="grid min-w-0 gap-3" onSubmit={(event) => void submitCreate(event)} aria-label={t("settings.marketFinance.addChannel")}>
+          <p className="text-sm text-slate-600">{t(channels.length ? "settings.marketFinance.allArchivedCreate" : "settings.marketFinance.createIntro")}</p>
+          {webhookUrl && <div className="grid gap-1">
+            <CopyableCodeField label={t("settings.marketFinance.webhookUrl")} value={webhookUrl} copyLabel={t("clientMarket.copy")} copiedLabel={t("clientMarket.copied")} />
+            <p className="text-xs text-slate-500">{t("settings.marketFinance.webhookUrlNote")}</p>
+          </div>}
+          <ChannelFields kind="create" form={draft} setForm={setDraft} />
+          <div>
+            <Button type="submit" size="sm" variant="primary" className="h-9" isDisabled={!!busy || !formValid("create", draft)}>
+              {busy === "create" ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : null}
+              {t("settings.marketFinance.addChannel")}
+            </Button>
+          </div>
+        </form>
+      ) : null}
       <div className="grid min-w-0 gap-3">
         {activeChannels.length ? (
           <ul className="grid gap-3">
@@ -260,7 +303,7 @@ export function MarketPaymentChannelsPanel({ canEdit, active, source }: { canEdi
               </li>
             ))}
           </ul>
-        ) : loaded ? <p className="text-sm text-muted-foreground">{t(channels.length ? "settings.marketFinance.allArchived" : "settings.marketFinance.noChannels")}</p> : null}
+        ) : loaded && !canEdit ? <p className="rounded-md border border-dashed border-slate-200 px-4 py-10 text-center text-sm text-slate-500">{t(channels.length ? "settings.marketFinance.allArchived" : "settings.marketFinance.noChannels")}</p> : null}
         {archivedChannels.length ? (
           <div className="grid gap-2">
             <Button size="sm" variant="ghost" className="justify-self-start" onPress={() => setShowArchived((value) => !value)}>
@@ -281,8 +324,9 @@ export function MarketPaymentChannelsPanel({ canEdit, active, source }: { canEdi
         <p className="my-3 text-xs text-muted-foreground">{t("settings.marketPaymentChannels.singleMethod")}</p>
         {source.error && <p role="alert" className="text-sm text-destructive">{source.error}</p>}
         {webhookUrl && <CopyableCodeField label={t("settings.marketFinance.webhookUrl")} value={webhookUrl} copyLabel={t("clientMarket.copy")} copiedLabel={t("clientMarket.copied")} />}
-        {canEdit && <Button className="mt-3" size="sm" variant="outline" isDisabled={!!busy} onPress={() => setRewrapOpen(true)}><KeyRound className="size-4" />{t("settings.marketFinance.rewrap.button")}</Button>}
+        {canEdit && <Button className="mt-3 h-9" size="sm" variant="outline" isDisabled={!!busy} onPress={() => setRewrapOpen(true)}><KeyRound className="size-4" />{t("settings.marketFinance.rewrap.button")}</Button>}
       </details>
+      </div>
 
       <Modal.Backdrop isOpen={!!dialog} onOpenChange={(open) => { if (!open && !busy) closeDialog(); }}>
         <Modal.Container placement="center">
@@ -291,24 +335,7 @@ export function MarketPaymentChannelsPanel({ canEdit, active, source }: { canEdi
             <Modal.Header><Modal.Heading>{dialog ? t(`settings.marketFinance.dialog.${dialog.kind}`) : ""}</Modal.Heading></Modal.Header>
             <form onSubmit={(event) => void submitDialog(event)}>
               <Modal.Body className="grid max-h-[65vh] gap-3 overflow-y-auto">
-                {dialog?.kind === "create" && webhookUrl && <CopyableCodeField label={t("settings.marketFinance.webhookUrl")} value={webhookUrl} copyLabel={t("clientMarket.copy")} copiedLabel={t("clientMarket.copied")} />}
-                {dialog?.kind === "create" || dialog?.kind === "details" ? <>
-                  <Field label={t("settings.marketFinance.displayName")} value={form.displayName} onChange={(value) => setForm((current) => ({ ...current, displayName: value }))} maxLength={80} required />
-                  {dialog.kind === "details" && <Field label={t("settings.marketFinance.sortOrder")} value={form.sortOrder} onChange={(value) => setForm((current) => ({ ...current, sortOrder: value }))} type="number" required />}
-                </> : null}
-                {dialog?.kind === "create" || dialog?.kind === "api" ? <>
-                  <Field label={t("settings.marketFinance.keyId")} value={form.apiKeyId} onChange={(value) => setForm((current) => ({ ...current, apiKeyId: value }))} maxLength={200} required />
-                  <Field label={t("settings.marketFinance.apiSecret")} value={form.apiSecret} onChange={(value) => setForm((current) => ({ ...current, apiSecret: value }))} type="password" minLength={16} maxLength={4096} required />
-                </> : null}
-                {dialog?.kind === "create" || dialog?.kind === "webhook" ? <>
-                  <div className="grid gap-1 text-sm font-medium"><span>{t("settings.marketFinance.webhookMode")}</span>
-                    <CompactSelect ariaLabel={t("settings.marketFinance.webhookMode")} className="w-full" triggerClassName="h-11" value={form.webhookMode} onChange={value => setForm((current) => ({ ...current, webhookMode: value as FormState["webhookMode"], webhookSecret: "" }))}
-                      options={[{ value: "signed", label: t("settings.marketFinance.webhookMode.signed") }, { value: "poll_only", label: t("settings.marketFinance.webhookMode.poll_only") }]} />
-                  </div>
-                  {form.webhookMode === "signed" ? <Field label={t("settings.marketFinance.webhookSecret")} value={form.webhookSecret} onChange={(value) => setForm((current) => ({ ...current, webhookSecret: value }))} type="password" minLength={16} maxLength={4096} required /> : null}
-                  <p className="text-xs text-muted-foreground">{t(form.webhookMode === "signed" ? "settings.marketFinance.signedNote" : "settings.marketFinance.pollOnlyNote")}</p>
-                  {dialog.kind === "webhook" && dialog.channel?.webhookMode === "signed" && form.webhookMode === "signed" ? <label className="flex items-start gap-2 text-xs"><input type="checkbox" checked={form.emergencyRevokePrevious} onChange={(event) => setForm((current) => ({ ...current, emergencyRevokePrevious: event.target.checked }))} />{t("settings.marketFinance.emergencyRevoke")}</label> : null}
-                </> : null}
+                {dialog && dialog.kind !== "archive" ? <ChannelFields kind={dialog.kind} form={form} setForm={setForm} channel={dialog.channel} /> : null}
                 {dialog?.kind === "api" ? <p className="text-xs text-muted-foreground">{t("settings.marketFinance.apiRotationNote")}</p> : null}
                 {dialog?.kind === "archive" ? <p className="text-sm text-muted-foreground">{t(dialog.channel?.archivedAt ? "settings.marketFinance.restoreNote" : "settings.marketFinance.archiveNote", { count: dialog.channel?.unresolvedTopups ?? 0 })}</p> : null}
                 {error ? <Alert status="danger" role="alert">{error}</Alert> : null}
@@ -352,6 +379,37 @@ export function MarketPaymentChannelsPanel({ canEdit, active, source }: { canEdi
   );
 }
 
+function ChannelFields({ kind, form, setForm, channel }: {
+  kind: Exclude<FormKind, "archive">;
+  form: FormState;
+  setForm: React.Dispatch<React.SetStateAction<FormState>>;
+  channel?: MarketPaymentChannel;
+}) {
+  const { t } = useLocaleText();
+  const set = (patch: Partial<FormState>) => setForm((current) => ({ ...current, ...patch }));
+  return (
+    <div className={cn("grid min-w-0 gap-3", kind === "create" && "sm:grid-cols-2")}>
+      {kind === "create" || kind === "details" ? <>
+        <Field label={t("settings.marketFinance.displayName")} value={form.displayName} onChange={(value) => set({ displayName: value })} maxLength={80} required />
+        {kind === "details" && <Field label={t("settings.marketFinance.sortOrder")} value={form.sortOrder} onChange={(value) => set({ sortOrder: value })} type="number" required />}
+      </> : null}
+      {kind === "create" || kind === "api" ? <>
+        <Field label={t("settings.marketFinance.keyId")} value={form.apiKeyId} onChange={(value) => set({ apiKeyId: value })} maxLength={200} required />
+        <Field label={t("settings.marketFinance.apiSecret")} value={form.apiSecret} onChange={(value) => set({ apiSecret: value })} type="password" minLength={16} maxLength={4096} required />
+      </> : null}
+      {kind === "create" || kind === "webhook" ? <>
+        <div className="grid min-w-0 gap-1 text-sm font-medium"><span>{t("settings.marketFinance.webhookMode")}</span>
+          <CompactSelect ariaLabel={t("settings.marketFinance.webhookMode")} className="w-full" triggerClassName="h-9" value={form.webhookMode} onChange={value => set({ webhookMode: value as FormState["webhookMode"], webhookSecret: "" })}
+            options={[{ value: "signed", label: t("settings.marketFinance.webhookMode.signed") }, { value: "poll_only", label: t("settings.marketFinance.webhookMode.poll_only") }]} />
+        </div>
+        {form.webhookMode === "signed" ? <Field label={t("settings.marketFinance.webhookSecret")} value={form.webhookSecret} onChange={(value) => set({ webhookSecret: value })} type="password" minLength={16} maxLength={4096} required /> : null}
+        <p className="text-xs text-muted-foreground sm:col-span-full">{t(form.webhookMode === "signed" ? "settings.marketFinance.signedNote" : "settings.marketFinance.pollOnlyNote")}</p>
+        {kind === "webhook" && channel?.webhookMode === "signed" && form.webhookMode === "signed" ? <label className="flex items-start gap-2 text-xs"><input type="checkbox" checked={form.emergencyRevokePrevious} onChange={(event) => set({ emergencyRevokePrevious: event.target.checked })} />{t("settings.marketFinance.emergencyRevoke")}</label> : null}
+      </> : null}
+    </div>
+  );
+}
+
 function Field({ label, value, onChange, type = "text", minLength, maxLength, required }: {
   label: string;
   value: string;
@@ -365,7 +423,7 @@ function Field({ label, value, onChange, type = "text", minLength, maxLength, re
     <label className="grid min-w-0 gap-1 text-sm font-medium">
       <span>{label}</span>
       <input
-        className="h-11 min-w-0 rounded-md border border-input bg-background px-3 text-sm outline-2 outline-transparent focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50"
+        className="h-9 min-w-0 rounded-md border border-input bg-background px-3 text-sm outline-2 outline-transparent focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50"
         value={value}
         onChange={(event) => onChange(event.target.value)}
         type={type}

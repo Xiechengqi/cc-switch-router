@@ -654,13 +654,6 @@ fn render_notice(
         "<p>New password:</p><pre style=\"white-space:pre-wrap;overflow-wrap:anywhere;padding:16px;background:#f1f5f9;border-radius:8px;\">{}</pre><p>Keep this email private. Save your password in a password manager, then delete this email.</p>",
         escape_html(value)
     )).unwrap_or_default());
-    // Only a password set from a web session waits before it can confirm
-    // immediate wallet payments; the host operator's CLI is trusted at once.
-    let wallet_wait = if source == "local_cli" {
-        ""
-    } else {
-        " For your safety, the new password cannot confirm immediate wallet payments for 24 hours."
-    };
     NoticeEnvelope {
         from: sender.into(),
         recipient: email.into(),
@@ -668,17 +661,16 @@ fn render_notice(
             "Login password changed",
             "Your account security settings changed.",
             &format!(
-                "<p>Your TokenSwitch login password was changed.</p>{}<p>Recorded: {}</p><p>Source: {}</p><p>All previous login sessions were revoked.{}</p><p>If this was not you, sign in with an email code and reset your password, or contact the Router operator.</p><p><a href=\"{}\">Open TokenSwitch</a></p>",
+                "<p>Your TokenSwitch login password was changed.</p>{}<p>Recorded: {}</p><p>Source: {}</p><p>All previous login sessions were revoked.</p><p>If this was not you, sign in with an email code and reset your password, or contact the Router operator.</p><p><a href=\"{}\">Open TokenSwitch</a></p>",
                 &*password_html,
                 escape_html(at),
                 escape_html(source),
-                wallet_wait,
                 escape_html(&template.dashboard_url)
             ),
         ),
         text: format!(
-            "Your TokenSwitch login password was changed.\n{}Recorded: {at}\nSource: {source}\nAll previous login sessions were revoked.{}\nIf this was not you, sign in with an email code and reset your password, or contact the Router operator.\n{}",
-            &*password_text, wallet_wait, template.dashboard_url
+            "Your TokenSwitch login password was changed.\n{}Recorded: {at}\nSource: {source}\nAll previous login sessions were revoked.\nIf this was not you, sign in with an email code and reset your password, or contact the Router operator.\n{}",
+            &*password_text, template.dashboard_url
         ),
         reply_to: template.reply_to.clone(),
     }

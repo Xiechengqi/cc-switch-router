@@ -53,7 +53,7 @@ export function WalletPendingActions({
       if (done) setNotice(done);
       await onChanged().catch(() => {});
     } catch (cause) {
-      setError(walletErrorText(cause, t, locale));
+      setError(walletErrorText(cause, t));
     } finally {
       setBusy("");
     }

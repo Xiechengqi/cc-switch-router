@@ -317,7 +317,7 @@ export function VoucherInventory({
         className={panel}
         onSubmit={(e) => {
           e.preventDefault();
-          if (valid && access.policy.issuing)
+          if (valid)
             void work.run(
               { action: "issue", faceMinor: face, quantity: q },
               (receipt) => {
@@ -369,16 +369,14 @@ export function VoucherInventory({
           <button
             type="submit"
             className={primary}
-            disabled={work.busy || !valid || !access.policy.issuing}
+            disabled={work.busy || !valid}
           >
             {t("Issue · debit", "制卡并扣除")}{" "}
             {Number.isFinite(cost) ? money(cost) : "—"}
           </button>
         </div>
         <p className="text-sm text-slate-500">
-          {access.policy.issuing
-            ? t("Available for issuance", "可制卡余额")
-            : t("Issuance paused", "新制卡已暂停")}{" "}
+          {t("Available for issuance", "可制卡余额")}{" "}
           · {money(Number(BigInt(access.mintableUnits) / 86400n))}
         </p>
         {BigInt(access.remainingIssueMinor) * 86400n <
@@ -522,7 +520,6 @@ export function VoucherInventory({
             disabled={
               !oneFace ||
               work.busy ||
-              !access.policy.trading ||
               !access.outflowsOpen
             }
             onClick={() => {
@@ -540,7 +537,6 @@ export function VoucherInventory({
               selected.length > 100 ||
               !!draft?.codes ||
               work.busy ||
-              !access.policy.exporting ||
               !access.outflowsOpen
             }
             onClick={() =>

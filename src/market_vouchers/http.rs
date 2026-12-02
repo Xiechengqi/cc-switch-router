@@ -181,7 +181,7 @@ async fn user_write(
         .ip
         .unwrap_or_else(|| peer.ip().to_string());
     commit(&s, &a, &h, &input, "user", |c, t| {
-        confirm(c, &a, input.risk(c, &a)?, t)?;
+        confirm(c, &a, input.risk(c, &a)?)?;
         match &input {
             Action::Issue {
                 face_minor,
@@ -246,10 +246,10 @@ async fn admin_write(
         }
     }
     commit(&s, &a, &h, &input, "admin", |conn, time| {
-        confirm(conn, &a, Risk::Immediate, time)?;
+        confirm(conn, &a, Risk::Immediate)?;
         match &input {
             AdminAction::Policy {
-                version, issuing, trading, exporting, outstanding_minor, payment_minutes,
+                version, outstanding_minor, payment_minutes,
             } => {
                 if !(100..=100_000_000).contains(outstanding_minor)
                     || !(5..=60).contains(payment_minutes)
@@ -258,10 +258,9 @@ async fn admin_write(
                 }
                 let count = conn.execute(
                     "UPDATE market_voucher_policy
-                     SET version=version+1, issuing=?2, trading=?3, exporting=?4,
-                         outstanding_minor=?5, payment_minutes=?6
+                     SET version=version+1, outstanding_minor=?2, payment_minutes=?3
                      WHERE id=1 AND version=?1",
-                    params![version, issuing, trading, exporting, outstanding_minor, payment_minutes],
+                    params![version, outstanding_minor, payment_minutes],
                 ).storage()?;
                 changed(count, 1)?;
                 record(conn, "policy", "wallet", "policy", Some(&a), &json!(input).to_string(), time)?;

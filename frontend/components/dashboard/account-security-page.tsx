@@ -11,11 +11,11 @@ import { getWalletSecurity, type WalletSecurity } from "@/lib/wallet-security-ap
 
 /** Account & security: how scripts and people sign in. */
 export function AccountSecurityPage() {
-  const { t, locale } = useLocaleText();
+  const { t } = useLocaleText();
   const { session, openPasswordSettings } = useAuth();
   const password = session?.password;
   const [wallet, setWallet] = React.useState<WalletSecurity | null>(null);
-  // Re-read after a password change: it restarts the confirmation wait.
+  // Re-read after a password change: it may set the first password.
   const passwordVersion = password?.version;
   React.useEffect(() => {
     let active = true;
@@ -24,8 +24,7 @@ export function AccountSecurityPage() {
   }, [passwordVersion]);
   const walletStatus = !wallet ? null
     : !wallet.hasPassword ? t("account.security.walletNoPassword")
-      : wallet.immediateUsableAt ? t("account.security.walletCooling", { time: new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(new Date(wallet.immediateUsableAt)) })
-        : t("account.security.walletReady");
+      : t("account.security.walletReady");
 
   // Preserve ordinary section anchors without a separate home-preference gate.
   React.useEffect(() => {

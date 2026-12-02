@@ -14,15 +14,9 @@ export function walletErrorCode(cause: unknown): string | undefined {
  * Localized text for a wallet failure. Known codes get plain-language copy;
  * anything else falls back to the server message.
  */
-export function walletErrorText(cause: unknown, t: Translate, locale?: string): string {
+export function walletErrorText(cause: unknown, t: Translate): string {
   const code = walletErrorCode(cause);
   const key = code ? `walletError.${code}` : "";
-  if (key && key in messages.en) {
-    const usableAt = cause instanceof ApiError && typeof cause.details?.usableAt === "string" ? cause.details.usableAt : null;
-    const time = usableAt && Number.isFinite(Date.parse(usableAt))
-      ? new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(new Date(usableAt))
-      : "";
-    return t(key as MessageKey, { time });
-  }
+  if (key && key in messages.en) return t(key as MessageKey);
   return cause instanceof Error ? cause.message : String(cause);
 }

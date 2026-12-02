@@ -42,7 +42,7 @@ export function WalletTransferPanel({
   initialRecipient?: string;
   initialAmount?: string;
 }) {
-  const { t, locale } = useLocaleText();
+  const { t } = useLocaleText();
   const [capacity, setCapacity] = React.useState<TransferCapacity | null>(null);
   const [recipient, setRecipient] = React.useState(initialRecipient);
   const [amount, setAmount] = React.useState(initialAmount);
@@ -121,7 +121,7 @@ export function WalletTransferPanel({
                 ? t("walletTransfer.paused")
                 : key === "WALLET_TRANSFER_QUOTE_EXPIRED"
                   ? t("walletTransfer.expired")
-                  : walletErrorText(cause, t, locale),
+                  : walletErrorText(cause, t),
     );
   };
   const run = async (name: string, action: () => Promise<void>) => {

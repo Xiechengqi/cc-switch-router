@@ -7,9 +7,6 @@ const ADMIN = "/v1/admin/market-finance/vouchers";
 export const voucherFaces = [100, 1000, 2000, 5000, 10000] as const;
 export type VoucherPolicy = {
   version: number;
-  issuing: boolean;
-  trading: boolean;
-  exporting: boolean;
   outstandingMinor: number;
   paymentMinutes: number;
 };
@@ -201,7 +198,7 @@ export async function voucherRead<T>(
     view === "policy" &&
     (!Number.isSafeInteger(data.remainingIssueMinor) ||
       !data.policy ||
-      typeof data.policy.trading !== "boolean" ||
+      !Number.isSafeInteger(data.policy.version) ||
       !/^\d+$/.test(data.mintableUnits))
   )
     throw new Error("Invalid voucher settings");

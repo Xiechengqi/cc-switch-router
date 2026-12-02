@@ -36,7 +36,7 @@ function reconcile(current: Form, latest: FinancialRiskPolicy): Form {
 }
 
 export function WalletRiskPolicySettings({ active }: { active: boolean }) {
-  const { t, locale } = useLocaleText();
+  const { t } = useLocaleText();
   const [{ policy, draft, conflicts }, setForm] = React.useState<Form>({ policy: null, draft: {}, conflicts: [] });
   const [error, setError] = React.useState("");
   const [saved, setSaved] = React.useState<"limits" | "circuit" | null>(null);
@@ -100,9 +100,9 @@ export function WalletRiskPolicySettings({ active }: { active: boolean }) {
           const latest = await getFinancialRiskPolicy();
           setForm(current => reconcile(current, latest));
           setError(t("settings.wallet.riskChanged"));
-        } catch (readError) { setError(walletErrorText(readError, t, locale)); }
+        } catch (readError) { setError(walletErrorText(readError, t)); }
       } else {
-        setError(walletErrorText(cause, t, locale));
+        setError(walletErrorText(cause, t));
       }
     } finally {
       lock.current = false;
@@ -110,7 +110,7 @@ export function WalletRiskPolicySettings({ active }: { active: boolean }) {
     }
   }
 
-  if (!policy) return <div role="status">{loadError != null ? <>{walletErrorText(loadError, t, locale)} <Button variant="ghost" onPress={() => setRetry(n => n + 1)}>{t("common.retry")}</Button></> : t("common.loading")}</div>;
+  if (!policy) return <div role="status">{loadError != null ? <>{walletErrorText(loadError, t)} <Button variant="ghost" onPress={() => setRetry(n => n + 1)}>{t("common.retry")}</Button></> : t("common.loading")}</div>;
   return (
     <div className="grid min-w-0 gap-5">
       <section className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border p-4">
@@ -120,7 +120,7 @@ export function WalletRiskPolicySettings({ active }: { active: boolean }) {
         <Button variant="outline" isDisabled={busy} onPress={() => setConfirmCircuit({ open: !policy.topupCircuitOpen, version: policy.version })}>{t(policy.topupCircuitOpen ? "settings.wallet.releaseCircuit" : "settings.wallet.tripCircuit")}</Button>
         </div>
         {saved === "circuit" && <p role="status" className="basis-full text-sm">{t("walletSecurity.saved")}</p>}
-        {loadError != null && <p role="alert" className="basis-full text-sm text-destructive">{walletErrorText(loadError, t, locale)}</p>}
+        {loadError != null && <p role="alert" className="basis-full text-sm text-destructive">{walletErrorText(loadError, t)}</p>}
       </section>
       <form aria-label={t("walletSecurity.riskTitle")} className="grid gap-4 rounded-lg border border-border p-4 sm:p-5" onSubmit={e => { e.preventDefault(); void submit(); }}>
         <div className="flex min-w-0 items-center gap-1">

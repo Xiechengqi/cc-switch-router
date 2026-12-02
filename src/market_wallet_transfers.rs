@@ -479,7 +479,7 @@ fn confirm_tx(
             authorization,
             crate::market_security::Risk::Immediate,
         )?;
-        crate::market_security::require_immediate_ready_tx(conn, sender, time)?;
+        crate::market_security::require_password_tx(conn, sender)?;
     } else if first {
         crate::market_security::require_confirmed_tx(
             conn,

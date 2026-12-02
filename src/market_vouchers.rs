@@ -169,9 +169,6 @@ enum Action {
 enum AdminAction {
     Policy {
         version: i64,
-        issuing: bool,
-        trading: bool,
-        exporting: bool,
         outstanding_minor: i64,
         payment_minutes: i64,
     },
@@ -201,18 +198,29 @@ enum AdminAction {
     },
 }
 
+/// Issuing, marketplace sales and exports are always open. The legacy
+/// `issuing`/`trading`/`exporting` columns are no longer read; the wallet
+/// transfer pause stops new trades and exports in an emergency.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Policy {
     version: i64,
-    issuing: bool,
-    trading: bool,
-    exporting: bool,
     outstanding_minor: i64,
     payment_minutes: i64,
 }
 fn policy(c: &Connection) -> Result<Policy, AppError> {
-    c.query_row("SELECT version,issuing,trading,exporting,outstanding_minor,payment_minutes FROM market_voucher_policy WHERE id=1",[],|r|Ok(Policy{version:r.get(0)?,issuing:r.get(1)?,trading:r.get(2)?,exporting:r.get(3)?,outstanding_minor:r.get(4)?,payment_minutes:r.get(5)?})).storage()
+    c.query_row(
+        "SELECT version,outstanding_minor,payment_minutes FROM market_voucher_policy WHERE id=1",
+        [],
+        |r| {
+            Ok(Policy {
+                version: r.get(0)?,
+                outstanding_minor: r.get(1)?,
+                payment_minutes: r.get(2)?,
+            })
+        },
+    )
+    .storage()
 }
 fn verified(c: &Connection, user: &str) -> Result<(), AppError> {
     let ok:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM users WHERE id=?1 AND status='active' AND email_verified_at IS NOT NULL)",params![user],|r|r.get(0)).storage()?;
@@ -312,10 +320,10 @@ pub(crate) fn request_risk_tx(
         .command
         .risk(c, actor)
 }
-fn confirm(c: &Connection, a: &AuthSession, risk: Risk, time: &str) -> Result<(), AppError> {
+fn confirm(c: &Connection, a: &AuthSession, risk: Risk) -> Result<(), AppError> {
     crate::market_security::require_confirmed_tx(c, a, risk)?;
     if risk == Risk::Immediate {
-        crate::market_security::require_immediate_ready_tx(c, &a.user_id, time)?;
+        crate::market_security::require_password_tx(c, &a.user_id)?;
     }
     Ok(())
 }

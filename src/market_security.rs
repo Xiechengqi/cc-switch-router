@@ -9,9 +9,7 @@
 //! - Transfers credit at once. The first transfer to a recipient asks for the
 //!   password.
 //! - Large irreversible operations (US$500+ transfers to anyone, US$500+
-//!   voucher deliveries and exports, Owner finance writes) ask for the password and are unavailable for
-//!   [`PASSWORD_COOLDOWN_HOURS`] after the password was set or changed from a
-//!   web session, because any live session may set a password.
+//!   voucher deliveries and exports, Owner finance writes) ask for the password.
 use crate::{
     ServerState,
     db::{Connection, OptionalExtension, TransactionBehavior, params},
@@ -41,9 +39,6 @@ use zeroize::Zeroizing;
 const PROOF_HEADER: &str = "x-router-verified-financial-proof";
 const REQUEST_TTL_SECONDS: i64 = 300;
 const CONFIRMATION_TTL_MINUTES: i64 = 5;
-/// Hours after a password is set or changed before it may confirm money that
-/// moves immediately.
-pub(crate) const PASSWORD_COOLDOWN_HOURS: i64 = 24;
 /// Transfers and voucher deliveries at or above this many US cents need confirmation.
 pub(crate) const LARGE_AMOUNT_MINOR: i64 = 50_000;
 
@@ -290,59 +285,14 @@ fn password_set_at_tx(conn: &Connection, user: &str) -> Result<Option<String>, A
     .optional()
     .map_err(db_error("read password credential age"))
 }
-/// The time the post-change cooldown counts from, or `None` when no cooldown
-/// applies. A password set by the host operator through the local CLI (root or
-/// the service user on the Router host) is trusted at once; only a password
-/// set from a web session, which any live session can do, must wait.
-fn cooldown_start_tx(
-    conn: &Connection,
-    user: &str,
-    set_at: &str,
-) -> Result<Option<String>, AppError> {
-    let source: Option<String> = conn
-        .query_row(
-            "SELECT source FROM auth_password_events WHERE user_id=?1
-             ORDER BY auth_version DESC LIMIT 1",
-            params![user],
-            |r| r.get(0),
-        )
-        .optional()
-        .map_err(db_error("read password change source"))?;
-    Ok((source.as_deref() != Some("local_cli")).then(|| set_at.to_string()))
-}
-/// The moment a freshly set password may confirm immediate money movement, if
-/// that moment is still in the future.
-fn cooldown_until(set_at: &str, time: &str) -> Option<String> {
-    let set_at = DateTime::parse_from_rfc3339(set_at)
-        .ok()?
-        .with_timezone(&Utc);
-    let now = DateTime::parse_from_rfc3339(time).ok()?.with_timezone(&Utc);
-    let until = set_at + Duration::hours(PASSWORD_COOLDOWN_HOURS);
-    (until > now).then(|| until.to_rfc3339())
-}
-fn require_password_ready_tx(
-    conn: &Connection,
-    user: &str,
-    risk: Risk,
-    time: &str,
-) -> Result<(), AppError> {
-    let Some(set_at) = password_set_at_tx(conn, user)? else {
+/// Confirming an operation needs a login password on the account. Changing the
+/// password revokes every session, so a confirmation never outlives it.
+pub(crate) fn require_password_tx(conn: &Connection, user: &str) -> Result<(), AppError> {
+    if password_set_at_tx(conn, user)?.is_none() {
         return Err(denied(
             "FINANCIAL_PASSWORD_REQUIRED",
             "Set a login password to confirm this operation",
         ));
-    };
-    if risk == Risk::Immediate {
-        if let Some(until) = cooldown_start_tx(conn, user, &set_at)?
-            .as_deref()
-            .and_then(|start| cooldown_until(start, time))
-        {
-            return Err(AppError::coded_forbidden(
-                "FINANCIAL_PASSWORD_COOLING",
-                "A newly set password can confirm this operation after the security wait",
-                json!({ "usableAt": until }),
-            ));
-        }
     }
     Ok(())
 }
@@ -381,16 +331,6 @@ pub(crate) fn require_confirmed_tx(
             "this operation needs a password confirmation; retry",
         ))
     }
-}
-
-/// Business-transaction check for money that moves immediately: a password
-/// exists and is older than the cooldown.
-pub(crate) fn require_immediate_ready_tx(
-    conn: &Connection,
-    user: &str,
-    time: &str,
-) -> Result<(), AppError> {
-    require_password_ready_tx(conn, user, Risk::Immediate, time)
 }
 fn confirmation_tx(
     conn: &Connection,
@@ -542,7 +482,7 @@ async fn authorize_request(state: &ServerState, req: Request) -> Result<Request,
             .get("x-router-stepup")
             .and_then(|v| v.to_str().ok());
         if risk != Risk::None {
-            require_password_ready_tx(&tx, &actor.user_id, risk, &time)?;
+            require_password_tx(&tx, &actor.user_id)?;
             let Some(stepup) = stepup else {
                 let challenge = confirmation_tx(&tx, &actor, &bound, risk, &time)?;
                 tx.commit()
@@ -607,24 +547,6 @@ pub(crate) fn validate_proof_tx(
         )
     })?;
     if let Some(stepup) = stepup {
-        // Immediate operations re-check the password age at commit time: the
-        // password may have been replaced after the confirmation was granted.
-        let risk: Option<String> = conn
-            .query_row(
-                "SELECT risk FROM market_password_confirmations WHERE id=?1 AND user_id=?2",
-                params![stepup, actor.user_id],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(db_error("read financial confirmation risk"))?;
-        if risk.as_deref() == Some("immediate")
-            && require_password_ready_tx(conn, &actor.user_id, Risk::Immediate, time).is_err()
-        {
-            return Err(denied(
-                "FINANCIAL_STEPUP_INVALID",
-                "financial confirmation already used or the password changed",
-            ));
-        }
         let updated = conn
             .execute(
                 "UPDATE market_password_confirmations SET used_proof_id=?1
@@ -694,23 +616,14 @@ async fn status(
         .await?
         .ok_or_else(|| AppError::Unauthorized("login required".into()))?;
     let conn = state.store.conn.lock().await;
-    let time = crate::market_wallet::now();
     let set_at = password_set_at_tx(&conn, &actor.user_id)?;
-    let immediate_usable_at = match set_at.as_deref() {
-        Some(at) => cooldown_start_tx(&conn, &actor.user_id, at)?
-            .as_deref()
-            .and_then(|start| cooldown_until(start, &time)),
-        None => None,
-    };
     Ok((
         no_store(),
         Json(json!({
             "hasPassword": set_at.is_some(),
             "passwordSetAt": set_at,
-            "immediateUsableAt": immediate_usable_at,
             "canManageRiskPolicy": crate::api::is_finance_owner(&state.config, &actor.email),
             "largeAmountMinor": LARGE_AMOUNT_MINOR,
-            "passwordCooldownHours": PASSWORD_COOLDOWN_HOURS,
         })),
     ))
 }
@@ -1046,28 +959,13 @@ mod tests {
     }
 
     #[test]
-    fn password_cooldown_blocks_only_immediate_operations() {
+    fn confirmation_needs_a_password_but_a_fresh_one_works_at_once() {
         let conn = crate::test_support::database().unwrap();
-        let a = crate::market_finance_auth::test_session(&conn, "cooldown");
-        let time = "2026-11-17T12:00:00+00:00";
-        let missing =
-            require_password_ready_tx(&conn, &a.user_id, Risk::Confirm, time).unwrap_err();
+        let a = crate::market_finance_auth::test_session(&conn, "fresh-password");
+        let missing = require_password_tx(&conn, &a.user_id).unwrap_err();
         assert_eq!(missing.code(), Some("FINANCIAL_PASSWORD_REQUIRED"));
         password(&conn, &a.user_id, "2026-11-17T00:00:00+00:00");
-        require_password_ready_tx(&conn, &a.user_id, Risk::Confirm, time).unwrap();
-        let cooling =
-            require_password_ready_tx(&conn, &a.user_id, Risk::Immediate, time).unwrap_err();
-        assert_eq!(cooling.code(), Some("FINANCIAL_PASSWORD_COOLING"));
-        require_password_ready_tx(
-            &conn,
-            &a.user_id,
-            Risk::Immediate,
-            "2026-11-18T00:00:00+00:00",
-        )
-        .unwrap();
-        // The host operator's local CLI is trusted immediately.
-        conn.execute("INSERT INTO auth_password_events(id,user_id,auth_version,source,actor,created_at) VALUES('cli-set',?1,(SELECT auth_version FROM users WHERE id=?1),'local_cli','uid:0',?2)", params![a.user_id, time]).unwrap();
-        require_password_ready_tx(&conn, &a.user_id, Risk::Immediate, time).unwrap();
+        require_password_tx(&conn, &a.user_id).unwrap();
     }
 
     #[test]

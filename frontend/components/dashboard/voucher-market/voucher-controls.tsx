@@ -67,8 +67,6 @@ export function useVText() {
 }
 const errorZh: Record<string, string> = {
   "Voucher record unavailable": "记录不可用。请核对卡密、归属及当前状态。",
-  "Voucher issuance is closed": "发卡已暂停。",
-  "Voucher exports are closed": "新导出已暂停。",
   "Wallet transfers are paused": "钱包已暂停转出，请稍后重试。",
   "Outstanding voucher inventory limit exceeded":
     "发行后的未兑面额将超过上限。",
@@ -83,7 +81,6 @@ const errorZh: Record<string, string> = {
     "订单已有新记录，请刷新后重新核对证据。",
   "Draft expired or its activation token is unavailable":
     "草稿已到期或启用凭据失效，请核对导出批次。",
-  "New voucher trades are paused": "市场已暂停新交易。",
 };
 const buyingErrors: Record<string, [string, string]> = {
   VOUCHER_ORDER_LIMIT: [
@@ -154,7 +151,7 @@ export function useVoucherActions(actor: string, admin = false) {
         else
           setError(
             (locale === "zh-CN" && errorZh[message]) ||
-              walletErrorText(e, translate, locale),
+              walletErrorText(e, translate),
           );
       }
     } finally {

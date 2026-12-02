@@ -62,10 +62,11 @@ pub(super) fn saved_receipt(
 }
 const CARD_FIELDS: &str = "'id',v.id,'batchId',v.batch_id,'faceMinor',v.face_minor,'state',v.state,'version',v.version,'frozen',v.frozen,'listingId',v.listing_id,'orderId',v.order_id,'exportId',v.export_id";
 const ORDER_FIELDS: &str = "'id',o.id,'faceMinor',o.face_minor,'quantity',o.quantity,'priceMinor',o.price_minor,'currency',o.currency,'method',o.method,'state',o.state,'deadline',o.deadline,'createdAt',o.created_at,'version',o.version,'lateState',o.late_state,'role',CASE WHEN o.buyer=?1 THEN 'buyer' WHEN o.seller=?1 THEN 'seller' ELSE 'handler' END";
-/// New orders need both the voucher market and wallet outflows open.
+/// New orders need wallet outflows open; pausing transfers is the voucher
+/// market's emergency stop.
 fn market_open(c: &Connection) -> Result<bool, AppError> {
     let w = crate::market_wallet_policy::policy_tx(c)?;
-    Ok(policy(c)?.trading && w.transfers_enabled && !w.transfers_paused)
+    Ok(w.transfers_enabled && !w.transfers_paused)
 }
 
 /// Active listings with stock. `own` lists the caller's own listings (stock or

@@ -13,7 +13,13 @@ type Translate = (key: MessageKey, values?: Record<string, string | number>) => 
 
 /** Localized message for an Owner action failure. */
 export function ownerErrorText(t: Translate, cause: unknown) {
-  if (cause instanceof ApiError && cause.status === 403) return t("settings.marketFinance.owner.ownerOnly");
+  // A coded 403 (password missing, device signature…) has its own cause; only
+  // the bare role check means this account is not the Router owner.
+  const walletKey = cause instanceof ApiError && cause.code ? `walletError.${cause.code}` : "";
+  if (walletKey && walletKey in messages.en) return t(walletKey as MessageKey);
+  if (cause instanceof ApiError && cause.status === 403 && !cause.code && /owner/i.test(cause.message)) {
+    return t("settings.marketFinance.owner.ownerOnly");
+  }
   if (cause instanceof ApiError && cause.status === 409 && /version|changed|stale/i.test(cause.message)) {
     return t("settings.marketFinance.owner.conflict");
   }

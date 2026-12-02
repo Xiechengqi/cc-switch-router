@@ -75,7 +75,6 @@ export const walletMessagesEn = {
 
   "walletError.FINANCIAL_PASSWORD_INVALID": "The password is incorrect. Try again.",
   "walletError.FINANCIAL_PASSWORD_REQUIRED": "Set a login password first. You will use it to confirm transfers.",
-  "walletError.FINANCIAL_PASSWORD_COOLING": "A newly set password can confirm payments of US$500 or more after {time}.",
   "walletError.FINANCIAL_STEPUP_INVALID": "The confirmation expired. Try again.",
   "walletError.FINANCIAL_CHALLENGE_EXPIRED": "The confirmation expired. Try again.",
   "walletError.FINANCIAL_CONFIRM_CANCELLED": "Cancelled.",
@@ -91,7 +90,6 @@ export const walletMessagesEn = {
   "account.security.walletTitle": "Payment confirmation",
   "account.security.walletReady": "Use your login password to confirm first transfers, large transfers, and sensitive voucher operations.",
   "account.security.walletNoPassword": "Set a login password to confirm transfers and sensitive voucher operations.",
-  "account.security.walletCooling": "Your new password can confirm payments of US$500 or more after {time}.",
 
   "marketNotifications.kind.wallet_transfer_pending": "Transfer scheduled",
   "marketNotifications.kind.wallet_transfer_cancelled": "Transfer withdrawn",
@@ -170,7 +168,6 @@ export const walletMessagesZh: Record<keyof typeof walletMessagesEn, string> = {
 
   "walletError.FINANCIAL_PASSWORD_INVALID": "密码不正确，请重试。",
   "walletError.FINANCIAL_PASSWORD_REQUIRED": "请先设置登录密码，转账时需要用它确认。",
-  "walletError.FINANCIAL_PASSWORD_COOLING": "新设置的密码需在 {time} 后才能确认 500 美元及以上的付款。",
   "walletError.FINANCIAL_STEPUP_INVALID": "确认已过期，请重试。",
   "walletError.FINANCIAL_CHALLENGE_EXPIRED": "确认已过期，请重试。",
   "walletError.FINANCIAL_CONFIRM_CANCELLED": "已取消。",
@@ -186,7 +183,6 @@ export const walletMessagesZh: Record<keyof typeof walletMessagesEn, string> = {
   "account.security.walletTitle": "资金确认",
   "account.security.walletReady": "首次转给某人、大额转账及卡密敏感操作需输入登录密码确认。",
   "account.security.walletNoPassword": "设置登录密码后，可确认转账及卡密敏感操作。",
-  "account.security.walletCooling": "新密码在 {time} 后可确认 500 美元及以上的付款。",
 
   "marketNotifications.kind.wallet_transfer_pending": "转账已提交，等待到账",
   "marketNotifications.kind.wallet_transfer_cancelled": "转账已撤回",

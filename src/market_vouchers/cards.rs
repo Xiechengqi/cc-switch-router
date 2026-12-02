@@ -25,9 +25,6 @@ pub(super) fn issue(
     time: &str,
 ) -> Result<Value, AppError> {
     let p = policy(c)?;
-    if !p.issuing {
-        return Err(conflict("Voucher issuance is closed"));
-    }
     if !FACES.contains(&face) || !(1..=MAX_BATCH as i64).contains(&quantity) {
         return Err(invalid("Invalid voucher denomination or quantity"));
     }
@@ -88,9 +85,6 @@ pub(super) fn prepare(
     time: &str,
 ) -> Result<Value, AppError> {
     selection(ids)?;
-    if !policy(c)?.exporting {
-        return Err(conflict("Voucher exports are closed"));
-    }
     safe(c, &a.user_id)?;
     let export = id();
     let expires_at = after(time, 15)?;
@@ -143,9 +137,6 @@ pub(super) fn activate(
     token: &str,
     time: &str,
 ) -> Result<Value, AppError> {
-    if !policy(c)?.exporting {
-        return Err(conflict("Voucher exports are closed"));
-    }
     let (count, minor): (usize, i64) = c
         .query_row(
             "SELECT quantity, total_minor FROM market_voucher_exports
