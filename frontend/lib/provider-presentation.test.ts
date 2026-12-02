@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createElement } from "react";
-import { providerCategory, providerCategoryLabel, providerLogo } from "./provider-presentation";
+import { providerCategory, providerCategoryIdentity, providerCategoryLabel, providerLogo } from "./provider-presentation";
 import { shareProviderLogoEntries, ShareProviderLogo } from "@/components/dashboard/share-provider-logo";
 import { listingFamilyTabs, listingMatchesFamily } from "@/components/dashboard/share-market/buyer-catalog-utils";
 import type { PublicProviderIdentity, ShareMarketListing, ShareView } from "./types";
@@ -58,4 +58,16 @@ test("rendering preserves inline colors, raster/color assets and safe fallbacks"
   assert.match(render({ ...identity, icon: "cursor" }), /style="width:16px;height:16px"/);
   assert.doesNotMatch(render({ ...identity, icon: "<svg onload=evil>" }), /onload=evil/);
   assert.equal(providerLogo({ ...identity, icon: "openai", iconColor: undefined })?.color, "#111827");
+});
+
+test("a provider tab shows its category's logo, and categories without one fall back to initials", () => {
+  assert.equal(providerLogo(providerCategoryIdentity("anthropic", "en"))?.key, "claude");
+  assert.equal(providerLogo(providerCategoryIdentity("openai", "zh-CN"))?.key, "openai");
+  assert.equal(providerCategoryIdentity("zhipu", "zh-CN").displayName, "智谱");
+  assert.equal(providerLogo(providerCategoryIdentity("unknown", "en")), null);
+  const markup = renderToStaticMarkup(createElement(ShareProviderLogo, { provider: { providerIdentity: providerCategoryIdentity("unknown", "en") } }));
+  assert.match(markup, /aria-label="Unknown provider"/);
+  const filters = readFileSync(new URL("../components/dashboard/share-market/market-listing-filters.tsx", import.meta.url), "utf8");
+  assert.match(filters, /<ShareProviderLogo provider=\{\{ providerIdentity: providerCategoryIdentity\(item\.value, locale\) \}\} size=\{16\} \/>/);
+  assert.doesNotMatch(filters, /<span>\{providerCategoryLabel\(item\.value, locale\)\}<\/span>/);
 });

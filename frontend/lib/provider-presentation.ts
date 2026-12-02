@@ -14,6 +14,18 @@ export function providerCategoryLabel(category: ShareProviderCategory, locale: A
   return locale === "zh-CN" ? labels.zh : labels.en;
 }
 
+/** A stand-in identity for a whole category, so its filter tab can show the category's logo. */
+export function providerCategoryIdentity(category: ShareProviderCategory, locale: AppLocale): PublicProviderIdentity {
+  const family = Object.values(catalog.families).find((item) => item.category === category);
+  return {
+    schemaVersion: 1,
+    category,
+    displayName: providerCategoryLabel(category, locale),
+    icon: family?.icon,
+    catalogVersion: catalog.catalogVersion,
+  };
+}
+
 export function providerLogo(identity?: PublicProviderIdentity) {
   if (!identity || identity.schemaVersion !== 1 || !identity.icon) return null;
   const key = identity.icon.trim().toLowerCase().replace(/[\s_]+/g, "-");

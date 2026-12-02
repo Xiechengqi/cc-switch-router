@@ -6,7 +6,8 @@ import { CompactSelect } from "@/components/common/compact-select";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import type { ShareMarketListing, ShareProviderCategory } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { providerCategoryLabel } from "@/lib/provider-presentation";
+import { providerCategoryIdentity, providerCategoryLabel } from "@/lib/provider-presentation";
+import { ShareProviderLogo } from "@/components/dashboard/share-provider-logo";
 import {
   MARKET_CATALOG_SORTS,
   listingFamilyTabs,
@@ -114,13 +115,15 @@ export function MarketListingFilters({
         ) : null}
         {familyTabs.map((item) => {
           const selectedFamily = !mine && family === item.value;
+          const label = t("shareMarket.catalog.familyIdleHint", { family: providerCategoryLabel(item.value, locale), count: item.idle });
           return (
             <button
               key={item.value}
               type="button"
               role="tab"
               aria-selected={selectedFamily}
-              title={t("shareMarket.catalog.familyIdleHint", { family: providerCategoryLabel(item.value, locale), count: item.idle })}
+              aria-label={label}
+              title={label}
               className={cn(
                 "inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
                 selectedFamily
@@ -132,7 +135,7 @@ export function MarketListingFilters({
                 onFamilyChange(selectedFamily ? "all" : item.value);
               }}
             >
-              <span>{providerCategoryLabel(item.value, locale)}</span>
+              <ShareProviderLogo provider={{ providerIdentity: providerCategoryIdentity(item.value, locale) }} size={16} />
               <span className={cn("tabular-nums", selectedFamily ? "text-sky-600" : "text-slate-400")}>{item.idle}</span>
             </button>
           );
