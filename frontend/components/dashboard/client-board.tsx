@@ -1,7 +1,7 @@
 "use client";
 
 import { Button, Card, Drawer, toast } from "@heroui/react";
-import { ChevronDown, Copy, ListFilter, MessageCircle, Plus, ScrollText, Search, X } from "lucide-react";
+import { ChevronDown, Copy, LayoutGrid, ListFilter, MessageCircle, Plus, ScrollText, Search, Server, X } from "lucide-react";
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -9,6 +9,18 @@ import { ShareConnectDialog } from "@/components/dashboard/share-connect-dialog"
 import { ClientOnlineHeatmap } from "@/components/dashboard/client-online-heatmap";
 import { ShareModelHealthHeatmap } from "@/components/dashboard/share-model-health-heatmap";
 import { ShareCard } from "@/components/dashboard/share-card";
+import { ShareProviderLogo } from "@/components/dashboard/share-provider-logo";
+import {
+  ALL_PROVIDERS,
+  BOARD_VIEWS,
+  boardProviderTabs,
+  boardViewFrom,
+  matchesProvider,
+  rentableFirst,
+  shareBoardState,
+  shareInStatusTab,
+  type BoardView,
+} from "@/components/dashboard/board-share-view";
 import { ClientShareRecoveryCards, useClientShareRecoveryCount } from "./client-share-market";
 import { ClientOpsMenu } from "@/components/dashboard/client-ops-menu";
 import { ClientProcessBadge } from "@/components/dashboard/client-process-ops";
@@ -40,7 +52,7 @@ import {
   sortClients,
 } from "@/components/dashboard/data-tables";
 import type { DashboardClient, ShareView } from "@/lib/types";
-import { formatDateTime, formatRelativeTime, preferredScrollBehavior } from "@/lib/utils";
+import { cn, formatDateTime, formatRelativeTime, preferredScrollBehavior } from "@/lib/utils";
 import { usePersistentState } from "@/lib/use-persistent-state";
 import { CompactSelect } from "@/components/common/compact-select";
 import { CompactRegionMultiSelect } from "@/components/common/compact-region-multi-select";
@@ -80,6 +92,29 @@ function sortShares(shares: ShareView[]) {
         { sensitivity: "base" },
       )
     );
+  });
+}
+
+/** The board's sort applied to a flat Share list; ties keep the incoming order. */
+function sortShareList(shares: ShareView[], sortOrder: string) {
+  const order = new Map(shares.map((share, index) => [share.shareId, index]));
+  const byOrder = (left: ShareView, right: ShareView) => (order.get(left.shareId) || 0) - (order.get(right.shareId) || 0);
+  return [...shares].sort((left, right) => {
+    if (sortOrder === "name") {
+      const leftName = left.subdomain || left.shareName || left.shareId;
+      const rightName = right.subdomain || right.shareName || right.shareId;
+      return leftName.localeCompare(rightName, undefined, { sensitivity: "base" });
+    }
+    if (sortOrder === "recent" || sortOrder === "running") {
+      return (Date.parse(right.createdAt) || 0) - (Date.parse(left.createdAt) || 0);
+    }
+    if (sortOrder === "tokens") {
+      return (right.tokensUsed || 0) - (left.tokensUsed || 0) || byOrder(left, right);
+    }
+    if (sortOrder === "issues") {
+      return Number(shareBoardState(left) === "online") - Number(shareBoardState(right) === "online") || byOrder(left, right);
+    }
+    return byOrder(left, right);
   });
 }
 
@@ -591,8 +626,11 @@ export function ClientBoard({
   const [logClientId, setLogClientId] = React.useState("");
   const [filtersOpen, setFiltersOpen] = React.useState(false);
   const [installOpen, setInstallOpen] = React.useState(false);
-  const [rentableSharesOnly, setRentableSharesOnly] = usePersistentState("tokenswitch_router_client_rentable_shares_v1", false);
-  const [rentableShareIds, setRentableShareIds] = React.useState<Set<string>>(new Set());
+  const [boardViewRaw, setBoardView] = usePersistentState<BoardView>("tokenswitch_router_board_view_v1", "client");
+  const boardView = boardViewFrom(boardViewRaw);
+  const [providerFilterRaw, setProviderFilter] = usePersistentState("tokenswitch_router_board_provider_v1", ALL_PROVIDERS);
+  // Shares with a free seat to rent; both views list them first.
+  const [rentableShareIds, setRentableShareIds] = React.useState<ReadonlySet<string>>(() => new Set());
   const filtersRef = React.useRef<HTMLDivElement>(null);
   const [query, setQuery] = React.useState("");
   const hasSearchTerm = query.trim().length > 0;
@@ -631,28 +669,35 @@ export function ClientBoard({
   }, []);
 
   React.useEffect(() => {
-    if (!rentableSharesOnly) return;
     const control = new AbortController();
-    void (async () => {
+    const load = async () => {
+      if (document.visibilityState === "hidden") return;
       try {
-        if (rentableSharesOnly) {
-          const catalog = await getShareMarketCatalog(control.signal);
-          setRentableShareIds(
-            new Set(
-              catalog.listings
-                .filter((listing) => listingIdleCount(listing) > 0)
-                .map((listing) => listing.shareId),
-            ),
-          );
-        }
+        // ETag-cached: a refresh with nothing new costs a 304.
+        const catalog = await getShareMarketCatalog(control.signal);
+        if (control.signal.aborted) return;
+        const ids = catalog.listings
+          .filter((listing) => listingIdleCount(listing) > 0)
+          .map((listing) => listing.shareId);
+        setRentableShareIds((current) =>
+          current.size === ids.length && ids.every((id) => current.has(id)) ? current : new Set(ids),
+        );
       } catch {
-        if (!control.signal.aborted) {
-          setRentableShareIds(new Set());
-        }
+        // Keep the last known order; seat-first sorting is only a convenience.
       }
-    })();
-    return () => control.abort();
-  }, [rentableSharesOnly]);
+    };
+    void load();
+    const timer = window.setInterval(() => void load(), 60_000);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void load();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      control.abort();
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, []);
 
   const sortedClients = React.useMemo(() => sortClients(clients), [clients]);
   const defaultExpandedClientId = sortedClients.reduce<DashboardClient | undefined>((best, client) => {
@@ -722,8 +767,8 @@ export function ClientBoard({
     state: clientOperationalSummary(client, sharesForClient(client)).state,
   })));
 
-  const clientRows = React.useMemo(() => {
-    if (statusFilter === "mine") return [];
+  const clientRowsBase = React.useMemo(() => {
+    if (statusFilter === "mine" || boardView !== "client") return [];
     const normalizedQuery = query.trim().toLocaleLowerCase();
     const stableOrder = new Map(sortedClients.map((client, index) => [client.installation.id, index]));
     const rows = sortedClients
@@ -750,9 +795,7 @@ export function ClientBoard({
           : allShares.filter((share) => shareMatchesQuery(share, normalizedQuery));
         return {
           client,
-          shares: rentableSharesOnly
-            ? matchedShares.filter((share) => rentableShareIds.has(share.shareId))
-            : matchedShares,
+          shares: matchedShares,
           allShares,
           state: clientOperationalSummary(client, allShares).state,
           clientMatch,
@@ -764,8 +807,6 @@ export function ClientBoard({
         if (normalizedQuery && row.shares.length === 0 && !row.clientMatch) return false;
         const region = row.client.installation.countryCode || row.client.installation.region || "";
         if (regionFilters.length > 0 && !regionFilters.includes(region)) return false;
-        if (rentableSharesOnly && !row.allShares.some((share) => rentableShareIds.has(share.shareId)))
-          return false;
         if (statusFilter !== "all" && row.state !== statusFilter) return false;
         if (issuesOnly && row.state === "online") return false;
         return true;
@@ -811,12 +852,11 @@ export function ClientBoard({
     });
     return rows;
   }, [
+    boardView,
     focus.target,
     issuesOnly,
     query,
     regionFilters,
-    rentableShareIds,
-    rentableSharesOnly,
     sharesForClient,
     sortOrder,
     sortedClients,
@@ -824,9 +864,13 @@ export function ClientBoard({
     statusFilter,
   ]);
 
+  // Status tabs count Clients in the Client view and Shares in the Share view.
   const clientSummary = React.useMemo(() => {
-    const states = sortedClients.map((client) => clientOperationalSummary(client, sharesForClient(client)).state);
+    const states = boardView === "share"
+      ? shares.map(shareBoardState)
+      : sortedClients.map((client) => clientOperationalSummary(client, sharesForClient(client)).state);
     return {
+      all: states.length,
       mine: mineShares.length + recoveryShareCount,
       online: states.filter((state) => state === "online").length,
       reconnecting: states.filter((state) => state === "reconnecting").length,
@@ -834,57 +878,94 @@ export function ClientBoard({
       offline: states.filter((state) => state === "offline").length,
       issues: states.filter((state) => state !== "online").length,
     };
-  }, [mineShares.length, recoveryShareCount, sharesForClient, sortedClients]);
+  }, [boardView, mineShares.length, recoveryShareCount, shares, sharesForClient, sortedClients]);
 
-  const visibleMineShares = React.useMemo(() => {
-    if (statusFilter !== "mine") return [];
-    const normalizedQuery = query.trim().toLocaleLowerCase();
-    const hostByShareId = new Map<string, DashboardClient>();
+  // The Client hosting each Share, for region filters and host-name search.
+  const hostByShareId = React.useMemo(() => {
+    const hosts = new Map<string, DashboardClient>();
     for (const client of sortedClients) {
       for (const shareId of client.shareIds || []) {
-        if (!hostByShareId.has(shareId)) hostByShareId.set(shareId, client);
+        if (!hosts.has(shareId)) hosts.set(shareId, client);
       }
     }
-    const filtered = mineShares.filter((share) => {
-      if (normalizedQuery && !shareMatchesQuery(share, normalizedQuery)) return false;
-      if (regionFilters.length > 0) {
-        const host = hostByShareId.get(share.shareId);
-        const region = host?.installation.countryCode || host?.installation.region || "";
-        if (!regionFilters.includes(region)) return false;
-      }
-      return true;
-    });
-    const order = new Map(mineShares.map((share, index) => [share.shareId, index]));
-    return [...filtered].sort((left, right) => {
-      if (sortOrder === "name") {
-        const leftName = left.subdomain || left.shareName || left.shareId;
-        const rightName = right.subdomain || right.shareName || right.shareId;
-        return leftName.localeCompare(rightName, undefined, { sensitivity: "base" });
-      }
-      if (sortOrder === "recent" || sortOrder === "running") {
-        return (Date.parse(right.createdAt) || 0) - (Date.parse(left.createdAt) || 0);
-      }
-      if (sortOrder === "tokens") {
-        return (right.tokensUsed || 0) - (left.tokensUsed || 0);
-      }
-      return (order.get(left.shareId) || 0) - (order.get(right.shareId) || 0);
-    });
-  }, [mineShares, query, regionFilters, sortOrder, sortedClients, statusFilter]);
+    return hosts;
+  }, [sortedClients]);
+  const shareInRegion = React.useCallback((share: ShareView) => {
+    if (!regionFilters.length) return true;
+    const host = hostByShareId.get(share.shareId);
+    return regionFilters.includes(host?.installation.countryCode || host?.installation.region || "");
+  }, [hostByShareId, regionFilters]);
 
-  const visibleOrphanShares = React.useMemo(() => {
-    if (statusFilter === "mine") return [];
+  // Every list below is first narrowed by status, search and region (the
+  // "base"); the provider tab then filters it and Shares with a free seat go first.
+  const mineSharesBase = React.useMemo(() => {
+    if (statusFilter !== "mine") return [];
+    const normalizedQuery = query.trim().toLocaleLowerCase();
+    return sortShareList(
+      mineShares.filter((share) => (!normalizedQuery || shareMatchesQuery(share, normalizedQuery)) && shareInRegion(share)),
+      sortOrder,
+    );
+  }, [mineShares, query, shareInRegion, sortOrder, statusFilter]);
+
+  // Share view: every Share, those of each Client in board order, then the unlinked ones.
+  const boardSharesBase = React.useMemo(() => {
+    if (statusFilter === "mine" || boardView !== "share") return [];
+    const normalizedQuery = query.trim().toLocaleLowerCase();
+    const all = [...sortedClients.flatMap((client) => sharesForClient(client)), ...orphanShares];
+    return sortShareList(
+      all.filter((share) => {
+        if (!shareInStatusTab(share, statusFilter)) return false;
+        if (issuesOnly && shareBoardState(share) === "online") return false;
+        if (!shareInRegion(share)) return false;
+        if (!normalizedQuery || shareMatchesQuery(share, normalizedQuery)) return true;
+        const host = hostByShareId.get(share.shareId);
+        return includesQuery([host?.clientTunnel?.subdomain, host?.installation.id], normalizedQuery);
+      }),
+      sortOrder,
+    );
+  }, [boardView, hostByShareId, issuesOnly, orphanShares, query, shareInRegion, sharesForClient, sortOrder, sortedClients, statusFilter]);
+
+  const orphanSharesBase = React.useMemo(() => {
+    if (statusFilter === "mine" || boardView !== "client") return [];
     const normalizedQuery = query.trim().toLocaleLowerCase();
     return orphanShares.filter((share) => {
       if (normalizedQuery && !shareMatchesQuery(share, normalizedQuery)) return false;
-      const shareState = shareOperationalSummary(share).state;
-      if (statusFilter === "online" && shareState !== "online") return false;
-      if (statusFilter === "reconnecting" && shareState !== "reconnecting") return false;
-      if (statusFilter === "degraded" && shareState !== "degraded") return false;
-      if (statusFilter === "offline" && shareState !== "offline") return false;
-      if (issuesOnly && shareState === "online") return false;
+      if (!shareInStatusTab(share, statusFilter)) return false;
+      if (issuesOnly && shareBoardState(share) === "online") return false;
       return true;
     });
-  }, [issuesOnly, orphanShares, query, statusFilter]);
+  }, [boardView, issuesOnly, orphanShares, query, statusFilter]);
+
+  // Provider tabs: one per provider the list can hold, counted over what the
+  // other filters leave. A remembered provider that is gone falls back to all.
+  const providerTabs = React.useMemo(() => {
+    const universe = statusFilter === "mine" ? mineShares : shares;
+    const scope = statusFilter === "mine"
+      ? mineSharesBase
+      : boardView === "share"
+        ? boardSharesBase
+        : [...clientRowsBase.flatMap((row) => row.shares), ...orphanSharesBase];
+    return boardProviderTabs(universe, scope);
+  }, [boardSharesBase, boardView, clientRowsBase, mineShares, mineSharesBase, orphanSharesBase, shares, statusFilter]);
+  const providerFilter = providerTabs.some((tab) => tab.key === providerFilterRaw) ? providerFilterRaw : ALL_PROVIDERS;
+  const providerScopeCount = providerTabs.reduce((total, tab) => total + tab.count, 0);
+  const providerFilterActive = providerFilter !== ALL_PROVIDERS;
+  const pickShares = React.useCallback(
+    (list: ShareView[]) => rentableFirst(list.filter((share) => matchesProvider(share, providerFilter)), rentableShareIds),
+    [providerFilter, rentableShareIds],
+  );
+
+  const visibleMineShares = React.useMemo(() => pickShares(mineSharesBase), [mineSharesBase, pickShares]);
+  const visibleBoardShares = React.useMemo(() => pickShares(boardSharesBase), [boardSharesBase, pickShares]);
+  const visibleOrphanShares = React.useMemo(() => pickShares(orphanSharesBase), [orphanSharesBase, pickShares]);
+  const clientRows = React.useMemo(
+    () => clientRowsBase
+      .map((row) => ({ ...row, shares: pickShares(row.shares) }))
+      // A provider tab keeps only the Clients that carry that provider.
+      .filter((row) => !providerFilterActive || row.shares.length > 0),
+    [clientRowsBase, pickShares, providerFilterActive],
+  );
+
   const openClient = React.useCallback((client: DashboardClient) => {
     setSelectedClientId(client.installation.id);
     focus.openDrawer("client", client.installation.id);
@@ -1017,10 +1098,10 @@ export function ClientBoard({
     return byShare;
   }, [modelRouting.routes]);
 
-  const activeFilterCount = regionFilters.length + Number(rentableSharesOnly);
+  const activeFilterCount = regionFilters.length;
   const clientTabs: Array<{ value: ClientListTab; label: string; count: number }> = [
     ...(hasViewerIdentity ? [{ value: "mine" as const, label: t("dashboard.mine"), count: clientSummary.mine }] : []),
-    { value: "all", label: t("dashboard.all"), count: sortedClients.length },
+    { value: "all", label: t("dashboard.all"), count: clientSummary.all },
     { value: "online", label: t("common.online"), count: clientSummary.online },
     { value: "reconnecting", label: t("dashboard.reconnecting"), count: clientSummary.reconnecting },
     { value: "degraded", label: t("dashboard.degraded"), count: clientSummary.degraded },
@@ -1028,11 +1109,51 @@ export function ClientBoard({
   ];
   const mineIsEmpty = statusFilter === "mine" && mineShares.length + recoveryShareCount === 0;
   const mineFilterEmpty = statusFilter === "mine" && !mineIsEmpty && visibleMineShares.length === 0;
+  const listsShares = statusFilter === "mine" || boardView === "share";
+  const selectBoardView = (view: BoardView) => {
+    setBoardView(view);
+    // "Mine" is always a Share list; picking a view means leaving it.
+    if (statusFilter === "mine") selectClientListTab("all");
+  };
+  const resetBoardFilters = () => {
+    setQuery("");
+    selectClientListTab("all");
+    clearRegionFilters();
+    setIssuesOnly(false);
+    setProviderFilter(ALL_PROVIDERS);
+  };
+  const providerTabClass = (on: boolean) => cn(
+    "inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-50",
+    on
+      ? "bg-sky-100 font-semibold text-sky-800"
+      : "bg-slate-100 font-medium text-slate-600 enabled:hover:bg-slate-200 enabled:hover:text-slate-900",
+  );
 
   return (
     <section className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4">
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-4">
         <div className="flex w-full min-w-0 flex-wrap items-center gap-3 sm:w-auto">
+          <div role="group" aria-label={t("dashboard.boardView")} className="inline-flex shrink-0 rounded-lg bg-slate-100 p-1 text-[11px]">
+            {BOARD_VIEWS.map((view) => {
+              const Icon = view === "client" ? Server : LayoutGrid;
+              const on = boardView === view;
+              return (
+                <button
+                  key={view}
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => selectBoardView(view)}
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary",
+                    on ? "bg-white font-medium text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  <Icon aria-hidden className="h-3.5 w-3.5" />
+                  {t(view === "client" ? "dashboard.boardView.client" : "dashboard.boardView.share")}
+                </button>
+              );
+            })}
+          </div>
           <div className="inline-flex max-w-full overflow-x-auto rounded-lg bg-slate-100 p-1 text-[11px]">
             {clientTabs.map(({ value, label, count }) => (
               <button
@@ -1064,8 +1185,8 @@ export function ClientBoard({
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground"
-              placeholder={t(statusFilter === "mine" ? "dashboard.searchShares" : "dashboard.searchClients")}
-              aria-label={t(statusFilter === "mine" ? "dashboard.searchShares" : "dashboard.searchClients")}
+              placeholder={t(listsShares ? "dashboard.searchShares" : "dashboard.searchClients")}
+              aria-label={t(listsShares ? "dashboard.searchShares" : "dashboard.searchClients")}
             />
             {query ? (
               <button
@@ -1132,23 +1253,11 @@ export function ClientBoard({
                       className="w-full"
                     />
                   </label>
-
-                  <label className="flex min-h-8 items-center gap-2 text-xs text-foreground">
-                    <input
-                      type="checkbox"
-                      checked={rentableSharesOnly}
-                      onChange={(event) => setRentableSharesOnly(event.target.checked)}
-                    />
-                    {t("dashboard.filterRentableShares")}
-                  </label>
                   {activeFilterCount ? (
                     <button
                       type="button"
                       className="justify-self-start text-xs font-medium text-primary hover:underline"
-                      onClick={() => {
-                        clearRegionFilters();
-                        setRentableSharesOnly(false);
-                      }}
+                      onClick={clearRegionFilters}
                     >
                       {t("dashboard.clearFilters")}
                     </button>
@@ -1159,6 +1268,43 @@ export function ClientBoard({
           </div>
         </div>
       </div>
+
+      {providerTabs.length ? (
+        <div
+          role="group"
+          aria-label={t("dashboard.providerFilter")}
+          className="-mt-1 flex min-w-0 items-center gap-1 overflow-x-auto"
+        >
+          <button
+            type="button"
+            aria-pressed={!providerFilterActive}
+            className={providerTabClass(!providerFilterActive)}
+            onClick={() => setProviderFilter(ALL_PROVIDERS)}
+          >
+            {t("dashboard.all")}
+            <span className={cn("tabular-nums", providerFilterActive ? "text-slate-400" : "text-sky-600")}>{providerScopeCount}</span>
+          </button>
+          {providerTabs.map((tab) => {
+            const on = providerFilter === tab.key;
+            const label = t("dashboard.providerTab", { provider: tab.label, count: tab.count });
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                aria-pressed={on}
+                aria-label={label}
+                title={label}
+                disabled={!on && tab.count === 0}
+                className={providerTabClass(on)}
+                onClick={() => setProviderFilter(on ? ALL_PROVIDERS : tab.key)}
+              >
+                <ShareProviderLogo provider={{ providerIdentity: tab.identity, providerName: tab.label }} size={16} />
+                <span className={cn("tabular-nums", on ? "text-sky-600" : "text-slate-400")}>{tab.count}</span>
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
 
       {statusFilter === "mine" ? (
         <ClientShareRecoveryCards knownShareIds={mineShares.map((share) => share.shareId)} />
@@ -1190,9 +1336,34 @@ export function ClientBoard({
                       if (mineIsEmpty) selectClientListTab("all");
                       clearRegionFilters();
                       setIssuesOnly(false);
+                      setProviderFilter(ALL_PROVIDERS);
                     }}
                   >
                     {mineIsEmpty ? t("dashboard.showAll") : t("dashboard.clearFilters")}
+                  </button>
+                ) : null}
+              </div>
+            </EmptyBlock>
+          )
+        ) : boardView === "share" ? (
+          visibleBoardShares.length ? (
+            <ShareScroller
+              shares={visibleBoardShares}
+              totalCount={shares.length}
+              onOpenShare={openShare}
+              onEditShare={openEditShare}
+              onConnectShare={openConnectShare}
+              routingShareById={routingShareById}
+              modelRoutesByShareId={modelRoutesByShareId}
+              onAddModelRoute={addModelRouteForShare}
+            />
+          ) : (
+            <EmptyBlock>
+              <div className="grid justify-items-center gap-2">
+                <span>{shares.length ? t("dashboard.noFilterResults") : t("dashboard.noShares")}</span>
+                {shares.length ? (
+                  <button type="button" className="text-xs font-medium text-primary hover:underline" onClick={resetBoardFilters}>
+                    {t("dashboard.clearFilters")}
                   </button>
                 ) : null}
               </div>
@@ -1209,8 +1380,9 @@ export function ClientBoard({
               onOpenShare={openShare}
               onEditShare={openEditShare}
               onConnectShare={openConnectShare}
-              expanded={hasSearchTerm || expandedClientIdSet.has(client.installation.id)}
-              onToggleExpanded={hasSearchTerm ? undefined : () => toggleClientExpanded(client.installation.id)}
+              // A search or a provider tab is a request to see those Shares: open every card.
+              expanded={hasSearchTerm || providerFilterActive || expandedClientIdSet.has(client.installation.id)}
+              onToggleExpanded={hasSearchTerm || providerFilterActive ? undefined : () => toggleClientExpanded(client.installation.id)}
               onOpenSubdomainChange={
                 canChangeSubdomain(client)
                   ? () => setSubdomainChangeTargetId(client.installation.id)
@@ -1239,12 +1411,7 @@ export function ClientBoard({
                 <button
                   type="button"
                   className="text-xs font-medium text-primary hover:underline"
-                  onClick={() => {
-                    setQuery("");
-                    selectClientListTab("all");
-                    clearRegionFilters();
-                    setIssuesOnly(false);
-                  }}
+                  onClick={resetBoardFilters}
                 >
                   {t("dashboard.clearFilters")}
                 </button>
