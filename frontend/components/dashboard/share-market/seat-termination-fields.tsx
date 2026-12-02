@@ -4,6 +4,7 @@
  * rentals only; each rental keeps the terms it was quoted with.
  */
 import * as React from "react";
+import { InfoHint } from "@/components/common/info-hint";
 import { SegmentedControl } from "@/components/common/segmented-control";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import { getPublicShareTerminationPolicy } from "@/lib/share-termination";
@@ -43,7 +44,15 @@ export function SeatTerminationFields({
   const inputId = React.useId();
   return (
     <fieldset className="grid min-w-0 gap-2 rounded-xl border border-border px-3 py-3">
-      <legend className="px-1 text-xs font-medium text-foreground">{t("shareSeatTerms.title")}</legend>
+      <legend className="flex items-center gap-1 px-1 text-xs font-medium text-foreground">
+        {t("shareSeatTerms.title")}
+        <InfoHint>
+          <span className="grid gap-1.5">
+            <span>{forbidden ? t("shareSeatTerms.forbiddenHelp") : t("shareSeatTerms.rateHelp", { max: MAX_SEAT_TERMINATION_RATE_PERCENT })}</span>
+            <span>{t("shareSeatTerms.newRentalsOnly")}</span>
+          </span>
+        </InfoHint>
+      </legend>
       <SegmentedControl
         value={value.earlyTermination}
         onChange={(earlyTermination) => onChange({ ...value, earlyTermination })}
@@ -56,9 +65,7 @@ export function SeatTerminationFields({
           { id: "forbidden", label: t("shareSeatTerms.forbidden") },
         ]}
       />
-      {forbidden ? (
-        <p className="text-xs leading-5 text-muted-foreground">{t("shareSeatTerms.forbiddenHelp")}</p>
-      ) : (
+      {forbidden ? null : (
         <div className="grid gap-1">
           <label htmlFor={inputId} className="text-xs text-slate-500">{t("shareSeatTerms.rate")}</label>
           <span className="relative block sm:max-w-56">
@@ -76,10 +83,8 @@ export function SeatTerminationFields({
             />
             <span aria-hidden="true" className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-sm text-slate-400">%</span>
           </span>
-          <p className="text-xs leading-5 text-muted-foreground">{t("shareSeatTerms.rateHelp", { max: MAX_SEAT_TERMINATION_RATE_PERCENT })}</p>
         </div>
       )}
-      <p className="text-[11px] leading-5 text-muted-foreground">{t("shareSeatTerms.newRentalsOnly")}</p>
     </fieldset>
   );
 }

@@ -3,6 +3,7 @@
 import { Loader2, RotateCcw } from "lucide-react";
 import { Alert, Button, Card, Checkbox, Chip, Input } from "@heroui/react";
 import * as React from "react";
+import { InfoHint } from "@/components/common/info-hint";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import { getMapDisplay } from "@/lib/api";
 import { DEFAULT_MAP_DISPLAY } from "@/lib/map-display-settings";
@@ -70,10 +71,12 @@ export function MapDisplayPanel({
     <Card className="rounded-lg">
       <Card.Header>
         <div className="flex flex-wrap items-center gap-2">
-          <Card.Title>{t("settings.mapTitle")}</Card.Title>
+          <span className="inline-flex min-w-0 items-center gap-1">
+            <Card.Title>{t("settings.mapTitle")}</Card.Title>
+            <InfoHint>{t("settings.mapDescription")}</InfoHint>
+          </span>
           {dirty ? <Chip color="accent" size="sm" variant="soft">{t("common.changed")}</Chip> : null}
         </div>
-        <Card.Description>{t("settings.mapDescription")}</Card.Description>
       </Card.Header>
       <Card.Content className="grid gap-4">
         {error ? <Alert status="danger">{error}</Alert> : null}
@@ -102,10 +105,10 @@ export function MapDisplayPanel({
             />
 
             <div className="grid gap-4 rounded-lg border bg-background px-4 py-4">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="grid gap-1">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex min-w-0 items-center gap-1">
                   <span className="text-sm font-medium">{t("settings.mapViewportTitle")}</span>
-                  <span className="text-sm text-muted-foreground">{t("settings.mapViewportDescription")}</span>
+                  <InfoHint>{t("settings.mapViewportDescription")}</InfoHint>
                 </div>
                 {canEdit ? (
                   <Button
@@ -154,7 +157,7 @@ function BooleanCheckboxField({
   onChange: (value: boolean) => void;
 }) {
   return (
-    <div className="grid gap-2 rounded-lg border bg-background px-4 py-3">
+    <div className="flex items-center gap-1 rounded-lg border bg-background px-4 py-3">
       <Checkbox
         id={id}
         isSelected={value}
@@ -168,7 +171,7 @@ function BooleanCheckboxField({
           <span className="text-sm font-medium">{label}</span>
         </Checkbox.Content>
       </Checkbox>
-      <span className="text-sm text-muted-foreground">{description}</span>
+      <InfoHint>{description}</InfoHint>
     </div>
   );
 }

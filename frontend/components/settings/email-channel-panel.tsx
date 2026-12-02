@@ -4,6 +4,7 @@ import { Alert, Button, Chip } from "@heroui/react";
 import { Loader2, Mail, Send } from "lucide-react";
 import * as React from "react";
 import { useAuth } from "@/components/auth/auth-provider";
+import { InfoHint } from "@/components/common/info-hint";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import { ApiError, testUserNotificationChannel } from "@/lib/api";
 import { formatDateTime } from "@/lib/utils";
@@ -35,9 +36,9 @@ export function EmailChannelPanel({
 
   return (
     <section className="grid gap-4">
-      <div>
+      <div className="flex min-w-0 items-center gap-1">
         <h3 className="text-sm font-semibold">{t("settings.emailChannel.title")}</h3>
-        <p className="mt-1 text-sm text-muted-foreground">{t("settings.emailChannel.description")}</p>
+        <InfoHint>{t("settings.emailChannel.description")}</InfoHint>
       </div>
 
       {error ? <Alert status="danger" className="!text-slate-900">{error}</Alert> : null}

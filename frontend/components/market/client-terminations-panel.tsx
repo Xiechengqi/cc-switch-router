@@ -2,6 +2,7 @@
 import * as React from "react";
 import { Button } from "@heroui/react";
 import { useAuth } from "@/components/auth/auth-provider";
+import { InfoHint } from "@/components/common/info-hint";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import { getClientTerminations, terminationCanDispute, terminationCanDecide, terminationCanWithdraw, terminationCanRespond, terminationTimeoutDue, type ClientTermination, type ClientTerminationPage, type ClientTerminationAction } from "@/lib/client-termination";
 import { formatWalletUnits } from "@/lib/market-wallet-money";
@@ -77,8 +78,7 @@ export function ClientTerminationsPanel({ role }: { role: Role }) {
   const current = actor && page?.actor === actor && page.role === role ? page : null;
   if (!actor) return null;
   return <section className="grid min-w-0 gap-3 rounded-xl border border-border bg-card p-4" aria-label={t("clientTermination.title")}>
-    <header className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">{t("clientTermination.title")}</h3><Button size="sm" variant="ghost" className="min-h-11" onPress={() => void load()}>{t("common.reload")}</Button></header>
-    <p className="text-xs leading-5 text-muted-foreground">{t("clientTermination.help")}</p>
+    <header className="flex flex-wrap items-center justify-between gap-2"><div className="flex min-w-0 items-center gap-1"><h3 className="font-semibold">{t("clientTermination.title")}</h3><InfoHint>{t("clientTermination.help")}</InfoHint></div><Button size="sm" variant="ghost" className="min-h-11" onPress={() => void load()}>{t("common.reload")}</Button></header>
     {error && !selected ? <p role="alert" className="text-sm text-danger">{error}</p> : null}
     {current?.items.length ? <div className="grid max-h-96 gap-3 overflow-y-auto overscroll-contain" role="region" aria-label={t("clientTermination.title")} tabIndex={0}>
       {current.items.map(item => <ClientTerminationRecord key={item.id} item={item} role={role} onOpen={open} />)}

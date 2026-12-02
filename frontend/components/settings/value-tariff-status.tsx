@@ -1,6 +1,7 @@
 "use client";
 import * as React from "react";
 import { Button } from "@heroui/react";
+import { InfoHint } from "@/components/common/info-hint";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import { authFetch } from "@/lib/auth";
 import { parseJson } from "@/lib/api";
@@ -81,8 +82,10 @@ export function ValueTariffStatus({unpriced, onShowUnpriced, refreshRevision = 0
   const time = health?.effectiveFromMs ? new Date(health.effectiveFromMs).toLocaleString(locale === "zh-CN" ? "zh-CN" : "en-US") : "";
   return <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 rounded-md border bg-background p-4">
     <div className="grid min-w-0 flex-1 basis-80 gap-1">
-      <h3 className="text-sm font-semibold">{t("dashboard.userLimit.value.tariff.title")}</h3>
-      <p className="text-sm text-muted-foreground">{t("dashboard.userLimit.value.tariff.body")}</p>
+      <div className="flex min-w-0 items-center gap-1">
+        <h3 className="text-sm font-semibold">{t("dashboard.userLimit.value.tariff.title")}</h3>
+        <InfoHint>{t("dashboard.userLimit.value.tariff.body")}</InfoHint>
+      </div>
       {state ? <p role="status" className="flex items-center gap-1.5 text-xs text-muted-foreground">
         <span aria-hidden="true" className={cn("h-1.5 w-1.5 shrink-0 rounded-full", state === "live" ? "bg-emerald-500" : "bg-warning")} />
         <span className="min-w-0">{t(`dashboard.userLimit.value.tariff.state.${state}`, {revision: revision ?? "", count: health?.delivery?.acknowledgedInstallations ?? 0,

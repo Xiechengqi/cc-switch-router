@@ -4,8 +4,10 @@
 // h-9 controls, slate-100 chips with a sky-100/sky-800 selected fill, plain
 // uppercase headings, no pills and no blue button fills.
 import { Button } from "@heroui/react";
-import { ArrowUpRight, ChevronDown, Copy } from "lucide-react";
+import { ArrowUpRight, ChevronDown, Copy, Layers } from "lucide-react";
 import * as React from "react";
+import { AgentLogo } from "@/components/common/agent-logo";
+import { InfoHint } from "@/components/common/info-hint";
 import { agentAccessSnippets, type AgentAccessNote, type AgentAccessSnippet } from "@/lib/agent-access";
 import type { MessageKey } from "@/lib/i18n";
 import {
@@ -74,6 +76,9 @@ export function ModelHubLayerTabs({ value, onChange, defaultCount, layers, recen
               .filter(Boolean).join(" · ")}
             className={chip(on)}
             onClick={() => onChange(layer)} onKeyDown={event => move(event, index)}>
+            {layer === DEFAULT_MODEL_ROUTING_LAYER
+              ? <Layers className={cn("size-3.5 shrink-0", on ? "text-sky-700" : "text-slate-400")} aria-hidden />
+              : <AgentLogo agentKey={layer} decorative className={cn("size-3.5", on ? "text-sky-700" : "text-slate-500")} />}
             <span className="whitespace-nowrap">{name}</span>
             {count ? <span className={cn("tabular-nums", on ? "text-sky-600" : "text-slate-400")}>{count}</span> : null}
             {recentCount ? <span className={cn("inline-flex items-center gap-1 text-[11px] tabular-nums", on ? "text-sky-700" : "text-slate-500")}>
@@ -88,9 +93,9 @@ export function ModelHubLayerTabs({ value, onChange, defaultCount, layers, recen
   );
 }
 
-/** 启用 / 只用本层规则 for one Agent layer, plus what its state means. */
-/** The layer rule is fixed, so this only explains it: a protocol with rules
- * here uses only them; one without inherits the default layer. */
+/** One Agent layer's heading and protocols. The fixed layer rule (a protocol
+ * with rules here uses only them; one without inherits the default layer)
+ * and the detection caveat sit behind an ⓘ so the editor stays quiet. */
 export function ModelHubAgentToolbar({ layer, protocols, detectionMode, t }: {
   layer: DraftAgentLayer;
   /** Translated names of the protocols this Agent speaks. */
@@ -100,15 +105,18 @@ export function ModelHubAgentToolbar({ layer, protocols, detectionMode, t }: {
 }) {
   const agent = AGENT_DISPLAY_NAMES[layer.agentKey];
   return (
-    <div className="grid min-w-0 gap-1.5">
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <h3 className={heading}>{t("modelHub.agent.toolbar.heading", { agent })}</h3>
-        <p className="min-w-0 text-xs text-slate-500">{t("modelHub.agent.toolbar.protocols", { agent, protocols: protocols.join(t("modelHub.agent.toolbar.protocolSeparator")) })}</p>
-      </div>
-      <p className="text-xs text-slate-500">{t("modelHub.agent.toolbar.ruleNote", { agent })}</p>
-      {detectionMode && detectionMode !== "route" ? <p className="text-xs text-slate-500">
-        {t(detectionMode === "off" ? "modelHub.agent.detection.off" : "modelHub.agent.detection.observe")}
-      </p> : null}
+    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+      <h3 className={heading}>{t("modelHub.agent.toolbar.heading", { agent })}</h3>
+      <span className="min-w-0 text-xs text-slate-500">{protocols.join(" · ")}</span>
+      {detectionMode && detectionMode !== "route" ? <span className="text-xs text-amber-700">
+        {t(detectionMode === "off" ? "modelHub.agent.detection.offShort" : "modelHub.agent.detection.observeShort")}
+      </span> : null}
+      <InfoHint label={t("modelHub.agent.toolbar.about", { agent })}>
+        <span className="block">{t("modelHub.agent.toolbar.ruleNote", { agent })}</span>
+        {detectionMode && detectionMode !== "route" ? <span className="mt-1.5 block text-slate-500">
+          {t(detectionMode === "off" ? "modelHub.agent.detection.off" : "modelHub.agent.detection.observe")}
+        </span> : null}
+      </InfoHint>
     </div>
   );
 }
@@ -137,12 +145,12 @@ export function ModelHubInheritedRoutes({ agentKey, routes, shares, onOpen, t }:
   const shareName = (shareId: string) => shares.find(share => share.shareId === shareId)?.subdomain || shareId;
   return (
     <section className="grid min-w-0 gap-2 border-t border-slate-200 pt-5" aria-labelledby={id}>
-      <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
+      <div className="flex min-w-0 items-center gap-1">
         <h3 id={id} className={heading}>
           {t("modelHub.agent.inherited.title")}
           <span className="ml-1.5 tabular-nums text-slate-400">{routes.length}</span>
         </h3>
-        <p className="min-w-0 text-xs text-slate-500">{t("modelHub.agent.inherited.hint", { agent: AGENT_DISPLAY_NAMES[agentKey] })}</p>
+        <InfoHint>{t("modelHub.agent.inherited.hint", { agent: AGENT_DISPLAY_NAMES[agentKey] })}</InfoHint>
       </div>
       <ul className="grid min-w-0 gap-1.5">
         {routes.map(route => {
@@ -190,7 +198,7 @@ export function ModelHubAgentAccess({ agentKey, apiBaseUrl, onCopy, t }: {
       <details className="group min-w-0">
         <summary className="flex min-h-9 cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary [&::-webkit-details-marker]:hidden">
           <h3 id={id} className={heading}>{t("modelHub.agent.access.title")}</h3>
-          <span className="min-w-0 flex-1 text-xs text-slate-500">{t("modelHub.agent.access.hint", { agent: AGENT_DISPLAY_NAMES[agentKey] })}</span>
+          <span className="min-w-0 flex-1 text-xs text-slate-500">{t("modelHub.agent.access.hint")}</span>
           <ChevronDown className="h-4 w-4 shrink-0 text-slate-400 transition-transform duration-200 group-open:rotate-180" aria-hidden />
         </summary>
         <ul className="grid min-w-0 gap-3 pt-3">

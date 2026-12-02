@@ -10,6 +10,7 @@ import * as React from "react";
 import { Button } from "@heroui/react";
 import { CheckCircle2, CreditCard, Loader2 } from "lucide-react";
 import { CompactSelect } from "@/components/common/compact-select";
+import { InfoHint } from "@/components/common/info-hint";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import { WALLET_PRIMARY_BUTTON, WalletBadge } from "@/components/market/wallet-primitives";
 import { ApiError } from "@/lib/api";
@@ -400,7 +401,7 @@ export function WalletTopupForm({
           options={methodOptions.map((option) => ({ value: option.channel.id, label: t(`marketWallet.topupMethod.${option.method}`) }))}
         />
       </div> : null}
-      {selectedChannel?.canary ? <span className="flex items-center gap-2 text-xs"><WalletBadge tone="warning" pulse>{t("marketWallet.canaryBadge")}</WalletBadge>{t("marketWallet.canaryHelp")}</span> : null}
+      {selectedChannel?.canary ? <span className="flex items-center gap-1 text-xs"><WalletBadge tone="warning" pulse>{t("marketWallet.canaryBadge")}</WalletBadge><InfoHint>{t("marketWallet.canaryHelp")}</InfoHint></span> : null}
       <fieldset className="grid min-w-0 gap-2 text-sm" aria-describedby={amountHelpId}>
         <legend className="sr-only">{t("marketWallet.amount")}</legend>
         <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">

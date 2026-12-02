@@ -4,6 +4,7 @@ import { Button, Card } from "@heroui/react";
 import { Eye, Loader2, Plus, RefreshCw, Square, Trash2 } from "lucide-react";
 import * as React from "react";
 import { ConfirmAlertDialog } from "@/components/common/confirm-alert-dialog";
+import { InfoHint } from "@/components/common/info-hint";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import { AgentCaptureSignatures } from "@/components/settings/agent-capture-signatures";
 import { AgentCaptureStartDialog } from "@/components/settings/agent-capture-start-dialog";
@@ -165,9 +166,9 @@ export function AgentDetectionPanel() {
   return (
     <Card className="rounded-lg">
       <Card.Header className="flex-row items-start justify-between gap-4 space-y-0">
-        <div>
+        <div className="flex min-w-0 items-center gap-1">
           <Card.Title>{t("operations.agentDetection.title")}</Card.Title>
-          <Card.Description>{t("operations.agentDetection.description")}</Card.Description>
+          <InfoHint>{t("operations.agentDetection.description")}</InfoHint>
         </div>
         <Button size="sm" variant="outline" className="h-9 shrink-0" onClick={() => void load()} isDisabled={loading}>
           {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
@@ -189,7 +190,10 @@ export function AgentDetectionPanel() {
             {/* Mode */}
             <section className="grid gap-2" aria-labelledby={`${baseId}-mode`}>
               <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <SectionHeading id={`${baseId}-mode`}>{t("operations.agentDetection.mode.heading")}</SectionHeading>
+                <span className="inline-flex shrink-0 items-center gap-1">
+                  <SectionHeading id={`${baseId}-mode`}>{t("operations.agentDetection.mode.heading")}</SectionHeading>
+                  <InfoHint>{t(`operations.agentDetection.mode.help.${status.mode}`)}</InfoHint>
+                </span>
                 <RadioTabs<DetectionMode>
                   ariaLabelledby={`${baseId}-mode`}
                   value={status.mode}
@@ -207,7 +211,6 @@ export function AgentDetectionPanel() {
                     : t("operations.agentDetection.mode.version", { version: status.version })}
                 </span>
               </div>
-              <p className="max-w-3xl text-sm leading-6 text-slate-600">{t(`operations.agentDetection.mode.help.${status.mode}`)}</p>
             </section>
 
             {/* Counters */}
@@ -261,9 +264,12 @@ export function AgentDetectionPanel() {
 
             {history.length ? (
               <section className="grid gap-2 border-t border-slate-200 pt-5" aria-labelledby={`${baseId}-history`}>
-                <SectionHeading id={`${baseId}-history`} count={history.length}>
-                  {t("operations.agentDetection.capture.history")}
-                </SectionHeading>
+                <div className="flex min-w-0 items-center gap-1">
+                  <SectionHeading id={`${baseId}-history`} count={history.length}>
+                    {t("operations.agentDetection.capture.history")}
+                  </SectionHeading>
+                  <InfoHint>{t("operations.agentDetection.capture.retention")}</InfoHint>
+                </div>
                 <ul className="grid gap-2 md:gap-0 md:divide-y md:divide-slate-100 md:overflow-hidden md:rounded-xl md:border md:border-slate-200">
                   {history.map((capture) => {
                     const viewing = selectedId === capture.id;
@@ -322,7 +328,6 @@ export function AgentDetectionPanel() {
                     );
                   })}
                 </ul>
-                <p className="text-xs text-slate-400">{t("operations.agentDetection.capture.retention")}</p>
               </section>
             ) : null}
 
@@ -385,8 +390,11 @@ function CountersSection({ status, baseId }: { status: AgentDetectionStatus; bas
 
   return (
     <section className="grid gap-3 border-t border-slate-200 pt-5" aria-labelledby={`${baseId}-counters`}>
-      <div className="flex min-w-0 flex-wrap items-baseline gap-2">
-        <SectionHeading id={`${baseId}-counters`}>{t("operations.agentDetection.counters.heading")}</SectionHeading>
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <span className="inline-flex shrink-0 items-center gap-1">
+          <SectionHeading id={`${baseId}-counters`}>{t("operations.agentDetection.counters.heading")}</SectionHeading>
+          {status.mode !== "route" ? <InfoHint>{t("operations.agentDetection.counters.observedHint")}</InfoHint> : null}
+        </span>
         <span className="text-xs text-slate-400">{t("operations.agentDetection.counters.since", { time: formatDateTime(counters.since, locale) })}</span>
       </div>
       <dl className="grid min-w-0 grid-cols-2 gap-3 md:grid-cols-4">
@@ -402,9 +410,11 @@ function CountersSection({ status, baseId }: { status: AgentDetectionStatus; bas
           <dd className="text-xs tabular-nums text-slate-500">{t("operations.agentDetection.counters.unidentifiedCount", { count: number(counters.unidentified) })}</dd>
         </div>
         <div className={STAT_CARD_CLASS}>
-          <dt className={STAT_LABEL_CLASS}>{t("operations.agentDetection.counters.conflicts")}</dt>
+          <dt className={cn(STAT_LABEL_CLASS, "flex items-center gap-1")}>
+            {t("operations.agentDetection.counters.conflicts")}
+            <InfoHint>{t("operations.agentDetection.counters.conflictsHint")}</InfoHint>
+          </dt>
           <dd className={cn(STAT_VALUE_CLASS, counters.conflicts > 0 ? "text-amber-700" : null)}>{number(counters.conflicts)}</dd>
-          <dd className="text-xs text-slate-500">{t("operations.agentDetection.counters.conflictsHint")}</dd>
         </div>
         <div className={STAT_CARD_CLASS}>
           <dt className={STAT_LABEL_CLASS}>{t("operations.agentDetection.counters.ruleset")}</dt>
@@ -431,7 +441,6 @@ function CountersSection({ status, baseId }: { status: AgentDetectionStatus; bas
           </li>
         ))}
       </ul>
-      {status.mode !== "route" ? <p className="text-xs text-slate-400">{t("operations.agentDetection.counters.observedHint")}</p> : null}
     </section>
   );
 }

@@ -2,7 +2,7 @@
 export const agentDetectionMessagesEn = {
   "operations.agentDetection": "Agent detection",
   "operations.agentDetection.title": "Agent detection",
-  "operations.agentDetection.description": "Control fingerprint detection for Agent CLIs and audit it against real traffic. Labels never change live rules; export them as regression fixtures instead.",
+  "operations.agentDetection.description": "Agent CLI fingerprinting, audited against real traffic. Labels never change live rules.",
 
   "operations.agentDetection.mode.heading": "Detection mode",
   "operations.agentDetection.mode.off": "Fingerprints off",
@@ -110,7 +110,7 @@ export const agentDetectionMessagesEn = {
   "operations.agentDetection.sig.reevaluate": "Re-evaluate",
   "operations.agentDetection.sig.reevaluated": "Re-evaluated {evaluated} signatures with ruleset {ruleset}; {changed} changed.",
   "operations.agentDetection.sig.export": "Export fixtures",
-  "operations.agentDetection.sig.exportHint": "Exports labelled signatures as detection fixtures. Check notes and header values for personal data before committing them.",
+  "operations.agentDetection.sig.exportHint": "Check notes and header values for personal data before committing exported fixtures.",
   "operations.agentDetection.sig.empty": "No signatures in this view.",
   "operations.agentDetection.sig.emptyActive": "Signatures appear here as matching requests arrive.",
   "operations.agentDetection.sig.loadMore": "Load more",
@@ -178,7 +178,7 @@ export const agentDetectionMessagesEn = {
 export const agentDetectionMessagesZh = {
   "operations.agentDetection": "Agent 识别",
   "operations.agentDetection.title": "Agent 识别",
-  "operations.agentDetection.description": "控制 Agent CLI 的指纹识别，并用真实流量审计识别结果。打标不会修改线上规则，可导出为回归用例。",
+  "operations.agentDetection.description": "Agent CLI 指纹识别，并用真实流量审计；打标不会修改线上规则。",
 
   "operations.agentDetection.mode.heading": "识别模式",
   "operations.agentDetection.mode.off": "关闭指纹",
@@ -286,7 +286,7 @@ export const agentDetectionMessagesZh = {
   "operations.agentDetection.sig.reevaluate": "重新评估",
   "operations.agentDetection.sig.reevaluated": "已用规则 {ruleset} 重新评估 {evaluated} 个签名，{changed} 个结果有变化。",
   "operations.agentDetection.sig.export": "导出用例",
-  "operations.agentDetection.sig.exportHint": "把已打标的签名导出为识别用例。提交到仓库前，请检查备注和请求头取值中是否含有个人信息。",
+  "operations.agentDetection.sig.exportHint": "提交导出的用例前，请检查备注和请求头中是否含个人信息。",
   "operations.agentDetection.sig.empty": "当前筛选下没有签名。",
   "operations.agentDetection.sig.emptyActive": "符合条件的请求到达后，签名会出现在这里。",
   "operations.agentDetection.sig.loadMore": "加载更多",

@@ -1,6 +1,7 @@
 "use client";
 import * as React from "react";
 import { Button } from "@heroui/react";
+import { InfoHint } from "@/components/common/info-hint";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import { getAdminResourcePrices, updateAdminResourcePrices } from "@/lib/api";
 import { RESOURCE_UNITS, parseResourceRate, resourceRateInput, type ResourceDimension, type ResourcePriceState } from "@/lib/resource-prices";
@@ -61,7 +62,7 @@ export function ResourcePricesEditor() {
     finally { setBusy(false); }
   };
   return <div className="grid gap-3 border-t pt-5">
-    <div><h3 className="font-medium">{t("settings.resources.title")}</h3><p className="mt-1 text-sm text-muted-foreground">{t("settings.resources.hint")}</p></div>
+    <div className="flex min-w-0 items-center gap-1"><h3 className="font-medium">{t("settings.resources.title")}</h3><InfoHint>{t("settings.resources.hint")}</InfoHint></div>
     <div className="overflow-x-auto"><table className="w-full min-w-[740px] text-left text-xs">
       <thead><tr>{["model", "dimension", "variant", "price"].map(key => <th className="pb-2 pr-2" key={key}>{t(("settings.resources." + key) as MessageKey)}</th>)}<th /></tr></thead>
       <tbody>{rates.map(row => <tr key={row.id}>
@@ -76,7 +77,7 @@ export function ResourcePricesEditor() {
       </tr>)}</tbody>
     </table></div>
     <Button size="sm" variant="outline" className="justify-self-start" isDisabled={busy || !state} onClick={() => { setRates(rows => [...rows, { id: nextId.current++, model: "", dimension: "image.output", qualifier: "", usd: "" }]); setDirty(true); }}>{t("settings.resources.add")}</Button>
-    <div><h4 className="text-sm font-medium">{t("settings.resources.aliasTitle")}</h4><p className="text-xs text-muted-foreground">{t("settings.resources.aliasHint")}</p></div>
+    <div className="flex min-w-0 items-center gap-1"><h4 className="text-sm font-medium">{t("settings.resources.aliasTitle")}</h4><InfoHint>{t("settings.resources.aliasHint")}</InfoHint></div>
     {aliases.map(row => <div key={row.id} className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
       <input className={inputClass} aria-label={t("settings.resources.alias")} value={row.alias} disabled={busy} onChange={e => editAlias(row.id, { alias: e.target.value })} />
       <input className={inputClass} aria-label={t("settings.resources.target")} value={row.target} disabled={busy} onChange={e => editAlias(row.id, { target: e.target.value })} />

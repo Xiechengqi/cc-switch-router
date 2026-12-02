@@ -4,6 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { Button } from "@heroui/react";
 import { ShieldAlert } from "lucide-react";
+import { InfoHint } from "@/components/common/info-hint";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import { AccountSectionError } from "@/components/dashboard/account-section";
 import { WalletBadge } from "@/components/market/wallet-primitives";
@@ -89,8 +90,8 @@ export function ProviderFinancePanel() {
 
   return <section id="income" className="grid min-w-0 scroll-mt-6 gap-4 rounded-xl border border-border bg-card p-4 sm:p-6" aria-label={t("marketProviderFinance.title")}>
     <header className="flex min-w-0 flex-wrap items-center justify-between gap-3">
-      <div className="grid min-w-0 gap-1"><h3 className="text-base font-semibold">{t("marketProviderFinance.title")}</h3>
-      <p className="text-sm text-muted-foreground">{t("earningSettlement.help")}</p></div>
+      <div className="flex min-w-0 items-center gap-1"><h3 className="text-base font-semibold">{t("marketProviderFinance.title")}</h3>
+      <InfoHint>{t("earningSettlement.help")}</InfoHint></div>
       <div className="flex flex-wrap gap-1">
         <Link href="/account/wallet/" className={linkClass}>{t("earningSettlement.wallet")}</Link>
       </div>
@@ -121,7 +122,6 @@ export function ProviderFinancePanel() {
         <dl className="grid gap-2 pb-3 tabular-nums sm:grid-cols-3">{([
           ["commission.gross",finance.summary.grossEarnedUnits], ["commission.deducted",finance.summary.commissionUnits], ["commission.net",finance.summary.netEarnedUnits],
         ] as const).map(([key,value]) => <div key={key}><dt className="text-muted-foreground">{t(key)}</dt><dd>{formatWalletUnits(value,"$",locale)}</dd></div>)}</dl>
-        <p className="pb-3 text-xs text-muted-foreground">{t("commission.providerHelp")}</p>
         {history.items.length ? <div role="region" aria-labelledby="provider-earnings-title" tabIndex={0} className="max-h-96 overflow-auto overscroll-contain rounded-sm focus-visible:outline-2 focus-visible:outline-ring">
           <table className="w-full min-w-[34rem] text-left text-xs">
             <thead className="sticky top-0 bg-background text-muted-foreground"><tr>

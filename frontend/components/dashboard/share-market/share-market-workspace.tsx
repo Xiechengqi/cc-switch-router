@@ -5,6 +5,7 @@ import { Button } from "@heroui/react";
 import { Loader2, RefreshCw } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { useAuth } from "@/components/auth/auth-provider";
+import { InfoHint } from "@/components/common/info-hint";
 import { SegmentedControl } from "@/components/common/segmented-control";
 import { ShareMarketBuyerCatalog } from "@/components/dashboard/share-market/buyer-catalog";
 import { catalogNeedsRuntimeSync } from "@/components/dashboard/share-market/buyer-catalog-utils";
@@ -373,9 +374,9 @@ export function ShareMarketWorkspace() {
             items={workspaceItems}
           />
         ) : (
-          <div className="min-w-0">
+          <div className="flex min-w-0 items-center gap-1">
             <h2 className="text-sm font-semibold text-slate-900">{t("shareMarket.workspace.catalog")}</h2>
-            <p className="mt-0.5 text-xs text-slate-500">{t("shareMarket.catalog.subtitle")}</p>
+            <InfoHint>{t("shareMarket.catalog.subtitle")}</InfoHint>
           </div>
         )}
         {workspaceValue !== "audit" ? (

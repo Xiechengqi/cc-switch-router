@@ -10,6 +10,7 @@ import * as React from "react";
 import Link from "next/link";
 import { Button } from "@heroui/react";
 import { ArrowUpRight, Loader2, Pencil, Server, Share2, Trophy } from "lucide-react";
+import { InfoHint } from "@/components/common/info-hint";
 import { AccountInlineLoading, AccountSectionError } from "@/components/dashboard/account-section";
 import {
   ProviderBadges,
@@ -134,6 +135,7 @@ export function ProviderStandingCard() {
             <strong className="min-w-0 text-lg font-semibold [overflow-wrap:anywhere]">
               {standing ? nameOf(standing) : profile.official ? t("providers.officialName") : profile.displayName}
             </strong>
+            {profile.official ? <InfoHint>{t("providerStanding.name.officialNote")}</InfoHint> : null}
             {standing ? <ProviderBadges provider={standing} /> : null}
             {!editing && !profile.official ? (
               <Button variant="ghost" size="sm" className="min-h-9" onPress={startEditing}>
@@ -142,7 +144,6 @@ export function ProviderStandingCard() {
               </Button>
             ) : null}
           </div>
-          {profile.official ? <p className="text-xs text-muted-foreground">{t("providerStanding.name.officialNote")}</p> : null}
           {saved ? <p role="status" className="text-xs text-emerald-700">{t("providerStanding.name.saved")}</p> : null}
         </div>
         {standing ? (

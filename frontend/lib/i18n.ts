@@ -210,7 +210,7 @@ export const messages = {
     "shareMarket.listings.full": "Full",
     "shareMarket.workspace.noListings": "No Share listings yet.",
     "shareMarket.catalog.subtitle":
-      "Compare Shares by provider, occupancy, supported apps, terms, and service quality.",
+      "Compare Shares by provider, free seats, apps, terms and quality.",
     "shareMarket.catalog.rented": "Already rented",
     "shareMarket.catalog.modelUnknown": "Unknown",
     "shareMarket.catalog.trial": "Paid seats can include a free healthy-service window",
@@ -327,7 +327,7 @@ export const messages = {
       "{count} active or pending seats remain attached and are not changed by this action.",
     "shareMarket.reopen.existingSeats": "Stopped seats",
     "shareMarket.reopen.existingSeatsHint":
-      "Selected seats will be republished with the terms shown below. Clear a seat to keep it stopped.",
+      "Checked seats are republished with the terms below; uncheck one to keep it stopped.",
     "shareMarket.reopen.noExistingSeats":
       "No stopped seat can be republished. Add at least one new seat to restore the listing.",
     "shareMarket.reopen.newSeats": "New seats",
@@ -484,7 +484,7 @@ export const messages = {
     "shareMarket.quota.usdShort": "USD equivalent",
     "shareMarket.quota.usdHint": "Metered at each model's API list price and never charged to the buyer's wallet. New requests stop at the limit; requests already running finish.",
     "shareMarket.quota.usdParallel": "With a USD-equivalent limit, a buyer runs at most {cap} requests at once.",
-    "shareMarket.quota.usdTrial": "The trial uses a one-time USD-equivalent budget. Leave blank to inherit; enter 0 for time-only. No wallet balance is charged during the trial.",
+    "shareMarket.quota.usdTrial": "The trial budget is a one-time USD equivalent; no wallet balance is charged.",
     "shareMarket.quota.usdTrialUpgrade": "Upgrade this Share's Server to support USD-equivalent trial budgets.",
     "shareMarket.dialog.trialValueLimit": "Trial API value (USD)",
     "shareMarket.quota.apiValue": "API value",
@@ -791,7 +791,7 @@ export const messages = {
     "account.consumerUsage.publicToggle": "Make consumer stats public",
     "account.consumerUsage.embed": "Embed card",
     "account.consumerUsage.embedHint":
-      "Customize the card, preview it live, then copy Markdown, HTML, or its URL.",
+      "Customize and preview, then copy as Markdown, HTML or URL.",
     "account.consumerUsage.embedPrivate":
       "Enable public usage stats to generate embed snippets.",
     "account.consumerUsage.preview": "Live preview",
@@ -857,7 +857,7 @@ export const messages = {
     "account.notifications.unbind": "Unbind",
     "account.notifications.waiting": "Waiting for the bot to receive your /start …",
     "account.notifications.manualHint":
-      "If the new tab did not open, use this link, or send the command below to the bot manually. It is single use and expires.",
+      "No new tab? Use this single-use link, or send the command below to the bot.",
     "account.notifications.expiresAt": "Expires at:",
     "account.notifications.unbindConfirmTitle": "Unbind this Telegram account?",
     "account.notifications.unbindConfirmDescription":
@@ -876,7 +876,7 @@ export const messages = {
     "account.notifications.barkBind": "Verify & bind",
     "account.notifications.barkPrivacy": "The device key is encrypted at rest. Its Push URL is never displayed again or written to logs.",
     "account.notifications.historyTitle": "Notification history",
-    "account.notifications.historyHint": "Messages prepared for this account during the last 30 days, including failed and suppressed deliveries.",
+    "account.notifications.historyHint": "Last 30 days, including failed and suppressed deliveries.",
     "account.notifications.historyChannel": "Filter by channel",
     "account.notifications.historyStatus": "Filter by status",
     "account.notifications.historyAllChannels": "All channels",
@@ -895,7 +895,7 @@ export const messages = {
     "account.notifications.barkUnbindConfirmDescription": "Queued Bark deliveries will be cancelled and retried by email. A delivery already being sent may still complete.",
     "account.apiKeys.title": "API Token",
     "account.apiKeys.hint":
-      "Use it to call the Router API, or put it in Share requests as Authorization: Bearer …",
+      "For the Router API and Share requests, sent as Authorization: Bearer …",
     "account.apiKeys.created": "Created",
     "account.apiKeys.lastUsed": "Last used",
     "account.apiKeys.copy": "Copy",
@@ -910,7 +910,7 @@ export const messages = {
     "account.apiKeys.resetConfirmAction": "Reset token",
     "account.apiKeys.exampleTitle": "Share API example",
     "account.apiKeys.exampleHint":
-      "Replace <share-subdomain> with your Share subdomain and <model> with a model it serves. Reveal the token above to fill it into the sample, or copy with the real token when available.",
+      "Replace <share-subdomain> and <model> with your own. Copying uses your real token.",
     "account.client.userEmpty": "You are not renting any Client right now.",
     "account.client.providerEmpty": "No rentals on your Clients right now.",
     "account.client.offer": "Offer",
@@ -1347,7 +1347,7 @@ export const messages = {
     "auth.useDifferentEmail": "Use a different email",
     "settings.title": "Settings",
     "settings.modelPrices.title": "Model price management",
-    "settings.modelPrices.description": "Review every known model, configure Router-wide prices, and preserve each historical generation.",
+    "settings.modelPrices.description": "Router-wide prices for every known model; past generations are kept.",
     "settings.modelPrices.search": "Search model name or key",
     "settings.modelPrices.filter": "Filter model prices",
     "settings.modelPrices.filter.all": "All models",
@@ -1384,7 +1384,7 @@ export const messages = {
     "settings.modelPrices.resultCount": "{count} models",
     "settings.modelPrices.revision": "Catalog revision",
     "settings.workspaceDescription":
-      "Manage Router configuration by task. Each field shows its runtime value and whether it needs a restart; rarely changed tuning sits under Advanced, and deployment paths are read-only.",
+      "Router configuration by task. Rare tuning sits under Advanced; deployment paths are read-only.",
     "settings.adminRequired": "Admin access required",
     "settings.adminRequiredDesc":
       "Sign in as a configured router administrator to edit runtime settings.",
@@ -1400,7 +1400,7 @@ export const messages = {
     "settings.pendingRestartLabel": "Pending restart",
     "settings.pendingRestartTitle": "Waiting for restart",
     "settings.pendingRestartListDescription":
-      "These values are saved, but the running Router still uses the previous process values until restart.",
+      "Saved, but the running Router keeps the old values until it restarts.",
     "settings.pendingRestartValues": "Saved: {saved} · Runtime: {runtime}",
     "settings.pendingRestartOpenOverview": "Open Overview",
     "settings.persistedSource": "saved: {source}",
@@ -1436,14 +1436,14 @@ export const messages = {
     "settings.logs": "Logs",
     "settings.mapTitle": "Map display",
     "settings.mapDescription":
-      "Control dashboard map overlays and viewport framing. Settings are stored on the router and shared by all visitors.",
+      "Dashboard map overlays and framing, shared by all visitors.",
     "settings.mapShowFlowsDescription":
       "Draw light request-flow lines between router and active clients.",
     "settings.mapShowHeatDescription":
       "Shade countries by client installation density.",
     "settings.mapViewportTitle": "Viewport framing",
     "settings.mapViewportDescription":
-      "Set the map content Y at the top of the 420px dashboard card. The bottom edge is start + 420.",
+      "Map Y at the top of the 420px card; the bottom edge is start + 420.",
     "settings.mapVisibleStartPx": "Visible start (px)",
     "settings.mapVisibleStartPxDescription":
       "Map content Y at the top edge of the viewport.",
@@ -1451,10 +1451,10 @@ export const messages = {
     "settings.mapSaved": "Map display settings saved.",
     "settings.announcementTitle": "Announcement",
     "settings.announcementDescription":
-      "Configure the announcement modal shown after page refresh. Content is stored on the router and shared by all visitors.",
+      "The modal every visitor sees after a page refresh.",
     "settings.announcementEnabled": "Enable announcement",
     "settings.announcementEnabledDescription":
-      "When enabled, visitors see the announcement after refresh unless they dismiss it.",
+      "Visitors see it after refreshing until they dismiss it.",
     "settings.announcementContentZh": "Chinese content (HTML)",
     "settings.announcementContentEn": "English content (HTML)",
     "settings.announcementHtmlPlaceholder":
@@ -1477,7 +1477,7 @@ export const messages = {
     "settings.alertChannels.empty": "No verification status is available for this channel yet.",
     "settings.emailChannel.title": "Email verification",
     "settings.emailChannel.description":
-      "Send a test message with the current Resend configuration to the signed-in administrator.",
+      "Sends you a test email with the current Resend settings.",
     "settings.emailChannel.target": "Test recipient: {target}",
     "settings.emailChannel.notConfigured": "Configure the Resend API key and sender address, then save before sending a test.",
     "settings.emailChannel.pendingRestart": "Email settings were saved and will apply after Router restart.",
@@ -1547,7 +1547,7 @@ export const messages = {
     "settings.alertChannels.diagnostic.reachable": "Reachable addresses: {addresses}",
     "settings.alertChannels.diagnostic.dnsError": "DNS detail: {error}",
     "operations.title": "Operations",
-    "operations.description": "Inspect and control the running Router service, handle wallet cases, and review logs, delivery queues, and administrator activity.",
+    "operations.description": "Service control, finance cases, logs, delivery queues and admin activity.",
     "operations.navigation": "Operations sections",
     "operations.service": "Service & Version",
     "operations.finance": "Finance desk",
@@ -2336,7 +2336,7 @@ export const messages = {
     "modelHub.availableShares": "Available Shares",
     "modelHub.selectedShares": "Route queue",
     "modelHub.traffic.title": "Live paths",
-    "modelHub.traffic.scope": "Your requests through the unified API only. Kept in this Router instance's memory and cleared on restart.",
+    "modelHub.traffic.scope": "Only your unified-API requests. Held in this Router's memory and cleared on restart.",
     "modelHub.traffic.summary": "Last {minutes} min · {total} requests",
     "modelHub.traffic.successRate": "{rate}% ended 2xx",
     "modelHub.traffic.continued": "{count} continued after a failure",
@@ -2997,7 +2997,7 @@ export const messages = {
     "dashboard.field.expiresAt": "Expires at",
     "dashboard.shareCeiling.title": "Share-wide ceiling",
     "dashboard.shareCeiling.hint":
-      "All users combined. Token usage accumulates over the Share's lifetime; once the ceiling is used up, the whole Share stops serving, owner included, until usage is reset or the ceiling raised.",
+      "All users combined, over the Share's lifetime. Once used up, the whole Share stops, owner included, until usage is reset or the ceiling raised.",
     "dashboard.shareCeiling.token": "Token {value}",
     "dashboard.shareCeiling.parallel": "Parallel {value}",
     "dashboard.shareCeiling.expires": "Expires {value}",
@@ -3389,7 +3389,7 @@ export const messages = {
     "shareMarket.listings.full": "已满",
     "shareMarket.workspace.noListings": "暂无 Share 挂售。",
     "shareMarket.catalog.subtitle":
-      "按供应商、空闲车位、支持的 App、使用条款和服务质量比较 Share。",
+      "按供应商、空闲车位、App、条款和服务质量比较 Share。",
     "shareMarket.catalog.rented": "已租用",
     "shareMarket.catalog.modelUnknown": "未知",
     "shareMarket.catalog.trial": "付费拼车位可设置健康服务免费试用窗口",
@@ -3506,7 +3506,7 @@ export const messages = {
       "仍有 {count} 个租用中或处理中车位，本次操作不会修改它们。",
     "shareMarket.reopen.existingSeats": "已停用车位",
     "shareMarket.reopen.existingSeatsHint":
-      "勾选的车位会按下方条款重新发布；取消勾选可让该车位继续停用。",
+      "勾选的车位按下方条款重新发布；取消勾选则保持停用。",
     "shareMarket.reopen.noExistingSeats":
       "没有可重新发布的旧车位，请至少添加一个新车位后恢复挂售。",
     "shareMarket.reopen.newSeats": "新车位",
@@ -3660,7 +3660,7 @@ export const messages = {
     "shareMarket.quota.usdShort": "美元等值",
     "shareMarket.quota.usdHint": "按模型 API 标价折算，不从买家余额扣款；达到上限后拒绝新请求，已开始的请求会跑完。",
     "shareMarket.quota.usdParallel": "美元等值模式下，买家最多同时运行 {cap} 个请求。",
-    "shareMarket.quota.usdTrial": "试用采用一次性美元等值额度。留空继承平台默认，填 0 仅按时长；试用期间不扣平台余额。",
+    "shareMarket.quota.usdTrial": "试用额度为一次性美元等值，不扣平台余额。",
     "shareMarket.quota.usdTrialUpgrade": "需要升级此 Share 的 Server，才能提供美元等值试用额度。",
     "shareMarket.dialog.trialValueLimit": "试用 API 等值（美元）",
     "shareMarket.quota.apiValue": "API 等值",
@@ -3963,7 +3963,7 @@ export const messages = {
     "account.consumerUsage.publicToggle": "公开用量统计",
     "account.consumerUsage.embed": "嵌入卡片",
     "account.consumerUsage.embedHint":
-      "自定义卡片参数并实时预览，再复制 Markdown、HTML 或卡片 URL。",
+      "自定义并预览，再复制为 Markdown、HTML 或 URL。",
     "account.consumerUsage.embedPrivate":
       "开启公开用量统计后，即可获得嵌入片段。",
     "account.consumerUsage.preview": "实时预览",
@@ -4026,7 +4026,7 @@ export const messages = {
     "account.notifications.unbind": "解绑",
     "account.notifications.waiting": "等待机器人收到 /start …",
     "account.notifications.manualHint":
-      "如果没有自动打开新标签页，可使用下面的链接，或手动把命令发给机器人。链接一次性使用且会过期。",
+      "未打开新标签页？可用下方一次性链接，或把命令发给机器人。",
     "account.notifications.expiresAt": "过期时间：",
     "account.notifications.unbindConfirmTitle": "解绑该 Telegram 账号？",
     "account.notifications.unbindConfirmDescription":
@@ -4045,7 +4045,7 @@ export const messages = {
     "account.notifications.barkBind": "验证并绑定",
     "account.notifications.barkPrivacy": "Device Key 会加密保存；完整 Push URL 不会再次显示，也不会写入日志。",
     "account.notifications.historyTitle": "通知记录",
-    "account.notifications.historyHint": "查看最近 30 天为此账户生成的消息，包括失败和未发送的投递。",
+    "account.notifications.historyHint": "最近 30 天的消息，含发送失败和未发送的。",
     "account.notifications.historyChannel": "按渠道筛选",
     "account.notifications.historyStatus": "按状态筛选",
     "account.notifications.historyAllChannels": "全部渠道",
@@ -4064,7 +4064,7 @@ export const messages = {
     "account.notifications.barkUnbindConfirmDescription": "排队中的 Bark 通知会取消并改由邮件重试；已经开始发送的通知仍可能完成。",
     "account.apiKeys.title": "API Token",
     "account.apiKeys.hint":
-      "用来调用 Router API；调用 Share 时也可放在请求头：Authorization: Bearer …",
+      "用于调用 Router API 和 Share，放在请求头 Authorization: Bearer …",
     "account.apiKeys.created": "创建时间",
     "account.apiKeys.lastUsed": "最近使用",
     "account.apiKeys.copy": "复制",
@@ -4079,7 +4079,7 @@ export const messages = {
     "account.apiKeys.resetConfirmAction": "确认重置",
     "account.apiKeys.exampleTitle": "Share API 调用示例",
     "account.apiKeys.exampleHint":
-      "把 <share-subdomain> 换成你的 Share 子域名，<model> 换成它提供的模型。上方点开眼睛可把 token 填进示例；复制时会优先使用真实 token。",
+      "把 <share-subdomain> 和 <model> 换成你的值；复制时使用真实 token。",
     "account.client.userEmpty": "你当前没有租用 Client。",
     "account.client.providerEmpty": "你的 Client 当前没有出租。",
     "account.client.offer": "报价",
@@ -4514,7 +4514,7 @@ export const messages = {
     "auth.useDifferentEmail": "使用其他邮箱",
     "settings.title": "设置",
     "settings.modelPrices.title": "模型价格管理",
-    "settings.modelPrices.description": "统一查看所有已知模型、配置 Router 全局价格并保留每一代历史记录。",
+    "settings.modelPrices.description": "所有已知模型的 Router 全局价格，保留历代记录。",
     "settings.modelPrices.search": "搜索模型名称或 Key",
     "settings.modelPrices.filter": "筛选模型价格",
     "settings.modelPrices.filter.all": "全部模型",
@@ -4551,7 +4551,7 @@ export const messages = {
     "settings.modelPrices.resultCount": "共 {count} 个模型",
     "settings.modelPrices.revision": "目录版本",
     "settings.workspaceDescription":
-      "按管理任务组织 Router 配置。每个字段都会显示运行时有效值和是否需要重启；很少需要调整的参数收在「高级」中，部署路径只读。",
+      "按任务组织 Router 配置；少用参数收在「高级」中，部署路径只读。",
     "settings.adminRequired": "需要管理员权限",
     "settings.adminRequiredDesc":
       "请使用已配置的 router 管理员账号登录后编辑运行时设置。",
@@ -4566,7 +4566,7 @@ export const messages = {
     "settings.pendingRestartLabel": "等待重启",
     "settings.pendingRestartTitle": "等待重启生效",
     "settings.pendingRestartListDescription":
-      "这些值已写入配置，但当前 Router 进程仍使用重启前的运行值。",
+      "已保存，但运行中的 Router 重启前仍使用旧值。",
     "settings.pendingRestartValues": "已保存：{saved} · 运行中：{runtime}",
     "settings.pendingRestartOpenOverview": "打开概览",
     "settings.persistedSource": "持久化：{source}",
@@ -4602,23 +4602,23 @@ export const messages = {
     "settings.logs": "日志",
     "settings.mapTitle": "地图显示",
     "settings.mapDescription":
-      "控制 Dashboard 地图叠加层与视口范围。设置保存在 router 上，所有访客共用。",
+      "Dashboard 地图的叠加层与视口，所有访客共用。",
     "settings.mapShowFlowsDescription":
       "在 router 与活跃 client 之间绘制浅色请求流连线。",
     "settings.mapShowHeatDescription": "按 client 安装密度为国家区域着色。",
     "settings.mapViewportTitle": "视口范围",
     "settings.mapViewportDescription":
-      "设置 Dashboard 420px 地图卡片顶边对应的地图 Y；底边为起点 + 420。",
+      "420px 地图卡片顶边对应的地图 Y，底边为起点 + 420。",
     "settings.mapVisibleStartPx": "可见起点 (px)",
     "settings.mapVisibleStartPxDescription": "视口顶边对应的地图内容 Y 坐标。",
     "settings.mapViewportReset": "恢复默认",
     "settings.mapSaved": "地图显示设置已保存。",
     "settings.announcementTitle": "公告",
     "settings.announcementDescription":
-      "配置页面刷新后向所有访客展示的公告弹窗。内容保存在 router 上，所有访客共用。",
+      "页面刷新后向所有访客展示的公告弹窗。",
     "settings.announcementEnabled": "启用公告",
     "settings.announcementEnabledDescription":
-      "启用后，访客刷新页面时会看到公告，除非选择关闭。",
+      "访客刷新后可见，关闭后不再显示。",
     "settings.announcementContentZh": "中文内容（HTML）",
     "settings.announcementContentEn": "英文内容（HTML）",
     "settings.announcementHtmlPlaceholder":
@@ -4641,7 +4641,7 @@ export const messages = {
     "settings.alertChannels.empty": "此渠道暂无验证状态。",
     "settings.emailChannel.title": "邮件验证",
     "settings.emailChannel.description":
-      "使用当前 Resend 配置向已登录管理员发送一封测试邮件。",
+      "用当前 Resend 配置给你发一封测试邮件。",
     "settings.emailChannel.target": "测试收件人：{target}",
     "settings.emailChannel.notConfigured": "请先配置 Resend API Key 和发件人地址并保存，再发送测试。",
     "settings.emailChannel.pendingRestart": "邮件设置已保存，将在 Router 重启后生效。",
@@ -4710,7 +4710,7 @@ export const messages = {
     "settings.alertChannels.diagnostic.reachable": "可达地址：{addresses}",
     "settings.alertChannels.diagnostic.dnsError": "DNS 详情：{error}",
     "operations.title": "运维",
-    "operations.description": "查看并控制 Router 运行服务，处理钱包财务事务，查阅日志、投递队列和管理员操作记录。",
+    "operations.description": "服务控制、财务事务、日志、投递队列与管理员操作记录。",
     "operations.navigation": "运维分区",
     "operations.service": "服务与版本",
     "operations.finance": "财务处理",
@@ -5477,7 +5477,7 @@ export const messages = {
     "modelHub.availableShares": "可选 Share",
     "modelHub.selectedShares": "路由队列",
     "modelHub.traffic.title": "实时路径",
-    "modelHub.traffic.scope": "仅显示你经统一入口发出的请求；数据保存在当前 Router 实例内存中，重启后清空。",
+    "modelHub.traffic.scope": "仅含你经统一入口的请求；存于本 Router 内存，重启后清空。",
     "modelHub.traffic.summary": "最近 {minutes} 分钟 · {total} 次请求",
     "modelHub.traffic.successRate": "已结束的 {rate}% 为 2xx",
     "modelHub.traffic.continued": "{count} 次失败后继续",
@@ -6114,7 +6114,7 @@ export const messages = {
     "dashboard.field.expiresAt": "过期时间",
     "dashboard.shareCeiling.title": "Share 总上限",
     "dashboard.shareCeiling.hint":
-      "所有用户合计。Token 用量按 Share 生命周期累计，用完后整个 Share（含所有者）停止服务，需重置用量或提高上限。",
+      "所有用户在 Share 生命周期内合计；用完后整个 Share（含所有者）停止服务，需重置用量或提高上限。",
     "dashboard.shareCeiling.token": "Token {value}",
     "dashboard.shareCeiling.parallel": "并发 {value}",
     "dashboard.shareCeiling.expires": "过期 {value}",

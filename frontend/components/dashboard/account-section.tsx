@@ -3,12 +3,13 @@
 import * as React from "react";
 import { Button } from "@heroui/react";
 import { Loader2, RefreshCw, type LucideIcon } from "lucide-react";
+import { InfoHint } from "@/components/common/info-hint";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import { cn } from "@/lib/utils";
 
 /**
  * The heading every account section opens with: the section name as the page
- * `h2`, one line saying what it is for, and page-level actions on the right.
+ * `h2`, an ⓘ saying what it is for, and page-level actions on the right.
  * Panels inside a section use `h3`.
  */
 export function AccountSectionHeader({
@@ -23,13 +24,13 @@ export function AccountSectionHeader({
   actions?: React.ReactNode;
 }) {
   return (
-    <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
-      <div className="min-w-0">
+    <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
+      <div className="flex min-w-0 items-center gap-1">
         <h2 className="flex items-center gap-2 text-base font-semibold text-foreground">
           {Icon ? <Icon className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden /> : null}
           {title}
         </h2>
-        {hint ? <p className="mt-0.5 max-w-2xl text-sm text-muted-foreground">{hint}</p> : null}
+        {hint ? <InfoHint>{hint}</InfoHint> : null}
       </div>
       {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
     </div>

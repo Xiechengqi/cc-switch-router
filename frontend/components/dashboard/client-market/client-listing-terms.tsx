@@ -7,6 +7,7 @@
 import * as React from "react";
 import { Button, Modal, toast } from "@heroui/react";
 import { Loader2 } from "lucide-react";
+import { InfoHint } from "@/components/common/info-hint";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import { parseNonNegativeUsdMinor } from "@/lib/market-wallet-money";
 import {
@@ -223,8 +224,10 @@ export function ClientListingEditDialog({
       <Modal.Container placement="center" scroll="inside" className="w-full max-w-[32rem] p-3">
         <Modal.Dialog className="flex max-h-full min-h-0 w-full flex-col overflow-hidden rounded-2xl! border border-border bg-card! p-0 text-card-foreground">
           <Modal.Header className="shrink-0 px-5 pt-5 pb-2 sm:px-6">
-            <Modal.Heading className="text-lg font-semibold tracking-tight">{t("clientMarket.edit.title")}</Modal.Heading>
-            <p className="mt-1 text-xs text-muted-foreground">{t("clientMarket.edit.hint")}</p>
+            <div className="flex min-w-0 items-center gap-1">
+              <Modal.Heading className="text-lg font-semibold tracking-tight">{t("clientMarket.edit.title")}</Modal.Heading>
+              <InfoHint>{t("clientMarket.edit.hint")}</InfoHint>
+            </div>
           </Modal.Header>
           <Modal.Body className="min-h-0 flex-1 overflow-y-auto px-5 pb-5 sm:px-6">
             <form

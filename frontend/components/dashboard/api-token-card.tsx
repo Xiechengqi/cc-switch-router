@@ -5,6 +5,7 @@ import { Button } from "@heroui/react";
 import { Copy, Eye, EyeOff, KeyRound, Loader2, RotateCcw } from "lucide-react";
 import { useAuth } from "@/components/auth/auth-provider";
 import { ConfirmAlertDialog } from "@/components/common/confirm-alert-dialog";
+import { InfoHint } from "@/components/common/info-hint";
 import { AccountSectionError } from "@/components/dashboard/account-section";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import { getUserApiToken, resetUserApiToken } from "@/lib/api";
@@ -118,12 +119,12 @@ export function ApiTokenCard() {
 
   return (
     <section aria-labelledby="api-token-title" className="grid min-w-0 grid-cols-1 gap-4 overflow-hidden rounded-xl border border-border bg-card p-4 sm:p-5 [&>*]:min-w-0">
-      <div>
+      <div className="flex min-w-0 items-center gap-1">
         <h3 id="api-token-title" className="flex items-center gap-2 text-sm font-semibold text-foreground">
           <KeyRound className="h-4 w-4 text-muted-foreground" aria-hidden />
           {t("account.apiKeys.title")}
         </h3>
-        <p className="mt-0.5 text-sm text-muted-foreground">{t("account.apiKeys.hint")}</p>
+        <InfoHint>{t("account.apiKeys.hint")}</InfoHint>
       </div>
 
       {error ? <AccountSectionError message={error} onRetry={loadFailed ? () => void load() : undefined} /> : null}
@@ -169,9 +170,9 @@ export function ApiTokenCard() {
       </div>
 
       <div className="grid gap-3 border-t border-border pt-4">
-        <div>
+        <div className="flex min-w-0 items-center gap-1">
           <h4 className="text-sm font-semibold text-foreground">{t("account.apiKeys.exampleTitle")}</h4>
-          <p className="mt-0.5 text-sm text-muted-foreground">{t("account.apiKeys.exampleHint")}</p>
+          <InfoHint>{t("account.apiKeys.exampleHint")}</InfoHint>
         </div>
         <div className="relative min-w-0 overflow-hidden rounded-xl border border-border bg-muted/30 p-4">
           <Button

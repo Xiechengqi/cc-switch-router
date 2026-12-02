@@ -6,6 +6,7 @@
 import * as React from "react";
 import { Alert, Button, Modal } from "@heroui/react";
 import { Loader2, RefreshCw } from "lucide-react";
+import { InfoHint } from "@/components/common/info-hint";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import {
   getMarketFinanceEarningHolds,
@@ -88,10 +89,10 @@ export function MarketFinanceEarningHolds({ refreshKey, onChanged }: { refreshKe
 
   return (
     <section className="grid min-w-0 gap-3" aria-labelledby="market-finance-holds-title">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="grid gap-1">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-1">
           <h4 id="market-finance-holds-title" className="text-sm font-semibold">{t("settings.marketFinance.holds.title")} <span className="font-normal tabular-nums text-muted-foreground">({holds.length})</span></h4>
-          <p className="text-xs text-muted-foreground">{t("settings.marketFinance.holds.note")}</p>
+          <InfoHint>{t("settings.marketFinance.holds.note")}</InfoHint>
         </div>
         <Button size="sm" variant="ghost" className="min-h-11" isDisabled={busy} onPress={() => void load()}>
           <RefreshCw className="size-4" aria-hidden="true" />{t("common.reload")}
@@ -120,8 +121,10 @@ export function MarketFinanceEarningHolds({ refreshKey, onChanged }: { refreshKe
       ))}</ul> : null}
 
       <form className="grid gap-2 rounded-xl border border-dashed border-border p-3" onSubmit={(event) => void place(event)}>
-        <p className="text-xs font-semibold">{t("settings.marketFinance.holds.place")}</p>
-        <p className="text-xs text-muted-foreground">{t("settings.marketFinance.holds.placeNote")}</p>
+        <div className="flex min-w-0 items-center gap-1">
+          <p className="text-xs font-semibold">{t("settings.marketFinance.holds.place")}</p>
+          <InfoHint>{t("settings.marketFinance.holds.placeNote")}</InfoHint>
+        </div>
         <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end">
           <OwnerField label={t("settings.marketFinance.holds.contractId")} value={contractId} onChange={(event) => setContractId(event.target.value)} maxLength={128} inputClassName="font-mono" />
           <OwnerField label={t("settings.marketFinance.owner.reasonCode")} value={placeReason} onChange={(event) => setPlaceReason(event.target.value)} invalid={!!placeReason && !validMarketReasonCode(placeReason)} maxLength={64} placeholder="identity_review" inputClassName="font-mono" />

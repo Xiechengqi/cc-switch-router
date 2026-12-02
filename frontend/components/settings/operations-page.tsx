@@ -3,6 +3,7 @@
 import { BellRing, FileClock, Fingerprint, Landmark, ScrollText, ServerCog } from "lucide-react";
 import * as React from "react";
 import { useAuth } from "@/components/auth/auth-provider";
+import { InfoHint } from "@/components/common/info-hint";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import { AdminAuditPanel } from "@/components/settings/admin-audit-panel";
 import { AgentDetectionPanel } from "@/components/settings/agent-detection-panel";
@@ -62,9 +63,9 @@ export function OperationsPage() {
 
   return (
     <main className="settings-surface mx-auto grid w-[calc(100%-2rem)] max-w-7xl gap-5 pb-10 text-foreground">
-      <header className="border-b pb-5 pt-2">
+      <header className="flex min-w-0 items-center gap-1 border-b pb-5 pt-2">
         <h1 className="font-display text-3xl">{t("operations.title")}</h1>
-        <p className="mt-2 max-w-3xl text-sm text-muted-foreground">{t("operations.description")}</p>
+        <InfoHint>{t("operations.description")}</InfoHint>
       </header>
       <section className="grid gap-5 lg:grid-cols-[230px_minmax(0,1fr)]">
         <aside className="h-fit border-r pr-4 lg:sticky lg:top-4">

@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import * as React from "react";
 import { ConfirmAlertDialog } from "@/components/common/confirm-alert-dialog";
+import { InfoHint } from "@/components/common/info-hint";
 import { SegmentedControl } from "@/components/common/segmented-control";
 import { ShareAppLogo } from "@/components/dashboard/share-app-logo";
 import { useLocaleText } from "@/components/i18n/locale-provider";
@@ -668,19 +669,20 @@ export function ModelHubPanel({
   );
 }
 
-/** Quiet dashboard section heading; the dot pulses once the block routes traffic. */
+/** Quiet dashboard section heading; the dot pulses once the block routes traffic.
+ * Its explanation waits behind an ⓘ instead of sitting under the heading. */
 function RouteBlockHeading({ id, label, hint, count, live, action }: {
   id: string; label: string; hint?: string; count?: number; live: boolean; action?: React.ReactNode;
 }) {
   return (
     <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-2">
-      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+      <div className="flex min-w-0 items-center gap-1">
         <h2 id={id} className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap text-xs font-semibold uppercase tracking-wide text-slate-500">
           <span className={cn("model-route-dot", live ? "bg-primary model-route-dot-live" : "bg-slate-300")} aria-hidden />
           {label}
           {count ? <span className="tabular-nums text-slate-400">{count}</span> : null}
         </h2>
-        {hint ? <p className="min-w-0 text-xs text-muted-foreground">{hint}</p> : null}
+        {hint ? <InfoHint>{hint}</InfoHint> : null}
       </div>
       {action}
     </div>

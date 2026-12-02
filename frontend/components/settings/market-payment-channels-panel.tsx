@@ -9,6 +9,7 @@
 import * as React from "react";
 import { KeyRound, Loader2, Plus, RefreshCw, SlidersHorizontal } from "lucide-react";
 import { Alert, Button, Modal } from "@heroui/react";
+import { InfoHint } from "@/components/common/info-hint";
 import { ConfirmAlertDialog } from "@/components/common/confirm-alert-dialog";
 import { CompactSelect } from "@/components/common/compact-select";
 import { CopyableCodeField } from "@/components/common/copyable-code-field";
@@ -216,16 +217,18 @@ export function MarketPaymentChannelsPanel({ canEdit, active, source }: { canEdi
                   <div className="flex flex-wrap items-center gap-2">
                     {(() => {
                       const rollout = channel.rolloutState ?? (channel.enabled ? "live" : "off");
-                      return <WalletBadge tone={rollout === "live" ? "success" : rollout === "canary" ? "accent" : "neutral"} pulse={rollout === "canary"}>
-                        {t(`settings.marketFinance.channel.rollout.${rollout}`)}
-                      </WalletBadge>;
+                      return <>
+                        <WalletBadge tone={rollout === "live" ? "success" : rollout === "canary" ? "accent" : "neutral"} pulse={rollout === "canary"}>
+                          {t(`settings.marketFinance.channel.rollout.${rollout}`)}
+                        </WalletBadge>
+                        {rollout === "canary" ? <InfoHint>{t("settings.marketFinance.channel.canaryNote")}</InfoHint> : null}
+                      </>;
                     })()}
                   </div>
                 </div>
                 {channel.settings && <p className="text-sm text-muted-foreground">{channelSettingsSummary(channel, t)}</p>}
                 {!channel.verified && <p className="text-sm text-amber-800">{t("settings.marketFinance.unverified")}</p>}
                 {channel.webhookMode === "poll_only" || !channel.webhookVerified ? <p className="text-sm text-amber-800">{t(channel.webhookMode === "poll_only" ? "settings.marketFinance.webhookMode.poll_only" : "settings.marketFinance.webhookPending")}</p> : null}
-                {channel.rolloutState === "canary" && <p className="text-xs text-muted-foreground">{t("settings.marketFinance.channel.canaryNote")}</p>}
                 {channel.unresolvedTopups > 0 && <p className="text-xs">{t("settings.marketFinance.unresolvedTopups", { count: channel.unresolvedTopups })}</p>}
                 <div className="flex flex-wrap gap-2">
                   {canEdit && <Button size="sm" variant="outline" isDisabled={!!busy || (!channel.enabled && !channel.verified)} onPress={() => void perform(channel.id, () => setMarketPaymentChannelEnabled(channel.id, !channel.enabled, channel.version))}>

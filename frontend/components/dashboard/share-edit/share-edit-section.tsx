@@ -1,8 +1,8 @@
 "use client";
 
 import * as React from "react";
-import { Alert, Button, Tooltip } from "@heroui/react";
-import { Info } from "lucide-react";
+import { Alert } from "@heroui/react";
+import { InfoHint } from "@/components/common/info-hint";
 import type { TFn } from "@/components/dashboard/share-dashboard-utils";
 import type { ShareEditView, ShareView } from "@/lib/types";
 
@@ -25,22 +25,8 @@ export function ShareEditSubheading({
 }
 
 export function ShareEditHint({ label }: { label: string }) {
-  return (
-    <Tooltip>
-      <Tooltip.Trigger>
-        <Button
-          isIconOnly
-          size="sm"
-          variant="ghost"
-          className="h-5 w-5 min-w-5 text-slate-400"
-          aria-label={label}
-        >
-          <Info className="h-3.5 w-3.5" />
-        </Button>
-      </Tooltip.Trigger>
-      <Tooltip.Content className="max-w-xs text-xs leading-5">{label}</Tooltip.Content>
-    </Tooltip>
-  );
+  // Headings may be uppercase; keep the bubble in sentence case.
+  return <InfoHint className="normal-case tracking-normal">{label}</InfoHint>;
 }
 
 export function ShareEditSection({

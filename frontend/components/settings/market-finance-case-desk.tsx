@@ -7,6 +7,7 @@ import * as React from "react";
 import { Alert, Button, Modal } from "@heroui/react";
 import { Loader2 } from "lucide-react";
 import { WalletBadge } from "@/components/market/wallet-primitives";
+import { InfoHint } from "@/components/common/info-hint";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import { ApiError } from "@/lib/api";
 import {
@@ -115,11 +116,11 @@ export function MarketFinanceCaseDesk({ refreshKey, onChanged }: { refreshKey: n
 
   return (
     <section className="grid min-w-0 gap-3" aria-labelledby="market-finance-case-desk-title">
-      <div className="grid gap-1">
+      <div className="flex min-w-0 items-center gap-1">
         <h4 id="market-finance-case-desk-title" className="text-sm font-semibold">
           {t("settings.marketFinance.cases.title")} <span className="font-normal text-muted-foreground tabular-nums">({cases.length}{nextCursor ? "+" : ""})</span>
         </h4>
-        <p className="text-xs text-muted-foreground">{t("settings.marketFinance.cases.note")}</p>
+        <InfoHint>{t("settings.marketFinance.cases.note")}</InfoHint>
       </div>
       {loading ? <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" aria-hidden="true" />{t("common.loading")}</p> : null}
       {error ? <Alert status="danger" role="alert">{error}</Alert> : null}

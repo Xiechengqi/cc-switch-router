@@ -1,6 +1,7 @@
 "use client";
 import * as React from "react";
 import { Button } from "@heroui/react";
+import { InfoHint } from "@/components/common/info-hint";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import { WALLET_INPUT } from "@/components/market/wallet-primitives";
 import { ApiError } from "@/lib/api";
@@ -118,7 +119,10 @@ export function WalletPolicySettings({ canManageFinance }: { canManageFinance: b
         </label>
         {rateBps !== null && rateBps <= 10000 && <p className="text-sm text-muted-foreground">{t("settings.wallet.feeExample", { paid: formatMinorUsd(10000 + rateBps) })}</p>}
         <div className="flex flex-wrap items-center gap-2 border-t border-border pt-4">
-          <h3 className="mr-auto font-semibold">{t("settings.wallet.transfers")} · {t(`settings.wallet.${transferState(policy)}`)}</h3>
+          <div className="mr-auto flex min-w-0 items-center gap-1">
+            <h3 className="font-semibold">{t("settings.wallet.transfers")} · {t(`settings.wallet.${transferState(policy)}`)}</h3>
+            <InfoHint>{t("walletPolicy.transferScope")}</InfoHint>
+          </div>
           {canEdit && transfer && (transfer.transfersEnabled ? <>
             <Button type="button" size="sm" variant="outline" isDisabled={disabled} onPress={() => setTransfers(true, !transfer.transfersPaused)}>{t(transfer.transfersPaused ? "settings.marketFinance.resume" : "settings.marketFinance.pause")}</Button>
             <Button type="button" size="sm" variant="ghost" isDisabled={disabled} onPress={() => setTransfers(false, transfer.transfersPaused)}>{t("settings.marketFinance.disable")}</Button>
@@ -130,7 +134,6 @@ export function WalletPolicySettings({ canManageFinance }: { canManageFinance: b
           <label className="grid gap-1 text-sm">{t("walletPolicy.singleLimit")}<input required inputMode="decimal" className={WALLET_INPUT} disabled={disabled} value={single} onChange={e => { setSingle(e.target.value); setSaved(false); }} /></label>
           <label className="grid gap-1 text-sm">{t("walletPolicy.dailyLimit")}<input required inputMode="decimal" className={WALLET_INPUT} disabled={disabled} value={daily} onChange={e => { setDaily(e.target.value); setSaved(false); }} /></label>
         </div>
-        <p className="text-xs text-muted-foreground">{t("walletPolicy.transferScope")}</p>
         {canEdit && <Button type="submit" className="justify-self-start" isDisabled={disabled}>{t("common.save")}</Button>}
       </form>}
     </section>

@@ -7,6 +7,7 @@
 
 import * as React from "react";
 import { Button, Modal } from "@heroui/react";
+import { InfoHint } from "@/components/common/info-hint";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import { getAdminMarketServiceDisputes, resolveMarketServiceDispute, type MarketServiceDispute } from "@/lib/market-wallet-api";
 import { formatWalletUnits, parseNonNegativeUsdMinor } from "@/lib/market-wallet-money";
@@ -53,9 +54,9 @@ export function MarketFinanceDisputesPanel() {
   };
 
   return <section className="grid min-w-0 gap-3" aria-label={t("settings.marketFinance.serviceDisputes")}>
-    <div className="grid gap-1">
+    <div className="flex min-w-0 items-center gap-1">
       <h4 className="text-sm font-semibold">{t("settings.marketFinance.serviceDisputes", { count: disputes.length })}</h4>
-      <p className="text-xs text-muted-foreground">{t("settings.marketFinance.serviceDisputesNote")}</p>
+      <InfoHint>{t("settings.marketFinance.serviceDisputesNote")}</InfoHint>
     </div>
     {error && !selected ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
     {disputes.length ? <ul className="grid gap-2">{disputes.map((item) => <li key={item.id} className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-md border border-border px-3 py-2 text-sm">

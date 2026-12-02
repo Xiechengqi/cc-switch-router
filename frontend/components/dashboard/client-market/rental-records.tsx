@@ -7,6 +7,7 @@ import { Button } from "@heroui/react";
 import { ChevronDown, ChevronLeft, ChevronRight, Loader2, MessageCircle, TriangleAlert } from "lucide-react";
 import { useAuth } from "@/components/auth/auth-provider";
 import { useClientChat } from "@/components/chat/client-chat";
+import { InfoHint } from "@/components/common/info-hint";
 import { RentalHistorySection } from "@/components/common/rental-history-section";
 import { ExpandableRecordTable, RecordDetailList, type RecordTableColumn } from "@/components/common/expandable-record-table";
 import { useLocaleText } from "@/components/i18n/locale-provider";
@@ -380,7 +381,10 @@ function RentalDetail({ id, refreshKey, onChanged, onTerminationOpen, onForbidde
                 </p>
               ) : null}
               <section className="grid gap-2">
-                <p className="text-xs text-muted-foreground">{t("clientRentals.financialHelp")}</p>
+                <div className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
+                  <span>{t("rentalAudit.money")}</span>
+                  <InfoHint>{t("clientRentals.financialHelp")}</InfoHint>
+                </div>
                 {row.money ? (
                   <RecordDetailList
                     items={CLIENT_RENTAL_MONEY_FIELDS.map((key) => ({

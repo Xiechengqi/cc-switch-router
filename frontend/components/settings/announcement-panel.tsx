@@ -3,6 +3,7 @@
 import { Eye, Loader2, RotateCcw, Save } from "lucide-react";
 import { Alert, Button, Card, Checkbox, Chip, Modal, ScrollShadow, TextArea } from "@heroui/react";
 import * as React from "react";
+import { InfoHint } from "@/components/common/info-hint";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import { ApiError, getAnnouncement, updateAnnouncement } from "@/lib/api";
 import { sanitizeAnnouncementHtml } from "@/lib/announcement-html";
@@ -134,10 +135,12 @@ export function AnnouncementPanel() {
     <Card className="rounded-lg">
       <Card.Header>
         <div className="flex flex-wrap items-center gap-2">
-          <Card.Title>{t("settings.announcementTitle")}</Card.Title>
+          <span className="inline-flex min-w-0 items-center gap-1">
+            <Card.Title>{t("settings.announcementTitle")}</Card.Title>
+            <InfoHint>{t("settings.announcementDescription")}</InfoHint>
+          </span>
           {dirty ? <Chip color="accent" size="sm" variant="soft">{t("common.changed")}</Chip> : null}
         </div>
-        <Card.Description>{t("settings.announcementDescription")}</Card.Description>
       </Card.Header>
       <Card.Content className="grid gap-4">
         {error ? <Alert status="danger">{error}</Alert> : null}
@@ -149,7 +152,7 @@ export function AnnouncementPanel() {
           </div>
         ) : (
           <>
-            <div className="grid gap-2 rounded-md border bg-background p-3">
+            <div className="flex items-center gap-1 rounded-md border bg-background p-3">
               <Checkbox
                 isSelected={draft.enabled}
                 onChange={(selected: boolean) => setDraft((prev) => ({ ...prev, enabled: selected }))}
@@ -161,7 +164,7 @@ export function AnnouncementPanel() {
                   <span className="font-medium">{t("settings.announcementEnabled")}</span>
                 </Checkbox.Content>
               </Checkbox>
-              <p className="text-sm text-muted-foreground">{t("settings.announcementEnabledDescription")}</p>
+              <InfoHint>{t("settings.announcementEnabledDescription")}</InfoHint>
             </div>
             <div className="grid gap-2">
               <label className="text-sm font-medium" htmlFor="announcement-content-zh">

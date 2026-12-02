@@ -75,7 +75,7 @@ function TrafficPath({ event, names, t }: { event: ModelRouteTrafficEvent; names
     </span>;
   }
   return (
-    <span className="flex min-w-0 flex-wrap items-center gap-1">
+    <span className="flex min-w-0 flex-wrap items-center gap-1 sm:flex-nowrap sm:overflow-hidden">
       {event.attempts.map((attempt, index) => <React.Fragment key={`${attempt.targetShareId}:${index}`}>
         {index ? <><ArrowRight className="size-3 shrink-0 text-muted-foreground/60" aria-hidden /><span className="sr-only">{t("modelHub.traffic.then")}</span></> : null}
         <AttemptChip attempt={attempt} name={names.get(attempt.targetShareId) || attempt.targetShareId} t={t} />
@@ -184,13 +184,16 @@ export function ModelHubTraffic({ events, app, shares, status, locale, t, showAg
           {status === "error" ? <span role="status" className="text-amber-700">{t("modelHub.traffic.error")}</span> : null}
         </div>
         {rows.length ? (
-          <ol className="grid min-w-0 divide-y divide-border overflow-hidden rounded-xl border border-border bg-card" aria-label={t("modelHub.traffic.title")}>
-            <AnimatePresence initial={false}>
+          // A new row pushes the oldest one out. `popLayout` takes the leaving
+          // row out of flow at once, so the list never grows by a row and
+          // snaps back; rows keep one height on wider screens for the same reason.
+          <ol className="relative grid min-w-0 divide-y divide-border overflow-hidden rounded-xl border border-border bg-card" aria-label={t("modelHub.traffic.title")}>
+            <AnimatePresence initial={false} mode="popLayout">
               {visible.map(event => (
                 <motion.li key={event.sequence} layout="position"
                   initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
                   transition={{ duration: 0.35, ease: EASE_OUT }}
-                  className={cn("grid min-w-0 items-center gap-x-3 gap-y-1.5 px-3 py-2",
+                  className={cn("grid min-w-0 items-center gap-x-3 gap-y-1.5 bg-card px-3 py-2 sm:h-12 sm:py-0",
                     showAgent ? "sm:grid-cols-[4.25rem_minmax(0,7rem)_minmax(0,11rem)_minmax(0,1fr)_auto]" : "sm:grid-cols-[4.25rem_minmax(0,11rem)_minmax(0,1fr)_auto]",
                     event.phase === "interrupted" && "bg-amber-50/30", !trafficEnded(event) && "bg-primary/[0.02]")}>
                   <time dateTime={event.startedAt} className="font-mono text-[11px] tabular-nums text-muted-foreground">

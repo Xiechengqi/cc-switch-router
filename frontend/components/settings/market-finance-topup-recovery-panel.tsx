@@ -7,6 +7,7 @@ import { ConfirmAlertDialog } from "@/components/common/confirm-alert-dialog";
 import { WalletBadge } from "@/components/market/wallet-primitives";
 import { TOPUP_RECOVERY_SECTION_ID } from "@/components/settings/market-finance-case-desk";
 import { MarketFinanceTopupOwnerActionDialog, type TopupOwnerAction } from "@/components/settings/market-finance-topup-owner-actions";
+import { InfoHint } from "@/components/common/info-hint";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import { ApiError } from "@/lib/api";
 import {
@@ -213,9 +214,9 @@ export function MarketFinanceTopupRecoveryPanel({ refreshKey, onRecovered }: { r
   return (
     <section id={TOPUP_RECOVERY_SECTION_ID} tabIndex={-1} className="grid min-w-0 scroll-mt-6 gap-3 rounded-xl outline-none focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring" aria-label={t("settings.marketFinance.topupRecovery.title")}>
       <div className="flex items-center justify-between gap-3">
-        <div>
+        <div className="flex min-w-0 items-center gap-1">
           <h4 className="text-sm font-semibold">{t("settings.marketFinance.topupRecovery.title")}</h4>
-          <p className="text-xs text-muted-foreground">{t("settings.marketFinance.topupRecovery.note")}</p>
+          <InfoHint>{t("settings.marketFinance.topupRecovery.note")}</InfoHint>
         </div>
         <Button size="sm" variant="ghost" isDisabled={busy || loadingMore} onPress={() => { setError(""); void reload().catch((cause) => setError(cause instanceof Error ? cause.message : String(cause))); }}>
           <RefreshCw className="size-4" aria-hidden="true" />{t("common.reload")}

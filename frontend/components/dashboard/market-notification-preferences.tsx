@@ -6,6 +6,7 @@
 
 import * as React from "react";
 import { Lock } from "lucide-react";
+import { InfoHint } from "@/components/common/info-hint";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import { WalletSectionLabel } from "@/components/market/wallet-primitives";
 import { messages, type MessageKey } from "@/lib/i18n";
@@ -93,8 +94,10 @@ export function MarketNotificationPreferences() {
     <section className="grid gap-3 rounded-xl border border-border bg-card p-4 sm:p-5" aria-labelledby="market-notification-prefs-title">
       <div className="grid gap-2">
         <WalletSectionLabel>{t("marketNotifications.sectionLabel")}</WalletSectionLabel>
-        <h3 id="market-notification-prefs-title" className="text-sm font-semibold text-foreground">{t("marketNotifications.preferencesTitle")}</h3>
-        <p className="text-sm text-muted-foreground">{t("marketNotifications.preferencesHint")}</p>
+        <div className="flex min-w-0 items-center gap-1">
+          <h3 id="market-notification-prefs-title" className="text-sm font-semibold text-foreground">{t("marketNotifications.preferencesTitle")}</h3>
+          <InfoHint>{t("marketNotifications.preferencesHint")}</InfoHint>
+        </div>
       </div>
       {error ? <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p> : null}
       <p className="sr-only" aria-live="polite">{status}</p>

@@ -4,6 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { Drawer } from "@heroui/react";
 import { UserRound } from "lucide-react";
+import { InfoHint } from "@/components/common/info-hint";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import { ClientOnlineHeatmap } from "@/components/dashboard/client-online-heatmap";
 import { drawerDialogClassName } from "@/components/dashboard/share-dashboard-utils";
@@ -269,9 +270,11 @@ function ClientDetailDrawer({
             {listing ? (
               <div className="grid gap-6">
                 <section className={section}>
-                  <h3 className={label}>{t("clientMarket.detail.egress")}</h3>
+                  <div className="flex min-w-0 items-center gap-1">
+                    <h3 className={label}>{t("clientMarket.detail.egress")}</h3>
+                    <InfoHint className="normal-case">{t("clientMarket.detail.egressHint")}</InfoHint>
+                  </div>
                   <ClientEgressLine listing={listing} emphasize />
-                  <p className="text-xs leading-5 text-muted-foreground">{t("clientMarket.detail.egressHint")}</p>
                 </section>
                 <section className={section}>
                   <h3 className={label}>{t("clientMarket.detail.reliability")}</h3>

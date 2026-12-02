@@ -26,6 +26,7 @@ import * as React from "react";
 import { useAuth } from "@/components/auth/auth-provider";
 import { ConfirmAlertDialog } from "@/components/common/confirm-alert-dialog";
 import { CompactSelect } from "@/components/common/compact-select";
+import { InfoHint } from "@/components/common/info-hint";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import { AlertChannelsPanel } from "@/components/settings/alert-channels-panel";
 import { EmailChannelPanel } from "@/components/settings/email-channel-panel";
@@ -389,9 +390,9 @@ function SettingsWorkspace() {
   return (
     <main className="settings-surface mx-auto grid w-[calc(100%-2rem)] max-w-7xl gap-5 pb-10 text-foreground">
       <header className="grid gap-4 border-b pb-5 pt-2 md:grid-cols-[minmax(0,1fr)_auto] md:items-end">
-        <div>
+        <div className="flex min-w-0 items-center gap-1">
           <h1 className="font-display text-3xl">{t("settings.title")}</h1>
-          <p className="mt-2 max-w-3xl text-sm text-muted-foreground">{t("settings.workspaceDescription")}</p>
+          <InfoHint>{t("settings.workspaceDescription")}</InfoHint>
         </div>
         <div className="flex flex-wrap justify-end gap-2">
           <Button variant="outline" onClick={() => reloadAll()} isDisabled={!!busy}>
@@ -470,14 +471,19 @@ function SettingsWorkspace() {
           ) : (
             <div className="grid gap-8">
               <div>
-                <h2 className="font-display text-2xl">
-                  {searching ? t("settings.searchResults") : settingsCategoryLabel(t, category)}
-                </h2>
-                <p className="mt-2 text-sm text-muted-foreground">
-                  {searching
-                    ? t("settings.searchResultCount", { count: shownFields.length + matchingSections.length })
-                    : settingsCategoryDescription(t, category)}
-                </p>
+                <div className="flex min-w-0 items-center gap-1">
+                  <h2 className="font-display text-2xl">
+                    {searching ? t("settings.searchResults") : settingsCategoryLabel(t, category)}
+                  </h2>
+                  {!searching && settingsCategoryDescription(t, category)
+                    ? <InfoHint>{settingsCategoryDescription(t, category)}</InfoHint>
+                    : null}
+                </div>
+                {searching ? (
+                  <p className="mt-2 text-sm text-muted-foreground">
+                    {t("settings.searchResultCount", { count: shownFields.length + matchingSections.length })}
+                  </p>
+                ) : null}
               </div>
 
               {!searching && activeCategory === "deployment" && snapshot ? (
@@ -988,8 +994,10 @@ function SettingsOverview({
 
       {pendingItems.length ? (
         <section>
-          <h2 className="font-display text-2xl">{t("settings.pendingRestartTitle")}</h2>
-          <p className="mt-2 text-sm text-muted-foreground">{t("settings.pendingRestartListDescription")}</p>
+          <div className="flex min-w-0 items-center gap-1">
+            <h2 className="font-display text-2xl">{t("settings.pendingRestartTitle")}</h2>
+            <InfoHint>{t("settings.pendingRestartListDescription")}</InfoHint>
+          </div>
           <div className="mt-4 grid gap-1 rounded-md bg-muted/30 p-1">
             {pendingItems.map(({ field, entry }) => {
               const category = snapshot.schema.categories.find((item) => item.id === field.category);
@@ -1219,6 +1227,7 @@ function SettingsFieldRow({
 }) {
   const inputValue = String(value ?? "");
   const readOnly = field.tier === "bootstrap";
+  const description = settingsFieldDescription(t, field);
   const rowState = errors.length
     ? "bg-danger/5 hover:bg-danger/10"
     : dirty
@@ -1230,14 +1239,16 @@ function SettingsFieldRow({
     <div id={`settings-field-${field.key}`} className={`grid gap-4 rounded-sm px-4 py-5 transition-colors md:grid-cols-[minmax(230px,0.9fr)_minmax(0,1.1fr)] ${rowState}`}>
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-2">
-          <label className="font-medium" htmlFor={readOnly ? undefined : field.key}>{settingsFieldLabel(t, field)}</label>
+          <span className="inline-flex min-w-0 items-center gap-1">
+            <label className="font-medium" htmlFor={readOnly ? undefined : field.key}>{settingsFieldLabel(t, field)}</label>
+            {description ? <InfoHint label={t("settings.aboutField", { field: settingsFieldLabel(t, field) })}>{description}</InfoHint> : null}
+          </span>
           {readOnly ? <Chip size="sm" variant="soft">{t("settings.tier.readOnly")}</Chip> : null}
           {field.required && !readOnly ? <Chip size="sm" variant="soft">{t("common.required")}</Chip> : null}
           {field.restartRequired && !readOnly ? <Chip color="warning" size="sm" variant="soft">{t("common.restartRequired")}</Chip> : null}
           {field.risk === "critical" && !readOnly ? <Chip color="danger" size="sm" variant="soft">{t("settings.highRisk")}</Chip> : null}
           {dirty ? <Chip color="accent" size="sm" variant="soft">{t("common.changed")}</Chip> : null}
         </div>
-        <p className="mt-2 text-sm leading-6 text-muted-foreground">{settingsFieldDescription(t, field)}</p>
         <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
           <code className="break-all">{field.key}</code>
           <span>·</span>

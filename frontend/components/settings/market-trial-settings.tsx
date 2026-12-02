@@ -1,6 +1,7 @@
 "use client";
 import * as React from "react";
 import { Button } from "@heroui/react";
+import { InfoHint } from "@/components/common/info-hint";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import { WALLET_INPUT } from "@/components/market/wallet-primitives";
 import { ApiError } from "@/lib/api";
@@ -34,17 +35,15 @@ export function MarketTrialSettings() {
   };
   const disabled = busy || !policy || policy.canEdit === false;
   return <section className="grid min-w-0 gap-4 rounded-xl border border-border bg-card p-5" aria-labelledby="market-trial-title">
-    <div><h3 id="market-trial-title" className="text-base font-semibold">{t("marketTrial.title")}</h3><p className="mt-1 text-sm leading-6 text-muted-foreground">{t("marketTrial.help")}</p></div>
+    <div className="flex min-w-0 items-center gap-1"><h3 id="market-trial-title" className="text-base font-semibold">{t("marketTrial.title")}</h3><InfoHint>{t("marketTrial.help")}</InfoHint></div>
     {error ? <p role="alert" className="text-sm text-danger">{error}</p> : null}
     {saved ? <p role="status" className="text-sm text-success">{t("walletPolicy.saved")}</p> : null}
     {!policy || stale ? <Button variant="secondary" onPress={() => setAttempt((n) => n + 1)}>{t("settings.marketFinance.refresh")}</Button> : null}
     <form onSubmit={(e) => void save(e)} className="grid gap-4 sm:grid-cols-2">
-      <label className="grid gap-1 text-sm">{t("walletPolicy.clientTrialHours")}<input aria-label={t("walletPolicy.clientTrialHours")} className={WALLET_INPUT} type="number" min={0} max={720} step={1} required value={client} onChange={(e) => { setClient(e.target.value); setSaved(false); }} disabled={disabled} /></label>
-      <label className="grid gap-1 text-sm">{t("marketTrial.shareHours")}<input aria-label={t("marketTrial.shareHours")} className={WALLET_INPUT} type="number" min={0} max={720} step={1} required value={share} onChange={(e) => { setShare(e.target.value); setSaved(false); }} disabled={disabled} /></label>
+      <div className="grid gap-1 text-sm"><span className="inline-flex min-w-0 items-center gap-1"><label htmlFor="market-trial-client-hours">{t("walletPolicy.clientTrialHours")}</label><InfoHint>{t("clientTrial.settings")}</InfoHint></span><input id="market-trial-client-hours" aria-label={t("walletPolicy.clientTrialHours")} className={WALLET_INPUT} type="number" min={0} max={720} step={1} required value={client} onChange={(e) => { setClient(e.target.value); setSaved(false); }} disabled={disabled} /></div>
+      <div className="grid gap-1 text-sm"><span className="inline-flex min-w-0 items-center gap-1"><label htmlFor="market-trial-share-hours">{t("marketTrial.shareHours")}</label><InfoHint>{t("marketTrial.rules")}</InfoHint></span><input id="market-trial-share-hours" aria-label={t("marketTrial.shareHours")} className={WALLET_INPUT} type="number" min={0} max={720} step={1} required value={share} onChange={(e) => { setShare(e.target.value); setSaved(false); }} disabled={disabled} /></div>
       <label className="grid gap-1 text-sm">{t("marketTrial.shareTokens")}<input aria-label={t("marketTrial.shareTokens")} className={WALLET_INPUT} inputMode="decimal" required value={tokens} onChange={(e) => { setTokens(e.target.value); setSaved(false); }} disabled={disabled || share === "0"} /></label>
       <label className="grid gap-1 text-sm">{t("marketTrial.shareValue")}<span className="relative block"><span aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">$</span><input aria-label={t("marketTrial.shareValue")} className={`${WALLET_INPUT} w-full pl-6`} inputMode="decimal" required value={value} onChange={(e) => { setValue(e.target.value); setSaved(false); }} disabled={disabled || share === "0"} /></span></label>
-      <p className="text-xs leading-6 text-muted-foreground sm:col-span-2">{t("marketTrial.rules")}</p>
-      <p className="text-xs leading-6 text-muted-foreground sm:col-span-2">{t("clientTrial.settings")}</p>
       <Button type="submit" variant="primary" isDisabled={disabled || stale}>{busy ? t("common.loading") : t("common.save")}</Button>
     </form>
   </section>;

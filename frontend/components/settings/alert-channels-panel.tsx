@@ -4,6 +4,7 @@ import { Alert, Button, Chip } from "@heroui/react";
 import { Bell, Bot, ExternalLink, Loader2, RefreshCw, Send } from "lucide-react";
 import Link from "next/link";
 import * as React from "react";
+import { InfoHint } from "@/components/common/info-hint";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import { alertChannelLabel } from "@/lib/alerting";
 import {
@@ -73,13 +74,13 @@ export function AlertChannelsPanel({
   return (
     <section className="grid gap-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
+        <div className="flex min-w-0 items-center gap-1">
           <h3 className="text-sm font-semibold">{t("settings.alertChannels.title")}</h3>
-          <p className="mt-1 text-sm text-muted-foreground">
+          <InfoHint>
             {t(channel
               ? `settings.alertChannels.description.${channel}` as Parameters<typeof t>[0]
               : "settings.alertChannels.description")}
-          </p>
+          </InfoHint>
         </div>
         <Button variant="ghost" size="sm" onClick={() => void load()} isDisabled={!!busy}>
           {busy === "load" ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}

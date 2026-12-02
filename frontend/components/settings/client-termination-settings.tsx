@@ -1,6 +1,7 @@
 "use client";
 import * as React from "react";
 import { Button } from "@heroui/react";
+import { InfoHint } from "@/components/common/info-hint";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import { WALLET_INPUT } from "@/components/market/wallet-primitives";
 import { getClientTerminationPolicy, saveClientTerminationPolicy, parseTerminationRate, type ClientTerminationPolicy } from "@/lib/client-termination";
@@ -26,7 +27,7 @@ export function ClientTerminationSettings() {
     finally { setBusy(false); }
   };
   return <section className="grid gap-3 rounded-xl border border-border bg-card p-5">
-    <h3 className="text-base font-semibold">{t("clientTermination.policyTitle")}</h3><p className="text-sm leading-6 text-muted-foreground">{t("clientTermination.policyHelp")}</p>
+    <div className="flex min-w-0 items-center gap-1"><h3 className="text-base font-semibold">{t("clientTermination.policyTitle")}</h3><InfoHint>{t("clientTermination.policyHelp")}</InfoHint></div>
     {error ? <p role="alert" className="text-sm text-danger">{error}</p> : null}
     {saved ? <p role="status" className="text-sm text-success">{t("walletPolicy.saved")}</p> : null}
     <form onSubmit={event => void save(event)} className="flex flex-wrap items-end gap-3"><label className="grid gap-1 text-sm">{t("clientTermination.rate")}<input className={WALLET_INPUT} value={rate} inputMode="decimal" onChange={e => {setRate(e.target.value); setSaved(false);}} disabled={!policy?.canEdit || busy} /></label><Button type="submit" variant="primary" isDisabled={!policy?.canEdit || busy}>{t(busy ? "common.loading" : "common.save")}</Button><Button variant="ghost" onPress={() => void load()}>{t("common.reload")}</Button></form>

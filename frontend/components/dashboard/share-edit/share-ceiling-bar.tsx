@@ -67,9 +67,8 @@ export function ShareCeilingBar({
     <div className="grid gap-3">
       <div className="flex min-w-0 items-start justify-between gap-3">
         <div className="grid min-w-0 gap-1">
-          <ShareEditSubheading>{t("dashboard.shareCeiling.title")}</ShareEditSubheading>
+          <ShareEditSubheading hint={t("dashboard.shareCeiling.hint")}>{t("dashboard.shareCeiling.title")}</ShareEditSubheading>
           <div className="text-sm tabular-nums text-foreground [overflow-wrap:anywhere]">{summary}</div>
-          <p className="text-xs leading-relaxed text-muted-foreground">{t("dashboard.shareCeiling.hint")}</p>
         </div>
         {editable ? (
           <Button

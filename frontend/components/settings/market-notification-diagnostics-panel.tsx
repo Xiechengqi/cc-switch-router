@@ -5,6 +5,7 @@ import { Alert, Button, Card, Chip } from "@heroui/react";
 import { Loader2, RefreshCw } from "lucide-react";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import { CompactSelect } from "@/components/common/compact-select";
+import { InfoHint } from "@/components/common/info-hint";
 import { authFetch } from "@/lib/auth";
 import { parseJson } from "@/lib/api";
 import { messages, type MessageKey } from "@/lib/i18n";
@@ -44,7 +45,7 @@ export function MarketNotificationDiagnosticsPanel() {
   };
   return <Card className="rounded-lg">
     <Card.Header className="flex-row items-start justify-between gap-4 space-y-0">
-      <div><Card.Title>{t("settings.marketNotifications.title")}</Card.Title><Card.Description>{t("settings.marketNotifications.hint")}</Card.Description></div>
+      <div className="flex min-w-0 items-center gap-1"><Card.Title>{t("settings.marketNotifications.title")}</Card.Title><InfoHint>{t("settings.marketNotifications.hint")}</InfoHint></div>
       <Button variant="outline" onClick={() => void load()} isDisabled={loading} aria-label={t("common.reload")}>
         {loading ? <Loader2 className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}{t("common.reload")}
       </Button>

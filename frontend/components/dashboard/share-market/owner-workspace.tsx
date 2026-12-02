@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { useClientChat } from "@/components/chat/client-chat";
 import { CompactSelect } from "@/components/common/compact-select";
+import { InfoHint } from "@/components/common/info-hint";
 import { ConfirmAlertDialog } from "@/components/common/confirm-alert-dialog";
 import { SegmentedControl } from "@/components/common/segmented-control";
 import { SeatTerminationFields } from "@/components/dashboard/share-market/seat-termination-fields";
@@ -559,10 +560,16 @@ function SeatFields({
               </span>
             </label>
           </div>
-          <p className="text-xs leading-6 text-muted-foreground">{t("marketTrial.overrideHelp")}</p>
-          {usd && draft.valueLimit.trim() ? <p className="text-xs leading-5 text-muted-foreground">{t("shareMarket.quota.usdTrial")}</p> : null}
+          <div className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
+            {trialPolicy ? <span className="min-w-0">{t(usd ? "marketTrial.valueDefaults" : "marketTrial.defaults", { hours: trialPolicy.shareHours, tokens: trialPolicy.shareTokens > 0 ? formatTokenMillions(trialPolicy.shareTokens, locale) : t("marketTrial.timeOnly"), amount: trialPolicy.shareValueUsdMicros !== "0" ? formatUsdLimit(trialPolicy.shareValueUsdMicros) : t("marketTrial.timeOnly") })}</span> : null}
+            <InfoHint label={t("shareMarket.dialog.trialHours")}>
+              <span className="grid gap-1.5">
+                <span>{t("marketTrial.overrideHelp")}</span>
+                {usd && draft.valueLimit.trim() ? <span>{t("shareMarket.quota.usdTrial")}</span> : null}
+              </span>
+            </InfoHint>
+          </div>
           {needsValueTrialUpgrade ? <p role="alert" className="text-xs text-danger">{t("shareMarket.quota.usdTrialUpgrade")}</p> : null}
-          {trialPolicy ? <p className="text-xs text-muted-foreground">{t(usd ? "marketTrial.valueDefaults" : "marketTrial.defaults", { hours: trialPolicy.shareHours, tokens: trialPolicy.shareTokens > 0 ? formatTokenMillions(trialPolicy.shareTokens, locale) : t("marketTrial.timeOnly"), amount: trialPolicy.shareValueUsdMicros !== "0" ? formatUsdLimit(trialPolicy.shareValueUsdMicros) : t("marketTrial.timeOnly") })}</p> : null}
           {trialError ? <p role="alert" className="text-xs text-danger">{trialError}</p> : null}
           <SeatTerminationFields
             value={draft.termination}
@@ -903,9 +910,9 @@ function ReopenListingDialog({
 
                 {existing.length ? (
                   <section className="grid gap-3">
-                    <div>
+                    <div className="flex min-w-0 items-center gap-1">
                       <strong className="text-sm text-slate-900">{t("shareMarket.reopen.existingSeats")}</strong>
-                      <p className="mt-0.5 text-xs text-slate-500">{t("shareMarket.reopen.existingSeatsHint")}</p>
+                      <InfoHint>{t("shareMarket.reopen.existingSeatsHint")}</InfoHint>
                     </div>
                     {existing.map((item, index) => (
                       <section key={item.seat.id} className="grid gap-3 border-t border-slate-200 pt-4">
@@ -1689,9 +1696,9 @@ export function ShareMarketOwnerWorkspace({
       return (
         <div className="grid min-w-0 gap-5">
           {showHeading ? (
-            <div>
+            <div className="flex min-w-0 items-center gap-1">
               <h2 className="text-sm font-semibold text-slate-900">{t("shareMarket.workspace.selling")}</h2>
-              <p className="mt-0.5 text-xs text-slate-500">{t("shareMarket.workspace.sellingHint")}</p>
+              <InfoHint>{t("shareMarket.workspace.sellingHint")}</InfoHint>
             </div>
           ) : null}
           {error ? <p className="border-l-2 border-rose-400 bg-rose-50 px-3 py-2 text-sm text-rose-700">{error}</p> : null}

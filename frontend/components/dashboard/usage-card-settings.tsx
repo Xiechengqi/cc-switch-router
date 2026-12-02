@@ -4,6 +4,7 @@ import * as React from "react";
 import { Checkbox } from "@heroui/react";
 import { ChevronRight, Loader2 } from "lucide-react";
 import { useAuth } from "@/components/auth/auth-provider";
+import { InfoHint } from "@/components/common/info-hint";
 import { AccountInlineLoading, AccountSectionError } from "@/components/dashboard/account-section";
 import { UsageEmbedBuilder } from "@/components/dashboard/usage-embed-builder";
 import { useLocaleText } from "@/components/i18n/locale-provider";
@@ -134,8 +135,10 @@ function UsageCardSettingsBody() {
         </>
       ) : null}
       <div className="grid gap-2">
-        <h4 className="text-sm font-semibold text-foreground">{t("account.consumerUsage.embed")}</h4>
-        <p className="text-sm text-muted-foreground">{t("account.consumerUsage.embedHint")}</p>
+        <div className="flex min-w-0 items-center gap-1">
+          <h4 className="text-sm font-semibold text-foreground">{t("account.consumerUsage.embed")}</h4>
+          <InfoHint>{t("account.consumerUsage.embedHint")}</InfoHint>
+        </div>
         <UsageEmbedBuilder
           host={host}
           userId={cardSettings?.userId || ""}

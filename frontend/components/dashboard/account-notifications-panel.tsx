@@ -7,6 +7,7 @@ import { AlertTriangle, Bell, ExternalLink, Loader2, Mail, RefreshCw, Send, Smar
 import { useAuth } from "@/components/auth/auth-provider";
 import { ChoiceCard } from "@/components/common/choice-card";
 import { ConfirmAlertDialog } from "@/components/common/confirm-alert-dialog";
+import { InfoHint } from "@/components/common/info-hint";
 import { SegmentedControl } from "@/components/common/segmented-control";
 import { AccountInlineLoading, AccountSectionError, AccountSectionHeader } from "@/components/dashboard/account-section";
 import { MarketNotificationPreferences } from "@/components/dashboard/market-notification-preferences";
@@ -710,9 +711,9 @@ function AccountNotificationHistory({ accountKey }: { accountKey: string }) {
   return (
     <section className="grid gap-3">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
+        <div className="flex min-w-0 items-center gap-1">
           <h3 className="text-sm font-semibold text-foreground">{t("account.notifications.historyTitle")}</h3>
-          <p className="mt-0.5 text-sm text-muted-foreground">{t("account.notifications.historyHint")}</p>
+          <InfoHint>{t("account.notifications.historyHint")}</InfoHint>
         </div>
         <Button size="sm" variant="outline" isDisabled={loading} onClick={() => void load(false)}>
           {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}

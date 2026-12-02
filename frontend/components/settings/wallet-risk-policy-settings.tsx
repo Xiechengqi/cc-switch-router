@@ -3,6 +3,7 @@
 import * as React from "react";
 import { Button } from "@heroui/react";
 import { ConfirmAlertDialog } from "@/components/common/confirm-alert-dialog";
+import { InfoHint } from "@/components/common/info-hint";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import { WALLET_INPUT } from "@/components/market/wallet-primitives";
 import { ApiError } from "@/lib/api";
@@ -122,8 +123,10 @@ export function WalletRiskPolicySettings({ active }: { active: boolean }) {
         {loadError != null && <p role="alert" className="basis-full text-sm text-destructive">{walletErrorText(loadError, t, locale)}</p>}
       </section>
       <form aria-label={t("walletSecurity.riskTitle")} className="grid gap-4 rounded-lg border border-border p-4 sm:p-5" onSubmit={e => { e.preventDefault(); void submit(); }}>
-        <h3 className="font-semibold">{t("walletSecurity.riskTitle")}</h3>
-        <p className="text-sm text-muted-foreground">{t("walletSecurity.riskHelp")}</p>
+        <div className="flex min-w-0 items-center gap-1">
+          <h3 className="font-semibold">{t("walletSecurity.riskTitle")}</h3>
+          <InfoHint>{t("walletSecurity.riskHelp")}</InfoHint>
+        </div>
         <div className="grid gap-4 sm:grid-cols-2">
           {amounts.map(field => <label key={field} className="grid gap-1 text-sm">{t(`walletSecurity.${field}`)}
             <input inputMode="decimal" className={WALLET_INPUT} value={String(draft[field] ?? displayValue(policy, field))} disabled={busy} required onChange={e => edit(field, e.target.value)} />

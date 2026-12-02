@@ -13,6 +13,7 @@ import * as React from "react";
 import { Button, Modal } from "@heroui/react";
 import { ChevronLeft, ChevronRight, Loader2, RefreshCw, RotateCcw, Search, SlidersHorizontal } from "lucide-react";
 import { CompactSelect } from "@/components/common/compact-select";
+import { InfoHint } from "@/components/common/info-hint";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import { ApiError } from "@/lib/api";
 import {
@@ -284,7 +285,7 @@ function RentalDetail<R extends RentalAuditBaseRecord, D extends RentalAuditBase
         <div className="flex flex-wrap gap-2 text-xs">{config.badges(record).map(badge => <span key={badge} className="rounded bg-muted px-2 py-1">{badge}</span>)}</div>
         <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{config.facts(detail).map(([label, value]) => <div key={label}><dt className="text-xs text-muted-foreground">{label}</dt><dd className="mt-0.5 break-all text-sm">{value || t("rentalAudit.notRecorded")}</dd></div>)}</dl>
         <p className="text-xs text-muted-foreground">{config.note(detail)}</p>
-        <section className="grid gap-3 rounded-lg border border-border bg-muted/20 p-3"><h3 className="text-sm font-semibold">{t("rentalAudit.money")}</h3><p className="text-xs leading-relaxed text-muted-foreground">{t("rentalAudit.financialHelp")}</p>
+        <section className="grid gap-3 rounded-lg border border-border bg-muted/20 p-3"><div className="flex min-w-0 items-center gap-1"><h3 className="text-sm font-semibold">{t("rentalAudit.money")}</h3><InfoHint>{t("rentalAudit.financialHelp")}</InfoHint></div>
           {record.money ? <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{AUDIT_MONEY_FIELDS.map(field => <div key={field}><dt className="text-xs text-muted-foreground">{t(`rentalAudit.${field}`)}</dt><dd className="mt-0.5 text-sm tabular-nums">{formatWalletUnits(record.money![field], "$", locale)}</dd></div>)}{detail.settlement?.heldUnits != null ? <div><dt className="text-xs text-muted-foreground">{t("rentalAudit.held")}</dt><dd className="text-sm tabular-nums">{formatWalletUnits(detail.settlement.heldUnits, "$", locale)}</dd></div> : null}</dl> : <p className="text-sm">{t("rentalAudit.moneyUnavailable")}</p>}
         </section>
         {config.extra?.(detail)}

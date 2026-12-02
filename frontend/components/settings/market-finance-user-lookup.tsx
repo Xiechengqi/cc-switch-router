@@ -5,6 +5,7 @@
 import * as React from "react";
 import { Alert, Button } from "@heroui/react";
 import { Loader2, Search } from "lucide-react";
+import { InfoHint } from "@/components/common/info-hint";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import { ApiError } from "@/lib/api";
 import { lookupMarketFinanceUser, type MarketFinanceTopup, type MarketFinanceUserLookup, type MarketWalletTopup } from "@/lib/market-wallet-api";
@@ -60,9 +61,9 @@ export function MarketFinanceUserLookup({ refreshKey }: { refreshKey: number }) 
 
   return (
     <section className="grid min-w-0 gap-3" aria-labelledby="market-finance-lookup-title">
-      <div className="grid gap-1">
+      <div className="flex min-w-0 items-center gap-1">
         <h4 id="market-finance-lookup-title" className="text-sm font-semibold">{t("settings.marketFinance.lookup.title")}</h4>
-        <p className="text-xs text-muted-foreground">{t("settings.marketFinance.lookup.note")}</p>
+        <InfoHint>{t("settings.marketFinance.lookup.note")}</InfoHint>
       </div>
       <form className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-end" onSubmit={(event) => void submit(event)}>
         <OwnerField className="flex-1" type="email" label={t("settings.marketFinance.lookup.email")} value={email} onChange={(event) => setEmail(event.target.value)} maxLength={320} placeholder="buyer@example.com" />

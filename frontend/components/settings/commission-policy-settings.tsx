@@ -6,6 +6,7 @@
  */
 import * as React from "react";
 import { Button } from "@heroui/react";
+import { InfoHint } from "@/components/common/info-hint";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import { WALLET_INPUT } from "@/components/market/wallet-primitives";
 import { ApiError } from "@/lib/api";
@@ -37,9 +38,9 @@ export function CommissionPolicyForm({ policy, rate, busy, error, saved, stale, 
   const noticeId = `${id}-notice`;
   return (
     <section className="grid min-w-0 gap-4 rounded-xl border border-border bg-card p-5" aria-labelledby={titleId} aria-busy={busy}>
-      <div className="grid gap-1">
+      <div className="flex min-w-0 items-center gap-1">
         <h3 id={titleId} className="min-w-0 break-words text-base font-semibold">{t("commission.title")}</h3>
-        <p className="text-sm leading-6 text-muted-foreground">{t("commission.help")}</p>
+        <InfoHint>{t("commission.help")}</InfoHint>
       </div>
       {!policy && !error ? <p role="status" className="text-sm text-muted-foreground">{t("common.loading")}</p> : null}
       <p id={errorId} role={error ? "alert" : undefined} className="min-h-6 text-sm text-destructive">{error}</p>

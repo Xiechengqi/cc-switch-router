@@ -3,6 +3,7 @@
 /* Buyer's own service disputes: status, resolution and refunded amount. */
 
 import * as React from "react";
+import { InfoHint } from "@/components/common/info-hint";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import { WalletBadge } from "@/components/market/wallet-primitives";
 import { messages, type MessageKey } from "@/lib/i18n";
@@ -31,9 +32,9 @@ export function MarketBuyerDisputesList() {
 
   return (
     <section className="grid min-w-0 gap-3 rounded-xl border border-border bg-card p-5" aria-labelledby="market-buyer-disputes-title">
-      <div className="grid gap-1">
+      <div className="flex min-w-0 items-center gap-1">
         <h2 id="market-buyer-disputes-title" className="text-base font-semibold">{t("marketWallet.disputes.title")}</h2>
-        <p className="text-sm text-muted-foreground">{t("marketWallet.disputes.help")}</p>
+        <InfoHint>{t("marketWallet.disputes.help")}</InfoHint>
       </div>
       {error ? <p role="alert" className="rounded-md bg-destructive/5 px-3 py-2 text-sm text-destructive">{error}</p> : null}
       <ul className="grid gap-2">
