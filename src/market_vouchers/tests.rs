@@ -534,9 +534,12 @@ fn public_listings_show_terms_but_never_payment_details() {
     assert_eq!(one_face["items"].as_array().unwrap().len(), 1);
     assert_eq!(one_face["items"][0]["faceMinor"], json!(100));
     assert_ne!(one_face["items"][0]["sellerTag"], json!(""));
-    // The seller's own listings stay on "My cards", not in the market.
+    assert_eq!(one_face["items"][0]["mine"], json!(false));
+    // Sellers see their own listings exactly as buyers do, marked as theirs.
     let own = read::public_listings(&c, Some(&seller.user_id), &query(json!({})), AT).unwrap();
-    assert!(own["items"].as_array().unwrap().is_empty());
+    let own = own["items"].as_array().unwrap();
+    assert_eq!(own.len(), 2);
+    assert!(own.iter().all(|item| item["mine"] == json!(true)));
     assert!(read::public_listings(&c, None, &query(json!({"face":200})), AT).is_err());
 
     // Pausing wallet transfers is the voucher market's emergency stop.
@@ -545,4 +548,63 @@ fn public_listings_show_terms_but_never_payment_details() {
     let closed = read::public_listings(&c, None, &query(json!({})), AT).unwrap();
     assert_eq!(closed["trading"], json!(false));
     assert!(closed["items"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn restock_and_withdraw_move_stock_but_keep_the_terms_buyers_reviewed() {
+    let (c, seller, buyer) = fixture(1_500);
+    let first = issue(&c, &seller, 100);
+    let id = listing(&c, &seller, &first);
+    let more: Vec<String> = (0..3).map(|_| issue(&c, &seller, 100)).collect();
+    let other = issue(&c, &seller, 1000);
+    let restock = |ids: &[String], version: i64| {
+        transaction(&c, |tx| orders::restock(tx, &seller, &id, version, ids, AT))
+    };
+    assert!(
+        restock(std::slice::from_ref(&other), 1).is_err(),
+        "faces never mix"
+    );
+    assert!(restock(&more, 2).is_err(), "a stale version is refused");
+    restock(&more, 1).unwrap();
+    let mine = |c: &Connection| view(c, &seller, "myListings", "", AT).unwrap()["items"][0].clone();
+    assert_eq!(mine(&c)["stock"], json!(4));
+    assert_eq!(mine(&c)["version"], json!(1));
+    assert!(mine(&c)["hiddenReason"].is_null());
+
+    // A buyer holding version 1 still orders after the restock.
+    buy(&c, &buyer, &id);
+    let withdraw = |who: &AuthSession, quantity: i64| {
+        transaction(&c, |tx| orders::withdraw(tx, who, &id, 1, quantity, AT))
+    };
+    assert!(withdraw(&buyer, 1).is_err(), "only the seller withdraws");
+    assert!(
+        withdraw(&seller, 4).is_err(),
+        "reserved cards stay with the order"
+    );
+    withdraw(&seller, 3).unwrap();
+    assert_eq!(mine(&c)["stock"], json!(0));
+    assert_eq!(mine(&c)["hiddenReason"], json!("empty"));
+    let count = |state: &str| -> i64 {
+        c.query_row(
+            "SELECT COUNT(*) FROM market_voucher_cards WHERE holder=?1 AND state=?2",
+            params![seller.user_id, state],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    assert_eq!((count("held"), count("locked")), (4, 1));
+
+    // The listing kept its terms, so restocking it is one step.
+    let back: Vec<String> = c
+        .prepare("SELECT id FROM market_voucher_cards WHERE holder=?1 AND state='held' AND face_minor=100")
+        .unwrap()
+        .query_map(params![seller.user_id], |r| r.get(0))
+        .unwrap()
+        .collect::<crate::db::Result<_>>()
+        .unwrap();
+    restock(&back, 1).unwrap();
+    c.execute("UPDATE market_wallet_policy SET transfers_paused=1", [])
+        .unwrap();
+    assert_eq!(mine(&c)["stock"], json!(3));
+    assert_eq!(mine(&c)["hiddenReason"], json!("closed"));
 }

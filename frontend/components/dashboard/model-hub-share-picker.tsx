@@ -5,7 +5,8 @@ import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, us
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { LayoutGroup, MotionConfig, motion } from "motion/react";
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronDown, ChevronUp, GripVertical } from "lucide-react";
+import { ChevronDown, ChevronUp, GripVertical } from "lucide-react";
+import { TRANSFER_EMPTY, TRANSFER_LAYOUT_TRANSITION, TransferDirectionIcon, TransferPane, TransferPanes, transferFocusRing, transferInButton, transferOutButton } from "@/components/common/transfer-panes";
 import { RoutingShareSummary, type RoutingShareSummaryProps } from "./model-hub-share-summary";
 import { QueueRowTraffic } from "./model-hub-traffic";
 import type { ShareRouteTraffic } from "@/lib/model-routing-traffic";
@@ -15,19 +16,8 @@ import { cn } from "@/lib/utils";
 
 // Each row carries its own arrow toward the other pane; there is no separate
 // selection step. A moved row keeps its layoutId, so it travels across panes.
-const LAYOUT_TRANSITION = { layout: { duration: 0.42, ease: [0.16, 1, 0.3, 1] as const } };
-const focusRing = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
-const iconButton = cn("inline-flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors duration-200 hover:bg-secondary hover:text-foreground active:bg-secondary disabled:pointer-events-none disabled:opacity-30 pointer-coarse:size-11", focusRing);
-const arrowButton = cn("inline-flex size-9 shrink-0 items-center justify-center rounded-full border bg-card shadow-[0_1px_3px_rgba(0,0,0,0.06)] transition-all duration-200 ease-out hover:-translate-y-0.5 active:scale-95 disabled:pointer-events-none disabled:opacity-30 motion-reduce:transform-none pointer-coarse:size-11", focusRing);
-const addButton = cn(arrowButton, "border-border text-primary group-hover/row:border-primary/40 hover:border-slate-400 hover:bg-slate-50 hover:text-slate-900");
-const removeButton = cn(arrowButton, "border-border text-muted-foreground hover:border-red-200 hover:bg-red-50 hover:text-red-600");
-
-function DirectionIcon({ toward }: { toward: "queue" | "pool" }) {
-  // Side by side the arrow points across; stacked (narrow) it points up/down.
-  return toward === "queue"
-    ? <><ArrowRight className="model-route-transfer-horizontal size-4" aria-hidden /><ArrowDown className="model-route-transfer-vertical size-4" aria-hidden /></>
-    : <><ArrowLeft className="model-route-transfer-horizontal size-4" aria-hidden /><ArrowUp className="model-route-transfer-vertical size-4" aria-hidden /></>;
-}
+const LAYOUT_TRANSITION = TRANSFER_LAYOUT_TRANSITION;
+const iconButton = cn("inline-flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors duration-200 hover:bg-secondary hover:text-foreground active:bg-secondary disabled:pointer-events-none disabled:opacity-30 pointer-coarse:size-11", transferFocusRing);
 
 function RankBadge({ index, t }: { index: number; t: RoutingShareSummaryProps["t"] }) {
   if (index === 0) {
@@ -60,8 +50,8 @@ function QueueRow({ id, index, total, disabled, locked, layoutKey, traffic, onRe
             : index === 0 ? "border-primary/25 bg-primary/[0.03]" : "border-border bg-card",
           isDragging && "shadow-[0_20px_25px_rgba(0,0,0,0.1)] ring-2 ring-primary/30")}>
         <button ref={buttonRef} type="button" disabled={locked} onClick={onRemove} data-model-route-target={summary.shareId}
-          className={removeButton} aria-label={summary.t("modelHub.removeFromQueue", { name })} title={summary.t("modelHub.removeFromQueue", { name })}>
-          <DirectionIcon toward="pool" />
+          className={transferOutButton} aria-label={summary.t("modelHub.removeFromQueue", { name })} title={summary.t("modelHub.removeFromQueue", { name })}>
+          <TransferDirectionIcon toward="out" />
         </button>
         <RankBadge index={index} t={summary.t} />
         <div className="grid min-w-0 flex-1 gap-0.5">
@@ -163,28 +153,25 @@ export function SharePoolPicker({ shares, selected, app, routeKey, disabled, add
     if (over) move(ids.indexOf(String(active.id)), ids.indexOf(String(over.id)));
   };
 
-  const pane = "min-w-0 overflow-hidden rounded-xl border border-border bg-card shadow-[0_1px_3px_rgba(0,0,0,0.06)]";
-  const paneHeader = "flex min-h-11 min-w-0 items-center justify-between gap-2 border-b border-border px-3.5 py-2";
-  const empty = "grid min-h-20 place-items-center rounded-lg border border-dashed border-border px-3 py-4 text-center text-xs leading-relaxed text-muted-foreground";
-
   return (
     <MotionConfig reducedMotion="user">
       <LayoutGroup id={routeKey}>
-        <div className="model-route-transfer grid min-w-0 gap-2" data-model-route-picker>
-          <div className="model-route-transfer-grid">
-            <div className={pane}>
-              <div className={paneHeader}>
+        <TransferPanes data-model-route-picker after={<>
+          {statusText ? <div className="text-xs text-muted-foreground" role="status">{statusText}</div> : null}
+          <span className="sr-only" role="status">{announcement}</span>
+        </>}>
+            <TransferPane header={<>
                 <h5 className="text-xs font-semibold text-foreground">{t("modelHub.availableShares")}</h5>
                 <span className="font-mono text-[11px] tabular-nums text-muted-foreground">{remaining.length}</span>
-              </div>
+              </>}>
               {searchable || query ? (
                 <div className="border-b border-border p-2">
                   <input value={query} onChange={event => setQuery(event.target.value)} type="search"
-                    className={cn("h-10 w-full min-w-0 rounded-lg border border-input bg-card px-3 text-xs placeholder:text-muted-foreground/60", focusRing)}
+                    className={cn("h-10 w-full min-w-0 rounded-lg border border-input bg-card px-3 text-xs placeholder:text-muted-foreground/60", transferFocusRing)}
                     aria-label={t("modelHub.searchList", { list: t("modelHub.availableShares") })} placeholder={t("modelHub.searchShares")} />
                 </div>
               ) : null}
-              <ul className="model-route-transfer-list" aria-label={t("modelHub.availableShares")}>
+              <ul className="transfer-panes-list" aria-label={t("modelHub.availableShares")}>
                 {available.map(share => {
                   const name = share.subdomain || share.shareName;
                   return (
@@ -192,19 +179,18 @@ export function SharePoolPicker({ shares, selected, app, routeKey, disabled, add
                       className="group/row flex min-w-0 items-center gap-2 rounded-lg border border-transparent px-2.5 py-2 transition-colors duration-200 hover:border-border hover:bg-secondary/60">
                       <div className="min-w-0 flex-1"><RoutingShareSummary share={share} shareId={share.shareId} app={app} locale={locale} t={t} /></div>
                       <button ref={buttonRef(`pool:${share.shareId}`)} type="button" disabled={addLocked} onClick={() => add(share.shareId)}
-                        className={addButton} aria-label={t("modelHub.addToQueue", { name })} title={statusText || t("modelHub.addToQueue", { name })}>
-                        <DirectionIcon toward="queue" />
+                        className={transferInButton} aria-label={t("modelHub.addToQueue", { name })} title={statusText || t("modelHub.addToQueue", { name })}>
+                        <TransferDirectionIcon toward="in" />
                       </button>
                     </motion.li>
                   );
                 })}
-                {!available.length ? <li className={empty}>
+                {!available.length ? <li className={TRANSFER_EMPTY}>
                   {t(!eligible.length ? "modelHub.noEligibleShares" : !remaining.length ? "modelHub.allSharesSelected" : "modelHub.noSearchResults")}
                 </li> : null}
               </ul>
-            </div>
-            <div className={pane}>
-              <div className={paneHeader}>
+            </TransferPane>
+            <TransferPane header={<>
                 <h5 className="text-xs font-semibold text-foreground">{t("modelHub.selectedShares")}</h5>
                 <span className="flex items-center gap-2">
                   <span className="flex items-center gap-0.5" aria-hidden>
@@ -213,7 +199,7 @@ export function SharePoolPicker({ shares, selected, app, routeKey, disabled, add
                   </span>
                   <span className="font-mono text-[11px] tabular-nums text-muted-foreground">{selected.length}/{MAX_MODEL_ROUTE_TARGETS}</span>
                 </span>
-              </div>
+              </>}>
               <DndContext sensors={sensors} collisionDetection={closestCenter}
                 onDragStart={() => setDragging(true)} onDragCancel={() => setDragging(false)} onDragEnd={dragEnd}
                 accessibility={{
@@ -221,20 +207,17 @@ export function SharePoolPicker({ shares, selected, app, routeKey, disabled, add
                   announcements: modelRouteDragAnnouncements(ids, selected.map(nameOf), 1, t)
                 }}>
                 <SortableContext items={ids} strategy={verticalListSortingStrategy}>
-                  <ol className="model-route-transfer-list" aria-label={t("modelHub.selectedShares")}>
+                  <ol className="transfer-panes-list" aria-label={t("modelHub.selectedShares")}>
                     {selected.map((shareId, index) => <QueueRow key={ids[index]} id={ids[index]} index={index} total={selected.length}
                       share={byId.get(shareId)} shareId={shareId} app={app} locale={locale} t={t} layoutKey={layoutKey}
                       traffic={traffic ? { stats: traffic.get(shareId) } : undefined}
                       buttonRef={buttonRef(`queue:${shareId}`)} disabled={disabled} locked={locked} onRemove={() => remove(shareId)} onMove={move} />)}
-                    {!selected.length ? <li className={empty}>{t("modelHub.emptyQueue")}</li> : null}
+                    {!selected.length ? <li className={TRANSFER_EMPTY}>{t("modelHub.emptyQueue")}</li> : null}
                   </ol>
                 </SortableContext>
               </DndContext>
-            </div>
-          </div>
-          {statusText ? <div className="text-xs text-muted-foreground" role="status">{statusText}</div> : null}
-          <span className="sr-only" role="status">{announcement}</span>
-        </div>
+            </TransferPane>
+        </TransferPanes>
       </LayoutGroup>
     </MotionConfig>
   );

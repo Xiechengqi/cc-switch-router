@@ -206,6 +206,16 @@ async fn user_write(
                 listing_id,
                 version,
             } => orders::edit(c, &a, listing_id, *version, None, t),
+            Action::Restock {
+                listing_id,
+                version,
+                card_ids,
+            } => orders::restock(c, &a, listing_id, *version, card_ids, t),
+            Action::Withdraw {
+                listing_id,
+                version,
+                quantity,
+            } => orders::withdraw(c, &a, listing_id, *version, *quantity, t),
             Action::Buy {
                 listing_id,
                 version,

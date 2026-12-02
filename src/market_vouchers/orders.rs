@@ -103,6 +103,75 @@ pub(super) fn edit(
     )?;
     Ok(json!({"id":listing}))
 }
+/// The seller's active listing at the version they reviewed, as its face.
+fn own_listing(
+    c: &Connection,
+    a: &AuthSession,
+    listing: &str,
+    version: i64,
+) -> Result<i64, AppError> {
+    c.query_row(
+        "SELECT face_minor FROM market_voucher_listings WHERE id=?1 AND seller=?2 AND version=?3 AND active=1",
+        params![listing, a.user_id, version],
+        |r| r.get(0),
+    )
+    .optional()
+    .storage()?
+    .ok_or_else(|| conflict("Inventory or terms changed; refresh and review"))
+}
+/// Adds held cards of the same face to an active listing. Stock is not part
+/// of the terms, so the version stays and buyers reviewing it are unaffected.
+pub(super) fn restock(
+    c: &Connection,
+    a: &AuthSession,
+    listing: &str,
+    version: i64,
+    ids: &[String],
+    time: &str,
+) -> Result<Value, AppError> {
+    selection(ids)?;
+    seller_open(c, &a.user_id, time)?;
+    let face = own_listing(c, a, listing, version)?;
+    for card in ids {
+        changed(c.execute("UPDATE market_voucher_cards SET state='listed',listing_id=?3,version=version+1 WHERE id=?1 AND holder=?2 AND state='held' AND face_minor=?4 AND frozen=0",params![card,a.user_id,listing,face]).storage()?,1)?;
+    }
+    record(
+        c,
+        "listing",
+        listing,
+        "restock",
+        Some(a),
+        &ids.len().to_string(),
+        time,
+    )?;
+    Ok(json!({"id":listing}))
+}
+/// Returns unreserved cards to the seller's inventory. The listing stays
+/// active, keeping its terms for a later restock; delisting removes it.
+pub(super) fn withdraw(
+    c: &Connection,
+    a: &AuthSession,
+    listing: &str,
+    version: i64,
+    quantity: i64,
+    time: &str,
+) -> Result<Value, AppError> {
+    if !(1..=MAX_BATCH as i64).contains(&quantity) {
+        return Err(invalid("Select between 1 and 100 distinct cards"));
+    }
+    own_listing(c, a, listing, version)?;
+    changed(c.execute("UPDATE market_voucher_cards SET state='held',listing_id=NULL,version=version+1 WHERE id IN(SELECT id FROM market_voucher_cards WHERE listing_id=?1 AND holder=?2 AND state='listed' AND frozen=0 ORDER BY id DESC LIMIT ?3)",params![listing,a.user_id,quantity]).storage()?,quantity as usize)?;
+    record(
+        c,
+        "listing",
+        listing,
+        "withdraw",
+        Some(a),
+        &quantity.to_string(),
+        time,
+    )?;
+    Ok(json!({"id":listing}))
+}
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub(super) enum Operation {

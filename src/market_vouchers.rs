@@ -147,6 +147,18 @@ enum Action {
         listing_id: String,
         version: i64,
     },
+    /// Adds more held cards of the same face to an active listing.
+    Restock {
+        listing_id: String,
+        version: i64,
+        card_ids: Vec<String>,
+    },
+    /// Returns some unreserved cards from a listing to the seller's inventory.
+    Withdraw {
+        listing_id: String,
+        version: i64,
+        quantity: i64,
+    },
     Buy {
         listing_id: String,
         version: i64,

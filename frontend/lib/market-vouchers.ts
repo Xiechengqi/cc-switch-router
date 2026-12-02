@@ -41,12 +41,18 @@ export type Terms = {
   instructions: string;
   qr: string | null;
 };
+/** Why buyers cannot see a listing of yours; null when they can. */
+export type ListingHiddenReason = "empty" | "closed" | "unverified" | "suspended" | "overdue";
 export type Listing = Pick<Terms, "priceMinor" | "currency" | "method"> & {
   id: string;
   faceMinor: number;
   stock: number;
   sellerTag: string;
   version: number;
+  /** In the market: the viewer's own listing (shown, never buyable). */
+  mine?: boolean;
+  /** Own listings only. */
+  hiddenReason?: ListingHiddenReason | null;
 };
 export type Order = {
   id: string;
@@ -104,6 +110,8 @@ export type VoucherCommand =
   | { action: "publish"; cardIds: string[]; terms: Terms }
   | { action: "editListing"; listingId: string; version: number; terms: Terms }
   | { action: "delist"; listingId: string; version: number }
+  | { action: "restock"; listingId: string; version: number; cardIds: string[] }
+  | { action: "withdraw"; listingId: string; version: number; quantity: number }
   | { action: "buy"; listingId: string; version: number; quantity: number }
   | {
       action: "order";
@@ -215,8 +223,8 @@ export async function voucherRead<T>(
   return data as T;
 }
 /**
- * Listings without signing in. A signed-in caller's own listings are left out;
- * payment accounts stay on the order. `face` is in minor units, 0 for all.
+ * Listings without signing in. A signed-in caller's own listings appear marked
+ * `mine`; payment accounts stay on the order. `face` is in minor units, 0 for all.
  */
 export async function voucherPublicListings(face = 0, before = ""): Promise<PublicVoucherMarket> {
   const query = new URLSearchParams();

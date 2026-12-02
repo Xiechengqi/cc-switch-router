@@ -71,9 +71,11 @@ fn market_open(c: &Connection) -> Result<bool, AppError> {
     Ok(w.transfers_enabled && !w.transfers_paused)
 }
 
-/// Active listings with stock. `own` lists the caller's own listings (stock or
-/// not); otherwise other eligible sellers' listings, each seller shown only as
-/// a stable hashed tag. `face` (minor units) filters one denomination; 0 is all.
+/// Active listings. `own` lists the caller's own listings, stock or not, each
+/// with `hiddenReason` saying why buyers cannot see it (null when they can).
+/// Otherwise the market: listings with stock from eligible sellers, the
+/// caller's own included and marked `mine`. Sellers are shown only as a stable
+/// hashed tag. `face` (minor units) filters one denomination; 0 is all.
 fn listing_rows(
     c: &Connection,
     user: &str,
@@ -84,7 +86,15 @@ fn listing_rows(
 ) -> Result<Vec<Value>, AppError> {
     let mut rows = json_rows(
         c,
-        "WITH inventory AS (SELECT l.*, (SELECT COUNT(*) FROM market_voucher_cards v WHERE v.listing_id=l.id AND v.state='listed' AND v.frozen=0) AS stock FROM market_voucher_listings l WHERE l.id<?2 AND l.active=1 AND (?5=0 OR l.face_minor=?5) AND ((?3 AND l.seller=?1) OR (NOT ?3 AND l.seller!=?1 AND EXISTS(SELECT 1 FROM users u WHERE u.id=l.seller AND u.status='active' AND u.email_verified_at IS NOT NULL) AND NOT EXISTS(SELECT 1 FROM market_voucher_seller_suspensions s WHERE s.user_id=l.seller AND s.suspended=1) AND NOT EXISTS(SELECT 1 FROM market_voucher_unsettled_payments p WHERE p.seller=l.seller AND julianday(p.paid_at)<=julianday(?4)-1.0/24)))) SELECT json_object('id',id,'faceMinor',face_minor,'priceMinor',price_minor,'currency',currency,'method',method,'stock',stock,'version',version,'sellerTag',seller) FROM inventory WHERE (?3 OR stock>0) ORDER BY id DESC LIMIT 51",
+        "WITH inventory AS (SELECT l.*,
+            (SELECT COUNT(*) FROM market_voucher_cards v WHERE v.listing_id=l.id AND v.state='listed' AND v.frozen=0) AS stock,
+            CASE WHEN NOT EXISTS(SELECT 1 FROM users u WHERE u.id=l.seller AND u.status='active' AND u.email_verified_at IS NOT NULL) THEN 'unverified'
+                 WHEN EXISTS(SELECT 1 FROM market_voucher_seller_suspensions s WHERE s.user_id=l.seller AND s.suspended=1) THEN 'suspended'
+                 WHEN EXISTS(SELECT 1 FROM market_voucher_unsettled_payments p WHERE p.seller=l.seller AND julianday(p.paid_at)<=julianday(?4)-1.0/24) THEN 'overdue' END AS seller_hidden
+          FROM market_voucher_listings l WHERE l.id<?2 AND l.active=1 AND (?5=0 OR l.face_minor=?5) AND (NOT ?3 OR l.seller=?1))
+         SELECT json_object('id',id,'faceMinor',face_minor,'priceMinor',price_minor,'currency',currency,'method',method,'stock',stock,'version',version,'sellerTag',seller,
+            'mine',json(CASE WHEN seller=?1 THEN 'true' ELSE 'false' END),'hiddenReason',COALESCE(seller_hidden,CASE WHEN stock=0 THEN 'empty' END))
+         FROM inventory WHERE ?3 OR (seller_hidden IS NULL AND stock>0) ORDER BY id DESC LIMIT 51",
         params![user, before, own, time, face],
     )?;
     for row in &mut rows {
@@ -102,8 +112,8 @@ pub(super) struct PublicQuery {
 }
 
 /// The market as anyone sees it, signed in or not: whether new orders are
-/// open, the payment window, and listings from other sellers. A signed-in
-/// caller's own listings are left out, as in the private `listings` view.
+/// open, the payment window, and eligible listings. A signed-in caller's own
+/// listings appear marked `mine`, exactly as buyers see them.
 /// Payment accounts and QR codes stay on the order, never here.
 pub(super) fn public_listings(
     c: &Connection,
@@ -189,10 +199,20 @@ pub(super) fn get(
         )?)),
         "listings" | "myListings" => {
             let own = q.view == "myListings";
-            if !own && !market_open(c)? {
+            let open = market_open(c)?;
+            if !own && !open {
                 return Ok(page(vec![]));
             }
-            Ok(page(listing_rows(c, user, before, own, 0, time)?))
+            let mut rows = listing_rows(c, user, before, own, 0, time)?;
+            // A paused market hides every listing; the seller's own problems come first.
+            if !open {
+                for row in &mut rows {
+                    if row["hiddenReason"].is_null() {
+                        row["hiddenReason"] = json!("closed");
+                    }
+                }
+            }
+            Ok(page(rows))
         }
         "listing" => {
             let row = json_rows(

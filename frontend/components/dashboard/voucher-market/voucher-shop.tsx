@@ -245,8 +245,15 @@ export function VoucherShop({
                     ${listing.faceMinor / 100}
                   </p>
                 </div>
-                <span className="shrink-0 rounded-md bg-slate-100 px-2 py-0.5 text-xs tabular-nums text-slate-600">
-                  {t("Stock", "库存")} {listing.stock}
+                <span className="flex shrink-0 items-center gap-1">
+                  {listing.mine ? (
+                    <span className="rounded-md bg-sky-100 px-2 py-0.5 text-xs font-semibold text-sky-800">
+                      {t("Mine", "我的")}
+                    </span>
+                  ) : null}
+                  <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs tabular-nums text-slate-600">
+                    {t("Stock", "库存")} {listing.stock}
+                  </span>
                 </span>
               </div>
               <dl className="grid gap-1 text-sm">
@@ -275,7 +282,7 @@ export function VoucherShop({
                     {listing.method}
                   </dd>
                 </div>
-                {listing.sellerTag ? (
+                {listing.sellerTag && !listing.mine ? (
                   <div className="flex min-w-0 items-baseline justify-between gap-2 text-xs">
                     <dt className="shrink-0 text-slate-500">
                       {t("Seller", "卖家")}
@@ -286,16 +293,29 @@ export function VoucherShop({
                   </div>
                 ) : null}
               </dl>
-              <Button
-                size="sm"
-                variant="outline"
-                className="mt-auto h-9 w-full"
-                isDisabled={work.busy}
-                onPress={() => buy(listing)}
-              >
-                <Ticket className="size-4" aria-hidden />
-                {authed ? t("Buy", "购买") : t("Sign in to buy", "登录后购买")}
-              </Button>
+              {listing.mine ? (
+                // Buyers see this card as it is; the seller manages it under Selling.
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="mt-auto h-9 w-full"
+                  isDisabled={!onSell}
+                  onPress={onSell}
+                >
+                  {t("Your listing · manage", "你的挂售 · 去管理")}
+                </Button>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="mt-auto h-9 w-full"
+                  isDisabled={work.busy}
+                  onPress={() => buy(listing)}
+                >
+                  <Ticket className="size-4" aria-hidden />
+                  {authed ? t("Buy", "购买") : t("Sign in to buy", "登录后购买")}
+                </Button>
+              )}
             </li>
           ))}
         </ul>

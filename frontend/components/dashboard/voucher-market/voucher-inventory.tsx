@@ -1,5 +1,16 @@
 "use client";
 import * as React from "react";
+import { CircleDot } from "lucide-react";
+import { LayoutGroup, MotionConfig, motion } from "motion/react";
+import {
+  TRANSFER_EMPTY,
+  TRANSFER_LAYOUT_TRANSITION,
+  TransferDirectionIcon,
+  TransferPane,
+  TransferPanes,
+  transferInButton,
+  transferOutButton,
+} from "@/components/common/transfer-panes";
 import {
   downloadCodes,
   money,
@@ -9,9 +20,11 @@ import {
   type Card,
   type ExportBatch,
   type Listing,
+  type ListingHiddenReason,
   type Receipt,
   type Terms,
   type VoucherAccess,
+  type VoucherPage,
 } from "@/lib/market-vouchers";
 import { parseNonNegativeUsdMinor } from "@/lib/market-wallet-money";
 import { cn } from "@/lib/utils";
@@ -19,7 +32,6 @@ import {
   action,
   chip,
   Count,
-  emptyState,
   errorLine,
   field,
   heading,
@@ -39,6 +51,16 @@ const emptyTerms: Terms = {
   instructions: "",
   qr: null,
 };
+/** Only the five terms fields: `editListing` and `publish` reject anything else. */
+function termsOf(source: Terms): Terms {
+  return {
+    currency: source.currency,
+    priceMinor: source.priceMinor,
+    method: source.method,
+    instructions: source.instructions,
+    qr: source.qr,
+  };
+}
 function ListingForm({
   initial,
   face,
@@ -46,6 +68,7 @@ function ListingForm({
   busy,
   onSave,
   onCancel,
+  className,
 }: {
   initial?: Terms;
   face: number;
@@ -53,11 +76,13 @@ function ListingForm({
   busy: boolean;
   onSave: (t: Terms) => void;
   onCancel: () => void;
+  className?: string;
 }) {
   const t = useVText();
   const [terms, setTerms] = React.useState(initial || emptyTerms);
+  // A new listing borrows the payment details of the last one, never its price.
   const [price, setPrice] = React.useState(
-    initial ? (initial.priceMinor / 100).toFixed(2) : "",
+    initial?.priceMinor ? (initial.priceMinor / 100).toFixed(2) : "",
   );
   const [error, setError] = React.useState(""),
     [reading, setReading] = React.useState(false);
@@ -106,7 +131,7 @@ function ListingForm({
   }
   return (
     <form
-      className={panel}
+      className={cn(panel, className)}
       onSubmit={(e) => {
         e.preventDefault();
         if (canSave && minor !== null) onSave({ ...terms, priceMinor: minor });
@@ -210,6 +235,53 @@ function ListingForm({
     </form>
   );
 }
+
+/** Why buyers cannot see a listing; null means it is on sale. */
+const hiddenText: Record<ListingHiddenReason, [string, string]> = {
+  empty: ["No stock left", "库存为 0"],
+  closed: ["Market paused for new trades", "市场暂停新交易"],
+  unverified: ["Account email not verified", "账户邮箱未验证"],
+  suspended: ["Selling suspended", "出售资格已暂停"],
+  overdue: ["A paid order is overdue", "有逾期未处理的已付款订单"],
+};
+/** Quantity for one row: 1..min(100, available), or null while typing. */
+function quantityOf(value: string, available: number) {
+  const n = Number(value);
+  return Number.isInteger(n) && n >= 1 && n <= Math.min(100, available)
+    ? n
+    : null;
+}
+const quantityField = cn(
+  field,
+  "h-9 w-16 shrink-0 px-2 text-center tabular-nums",
+);
+const rowClass =
+  "group/row grid min-w-0 gap-2 rounded-lg border border-transparent px-2.5 py-2 transition-colors duration-200 hover:border-slate-200 hover:bg-slate-50";
+/** Keep the last fully loaded rows on screen while a reload runs, so rows never blink out. */
+function useSettled<T>(items: T[], settled: boolean) {
+  const [shown, setShown] = React.useState(items);
+  React.useEffect(() => {
+    if (settled) setShown(items);
+  }, [items, settled]);
+  return settled ? items : shown;
+}
+const rowMotion = {
+  layout: "position" as const,
+  initial: { opacity: 0, y: 6 },
+  animate: { opacity: 1, y: 0 },
+  transition: {
+    ...TRANSFER_LAYOUT_TRANSITION,
+    opacity: { duration: 0.25 },
+    y: { duration: 0.35, ease: [0.16, 1, 0.3, 1] as const },
+  },
+};
+
+/**
+ * The selling flow as one queue: issue cards, then move them between
+ * "unused" and "on sale" with each row's arrow. A face that already has a
+ * listing is restocked in place, so buyers keep the terms they reviewed;
+ * a new face opens the terms form once.
+ */
 export function VoucherInventory({
   access,
   work,
@@ -222,15 +294,22 @@ export function VoucherInventory({
   const t = useVText(),
     status = useStatus();
   const [face, setFace] = React.useState<number>(100),
-    [quantity, setQuantity] = React.useState("1");
-  const [sellFace, setSellFace] = React.useState(0),
-    [sellQuantity, setSellQuantity] = React.useState("1");
+    [quantity, setQuantity] = React.useState("1"),
+    [listAfter, setListAfter] = React.useState(true);
+  /** Per-row quantity overrides, keyed `held:<face>` or `listing:<id>`. */
+  const [amounts, setAmounts] = React.useState<Record<string, string>>({});
   const cards = useVoucherList<Card>("cards", work.revision);
-  // Listing and exporting pick cards by face value, so read every page.
-  const { next: moreCards, loading: cardsLoading, load: loadCards } = cards;
+  // Rows group cards by face value, so read every page.
+  // A failed page waits for Retry instead of looping.
+  const {
+    next: moreCards,
+    loading: cardsLoading,
+    error: cardsError,
+    load: loadCards,
+  } = cards;
   React.useEffect(() => {
-    if (moreCards && !cardsLoading) void loadCards(moreCards);
-  }, [moreCards, cardsLoading, loadCards]);
+    if (moreCards && !cardsLoading && !cardsError) void loadCards(moreCards);
+  }, [moreCards, cardsLoading, cardsError, loadCards]);
   const own = useVoucherList<Listing>("myListings", work.revision);
   const exports = useVoucherList<ExportBatch>("exports", work.revision);
   const [draft, setDraft] = React.useState<Receipt | null>(null),
@@ -272,27 +351,42 @@ export function VoucherInventory({
     }
     return [...groups.entries()].sort(([a], [b]) => a - b);
   }, [draft]);
-  const [publishing, setPublishing] = React.useState(false),
-    [editing, setEditing] = React.useState<(Terms & Listing) | null>(null);
-  React.useEffect(() => {
-    setPublishing(false);
+  /** The terms form for a face with no listing yet. */
+  const [composer, setComposer] = React.useState<{
+    face: number;
+    quantity: number;
+    initial?: Terms;
+  } | null>(null);
+  const [editing, setEditing] = React.useState<(Terms & Listing) | null>(null);
+  /** Bumped on reset, so a slow terms read never opens a stale form. */
+  const request = React.useRef(0);
+  const reset = React.useCallback(() => {
+    request.current++;
+    setAmounts({});
+    setComposer(null);
     setEditing(null);
-  }, [orderFilter]);
-  const held = cards.items.filter(
+  }, []);
+  React.useEffect(reset, [orderFilter, reset]);
+
+  const cardItems = useSettled(cards.items, !cards.loading && !cards.next);
+  const ownItems = useSettled(own.items, !own.loading);
+  // Rows shown during a reload may be stale; moving them waits for fresh data.
+  const syncing = cards.loading || !!cards.next || own.loading;
+  const held = cardItems.filter(
     (card) => card.state === "held" && !card.frozen,
   );
   const heldFaces = voucherFaces
-    .map((f) => [f, held.filter((card) => card.faceMinor === f).length])
-    .filter(([, n]) => n > 0);
-  const activeFace = heldFaces.some(([f]) => f === sellFace)
-    ? sellFace
-    : (heldFaces[0]?.[0] ?? 0);
-  const ofFace = held.filter((card) => card.faceMinor === activeFace);
-  const sq = Number(sellQuantity);
-  const sellValid =
-    Number.isInteger(sq) && sq >= 1 && sq <= Math.min(100, ofFace.length);
-  const selected = sellValid ? ofFace.slice(0, sq) : [];
-  const oneFace = selected.length > 0;
+    .map((f) => ({ face: f, cards: held.filter((c) => c.faceMinor === f) }))
+    .filter((group) => group.cards.length > 0);
+  const listings = [...ownItems].sort((a, b) => a.faceMinor - b.faceMinor);
+  // `own` is newest first, so this is the listing a face restocks into.
+  const listingFor = (f: number) => ownItems.find((l) => l.faceMinor === f);
+  const amount = (key: string, fallback: number) =>
+    amounts[key] ?? String(Math.min(100, fallback));
+  const setAmount = (key: string, value: string) =>
+    setAmounts((old) => ({ ...old, [key]: value }));
+  const canSell = access.outflowsOpen;
+
   const q = Number(quantity),
     cost = q * face;
   const valid =
@@ -301,44 +395,106 @@ export function VoucherInventory({
     q <= 100 &&
     cost <= access.remainingIssueMinor &&
     BigInt(q * face) * 86400n <= BigInt(access.mintableUnits);
-  const clear = () => {
-    setSellQuantity("1");
-    setPublishing(false);
+  const issueListing = listingFor(face);
+  const issueThenList = listAfter && canSell;
+
+  async function compose(f: number, n: number) {
+    const seq = ++request.current;
     setEditing(null);
-  };
-  const loadedEdit = React.useRef(0);
+    // Reuse the payment details of the newest listing; the price stays blank.
+    const latest = ownItems[0];
+    let initial: Terms | undefined;
+    if (latest) {
+      try {
+        const terms = await voucherRead<Terms>("listing", { id: latest.id });
+        initial = { ...termsOf(terms), priceMinor: 0 };
+      } catch {
+        initial = undefined;
+      }
+    }
+    if (seq === request.current) setComposer({ face: f, quantity: n, initial });
+  }
   async function edit(l: Listing) {
-    const n = ++loadedEdit.current;
+    const seq = ++request.current;
     setEditing(null);
-    setPublishing(false);
+    setComposer(null);
     try {
       const terms = await voucherRead<Terms & { version: number }>("listing", {
         id: l.id,
       });
-      if (n === loadedEdit.current) setEditing({ ...l, ...terms });
+      if (seq === request.current) setEditing({ ...l, ...termsOf(terms) });
     } catch (e) {
       work.setError(e instanceof Error ? e.message : String(e));
     }
   }
+  /** Move `ids` (all one face) onto sale: restock that face's listing, or ask for terms. */
+  async function sell(f: number, ids: string[]) {
+    const listing = listingFor(f);
+    if (listing)
+      await work.run(
+        {
+          action: "restock",
+          listingId: listing.id,
+          version: listing.version,
+          cardIds: ids,
+        },
+        reset,
+      );
+    else await compose(f, ids.length);
+  }
+  /** The held cards of a fresh batch; at most 100, so two pages. */
+  async function batchCards(batchId: string, f: number) {
+    const ids: string[] = [];
+    let before = "";
+    for (let pageNo = 0; pageNo < 3; pageNo++) {
+      const page = await voucherRead<VoucherPage<Card>>("cards", {
+        search: batchId,
+        before,
+      });
+      for (const card of page.items)
+        if (
+          card.batchId === batchId &&
+          card.state === "held" &&
+          !card.frozen &&
+          card.faceMinor === f
+        )
+          ids.push(card.id);
+      if (!page.next) break;
+      before = page.next;
+    }
+    return ids.slice(0, 100);
+  }
+  async function issue() {
+    let issued = "";
+    const f = face;
+    await work.run({ action: "issue", faceMinor: f, quantity: q }, (r) => {
+      issued = r.id;
+      setAmounts({});
+    });
+    if (!issued || !issueThenList) return;
+    try {
+      const ids = await batchCards(issued, f);
+      if (ids.length) await sell(f, ids);
+    } catch (e) {
+      work.setError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
   return (
     <div className="grid min-w-0 gap-5">
       <form
         className={panel}
         onSubmit={(e) => {
           e.preventDefault();
-          if (valid)
-            void work.run(
-              { action: "issue", faceMinor: face, quantity: q },
-              () => clear(),
-            );
+          if (valid) void issue();
         }}
       >
         <div className="grid gap-1">
           <h2 className={heading}>{t("Issue cards", "发行卡密")}</h2>
           <p className="text-sm text-slate-500">
             {t(
-              "Turn balance into cards you can list for sale, export, or redeem later.",
-              "把余额制成卡密，可挂售、导出，或之后再兑回余额。",
+              "Turn balance into cards, then sell them below or export them as TXT.",
+              "把余额制成卡密，再在下方上架出售或导出 TXT。",
             )}
           </p>
         </div>
@@ -359,7 +515,7 @@ export function VoucherInventory({
             </button>
           ))}
         </div>
-        <div className="flex flex-wrap items-end gap-3">
+        <div className="flex flex-wrap items-end gap-2">
           <label className="grid w-28 gap-1.5 text-sm font-medium text-slate-700">
             {t("Quantity", "张数")}
             <input
@@ -373,14 +529,45 @@ export function VoucherInventory({
             />
           </label>
           <button
+            type="button"
+            aria-pressed={issueThenList}
+            disabled={!canSell}
+            className={chip(issueThenList)}
+            onClick={() => setListAfter((on) => !on)}
+          >
+            <CircleDot
+              className={cn(
+                "h-3.5 w-3.5",
+                issueThenList ? "text-sky-600" : "text-slate-400",
+              )}
+              aria-hidden
+            />
+            {t("List after issuing", "制卡后挂售")}
+          </button>
+          <button
             type="submit"
             className={primary}
             disabled={work.busy || !valid}
           >
-            {t("Issue · debit", "制卡并扣除")}{" "}
+            {issueThenList
+              ? t("Issue and list · debit", "制卡并挂售 · 扣")
+              : t("Issue · debit", "制卡 · 扣")}{" "}
             {Number.isFinite(cost) ? money(cost) : "—"}
           </button>
         </div>
+        {issueThenList && (
+          <p className="text-xs text-slate-500">
+            {issueListing
+              ? t(
+                  `New cards join your ${money(face)} listing at ${money(issueListing.priceMinor, issueListing.currency)} each.`,
+                  `新卡将补进现有 ${money(face)} 挂售，每张 ${money(issueListing.priceMinor, issueListing.currency)}。`,
+                )
+              : t(
+                  `No ${money(face)} listing yet: set the price once after issuing.`,
+                  `还没有 ${money(face)} 挂售，制卡后填写一次售价即可上架。`,
+                )}
+          </p>
+        )}
         <p className="text-sm text-slate-500">
           {t("Available for issuance", "可制卡余额")} ·{" "}
           {money(Number(BigInt(access.mintableUnits) / 86400n))}
@@ -393,129 +580,328 @@ export function VoucherInventory({
           </p>
         )}
       </form>
-      <section className={panel}>
-        <div className="grid gap-1">
-          <h2 className={heading}>
-            {t("List or export", "挂售或导出")}
-            <Count value={cards.next ? 0 : held.length} />
-          </h2>
-          <p className="text-sm text-slate-500">
-            {t(
-              "Pick a face value and how many of your unused cards to list or export.",
-              "选择面额和张数，从你未使用的卡密中挂售或导出。",
-            )}
-          </p>
-        </div>
-        {heldFaces.length ? (
-          <>
-            <div
-              className="flex flex-wrap gap-1"
-              role="group"
-              aria-label={t("Face value", "面额")}
-            >
-              {heldFaces.map(([f, n]) => (
-                <button
-                  type="button"
-                  key={f}
-                  aria-pressed={activeFace === f}
-                  disabled={publishing}
-                  className={cn(chip(activeFace === f), "tabular-nums")}
-                  onClick={() => setSellFace(f)}
-                >
-                  ${f / 100}
-                  <span
-                    className={
-                      activeFace === f ? "text-sky-600" : "text-slate-400"
-                    }
-                  >
-                    {n}
-                  </span>
-                </button>
-              ))}
-            </div>
-            <div className="flex flex-wrap items-end gap-2">
-              <label className="grid w-28 gap-1.5 text-sm font-medium text-slate-700">
-                {t("Quantity", "张数")}
-                <input
-                  required
-                  className={field}
-                  type="number"
-                  min={1}
-                  max={Math.min(100, ofFace.length)}
-                  value={sellQuantity}
-                  disabled={publishing}
-                  onChange={(e) => setSellQuantity(e.target.value)}
-                />
-              </label>
-              <button
-                type="button"
-                className={action}
-                disabled={!oneFace || work.busy || !access.outflowsOpen}
-                onClick={() => {
-                  setEditing(null);
-                  setPublishing(true);
-                }}
-              >
-                {t("List for sale", "挂售")}
-              </button>
-              <button
-                type="button"
-                className={action}
-                disabled={
-                  !oneFace ||
-                  !!draft?.codes ||
-                  work.busy ||
-                  publishing ||
-                  !access.outflowsOpen
-                }
-                onClick={() =>
-                  void work.run(
-                    {
-                      action: "prepareExport",
-                      cardIds: selected.map((c) => c.id),
-                    },
-                    (r) => {
-                      clear();
-                      setDraft(r);
-                      setDownloaded([]);
-                    },
-                  )
-                }
-              >
-                {t("Prepare TXT export", "准备 TXT 导出")}
-              </button>
-            </div>
-          </>
-        ) : !cards.loading && !cards.error ? (
-          <div className={emptyState}>
-            <p>
-              {t(
-                "No unused cards. Issue some above, or buy them in the shop.",
-                "没有未使用的卡密。可以在上方发行，或去选购页购买。",
-              )}
-            </p>
-          </div>
-        ) : null}
-        <PageEnd list={cards} />
-        {publishing && oneFace && (
-          <ListingForm
-            face={selected[0].faceMinor}
-            count={selected.length}
-            busy={work.busy}
-            onCancel={() => setPublishing(false)}
-            onSave={(terms) =>
-              void work.run(
-                {
-                  action: "publish",
-                  cardIds: selected.map((c) => c.id),
-                  terms,
-                },
-                clear,
-              )
+
+      <MotionConfig reducedMotion="user">
+        <LayoutGroup id="voucher-selling">
+          <TransferPanes
+            after={
+              !canSell ? (
+                <p className="text-xs text-slate-500">
+                  {t(
+                    "New listings, restocks and exports are paused while wallet transfers are paused. You can still take cards back or delist.",
+                    "钱包暂停转出期间不能上架、补货或导出；仍可退回卡密或下架。",
+                  )}
+                </p>
+              ) : null
             }
-          />
-        )}
-      </section>
+          >
+            <TransferPane
+              header={
+                <h3 className={heading}>
+                  {t("Unused cards", "未使用卡密")}
+                  <Count value={held.length} />
+                </h3>
+              }
+            >
+              <ul
+                className="transfer-panes-list"
+                aria-label={t("Unused cards", "未使用卡密")}
+              >
+                {heldFaces.map(({ face: f, cards: group }) => {
+                  const key = `held:${f}`;
+                  const n = quantityOf(amount(key, group.length), group.length);
+                  const ids = n ? group.slice(0, n).map((c) => c.id) : [];
+                  const target = listingFor(f);
+                  const label = target
+                    ? t(
+                        `Add to the ${money(f)} listing`,
+                        `补进 ${money(f)} 挂售`,
+                      )
+                    : t(`List ${money(f)} cards`, `上架 ${money(f)} 卡密`);
+                  return (
+                    <motion.li key={key} {...rowMotion} className={rowClass}>
+                      <div className="flex min-w-0 items-center gap-2">
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-semibold tabular-nums text-slate-900">
+                            {money(f)}
+                          </p>
+                          <p className="text-xs text-slate-500">
+                            <span className="tabular-nums">{group.length}</span>{" "}
+                            {t("unused", "张未使用")}
+                            {target ? (
+                              <span className="text-slate-400">
+                                {" "}
+                                · {t("has a listing", "已有挂售")}
+                              </span>
+                            ) : null}
+                          </p>
+                        </div>
+                        <input
+                          className={quantityField}
+                          type="number"
+                          min={1}
+                          max={Math.min(100, group.length)}
+                          value={amount(key, group.length)}
+                          aria-label={t(
+                            `How many ${money(f)} cards`,
+                            `${money(f)} 卡密张数`,
+                          )}
+                          onChange={(e) => setAmount(key, e.target.value)}
+                        />
+                        <button
+                          type="button"
+                          className={transferInButton}
+                          disabled={
+                            !ids.length || work.busy || syncing || !canSell
+                          }
+                          aria-label={label}
+                          title={label}
+                          onClick={() => void sell(f, ids)}
+                        >
+                          <TransferDirectionIcon toward="in" />
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        className={cn(
+                          action,
+                          "justify-self-start border-transparent bg-transparent px-2 text-xs text-slate-500 shadow-none hover:border-slate-200",
+                        )}
+                        disabled={
+                          !ids.length ||
+                          !!draft?.codes ||
+                          work.busy ||
+                          syncing ||
+                          !canSell
+                        }
+                        onClick={() =>
+                          void work.run(
+                            { action: "prepareExport", cardIds: ids },
+                            (r) => {
+                              reset();
+                              setDraft(r);
+                              setDownloaded([]);
+                            },
+                          )
+                        }
+                      >
+                        {t("Export as TXT", "导出 TXT")}
+                        {n ? ` · ${n}` : ""}
+                      </button>
+                    </motion.li>
+                  );
+                })}
+                {!heldFaces.length && !syncing && !cards.error ? (
+                  <li className={TRANSFER_EMPTY}>
+                    {t(
+                      "No unused cards. Issue some above, or buy them in the shop.",
+                      "没有未使用的卡密。可以在上方制卡，或去选购页购买。",
+                    )}
+                  </li>
+                ) : null}
+              </ul>
+              {(syncing && !heldFaces.length) || cards.error ? (
+                <div className="grid px-2 pb-2">
+                  <PageEnd list={cards} />
+                </div>
+              ) : null}
+            </TransferPane>
+
+            <TransferPane
+              header={
+                <h3 className={heading}>
+                  {t("On sale", "挂售中")}
+                  <Count value={own.next ? 0 : ownItems.length} />
+                </h3>
+              }
+            >
+              {composer && (
+                <ListingForm
+                  key={`new:${composer.face}:${composer.quantity}`}
+                  className="m-2 border-slate-300 shadow-none"
+                  initial={composer.initial}
+                  face={composer.face}
+                  count={composer.quantity}
+                  busy={work.busy || syncing}
+                  onCancel={() => setComposer(null)}
+                  onSave={(terms) => {
+                    const ids = held
+                      .filter((c) => c.faceMinor === composer.face)
+                      .slice(0, composer.quantity)
+                      .map((c) => c.id);
+                    if (!ids.length) {
+                      setComposer(null);
+                      return;
+                    }
+                    void work.run(
+                      { action: "publish", cardIds: ids, terms },
+                      reset,
+                    );
+                  }}
+                />
+              )}
+              {editing && (
+                <ListingForm
+                  key={editing.id}
+                  className="m-2 border-slate-300 shadow-none"
+                  initial={termsOf(editing)}
+                  face={editing.faceMinor}
+                  count={editing.stock}
+                  busy={work.busy}
+                  onCancel={() => setEditing(null)}
+                  onSave={(terms) =>
+                    void work.run(
+                      {
+                        action: "editListing",
+                        listingId: editing.id,
+                        version: editing.version,
+                        terms,
+                      },
+                      reset,
+                    )
+                  }
+                />
+              )}
+              <ul
+                className="transfer-panes-list"
+                aria-label={t("On sale", "挂售中")}
+              >
+                {listings.map((l) => {
+                  const key = `listing:${l.id}`;
+                  const n = quantityOf(amount(key, l.stock), l.stock);
+                  const reason = l.hiddenReason ?? null;
+                  const back = t(
+                    `Take ${money(l.faceMinor)} cards back`,
+                    `退回 ${money(l.faceMinor)} 卡密`,
+                  );
+                  return (
+                    <motion.li key={key} {...rowMotion} className={rowClass}>
+                      <div className="flex min-w-0 items-start gap-2">
+                        <button
+                          type="button"
+                          className={transferOutButton}
+                          disabled={!n || work.busy || syncing}
+                          aria-label={back}
+                          title={back}
+                          onClick={() =>
+                            n &&
+                            void work.run(
+                              {
+                                action: "withdraw",
+                                listingId: l.id,
+                                version: l.version,
+                                quantity: n,
+                              },
+                              reset,
+                            )
+                          }
+                        >
+                          <TransferDirectionIcon toward="out" />
+                        </button>
+                        <div className="grid min-w-0 flex-1 gap-0.5">
+                          <p className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-sm">
+                            <span className="font-semibold tabular-nums text-slate-900">
+                              {money(l.faceMinor)}
+                            </span>
+                            <span className="min-w-0 truncate text-slate-600">
+                              {t("at", "售价")}{" "}
+                              <span className="tabular-nums">
+                                {money(l.priceMinor, l.currency)}
+                              </span>{" "}
+                              · {l.method}
+                            </span>
+                          </p>
+                          <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs">
+                            <span
+                              aria-hidden
+                              className={cn(
+                                "size-1.5 shrink-0 rounded-full",
+                                reason
+                                  ? "bg-amber-500"
+                                  : "pulse-dot bg-emerald-500",
+                              )}
+                            />
+                            <span
+                              className={
+                                reason ? "text-amber-700" : "text-emerald-700"
+                              }
+                            >
+                              {reason
+                                ? t(...hiddenText[reason])
+                                : t("Visible to buyers", "买家可见")}
+                            </span>
+                            <span className="text-slate-400">
+                              · {t("stock", "库存")}{" "}
+                              <span className="tabular-nums">{l.stock}</span>
+                            </span>
+                          </p>
+                        </div>
+                        {l.stock > 0 && (
+                          <input
+                            className={quantityField}
+                            type="number"
+                            min={1}
+                            max={Math.min(100, l.stock)}
+                            value={amount(key, l.stock)}
+                            aria-label={t(
+                              `How many ${money(l.faceMinor)} cards to take back`,
+                              `退回 ${money(l.faceMinor)} 卡密张数`,
+                            )}
+                            onChange={(e) => setAmount(key, e.target.value)}
+                          />
+                        )}
+                      </div>
+                      <div className="flex flex-wrap gap-1 pl-11 pointer-coarse:pl-[3.25rem]">
+                        <button
+                          type="button"
+                          className={cn(action, "px-2.5 text-xs")}
+                          disabled={work.busy}
+                          onClick={() => void edit(l)}
+                        >
+                          {t("Edit terms", "编辑条款")}
+                        </button>
+                        <button
+                          type="button"
+                          className={cn(action, "px-2.5 text-xs")}
+                          disabled={work.busy}
+                          onClick={() =>
+                            void work.run(
+                              {
+                                action: "delist",
+                                listingId: l.id,
+                                version: l.version,
+                              },
+                              reset,
+                            )
+                          }
+                        >
+                          {t("Delist", "下架")}
+                        </button>
+                      </div>
+                    </motion.li>
+                  );
+                })}
+                {!ownItems.length && !own.loading && !own.error && !composer ? (
+                  <li className={TRANSFER_EMPTY}>
+                    {t(
+                      "Nothing on sale. Use the arrow beside a face value to list it.",
+                      "还没有挂售。点左侧面额旁的箭头即可上架。",
+                    )}
+                  </li>
+                ) : null}
+              </ul>
+              {(own.loading && !ownItems.length) ||
+              own.error ||
+              (own.next && !own.loading) ? (
+                <div className="grid px-2 pb-2">
+                  <PageEnd list={own} />
+                </div>
+              ) : null}
+            </TransferPane>
+          </TransferPanes>
+        </LayoutGroup>
+      </MotionConfig>
+
       {draft?.replayed && (
         <p
           role="status"
@@ -585,83 +971,6 @@ export function VoucherInventory({
           </div>
         </section>
       )}
-      <section className={panel}>
-        <h2 className={heading}>
-          {t("My listings", "我的挂售")}
-          <Count value={own.next ? 0 : own.items.length} />
-        </h2>
-        {own.items.map((l) => (
-          <div
-            key={l.id}
-            className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-3 last:border-b-0"
-          >
-            <span className="min-w-0 flex-1 text-sm text-slate-700">
-              {money(l.faceMinor)} · {t("Selling at", "售价")}{" "}
-              {money(l.priceMinor, l.currency)} · {t("Stock", "库存")} {l.stock}
-            </span>
-            <button
-              type="button"
-              className={action}
-              disabled={work.busy}
-              onClick={() => void edit(l)}
-            >
-              {t("Edit", "编辑")}
-            </button>
-            <button
-              type="button"
-              className={action}
-              disabled={work.busy}
-              onClick={() =>
-                void work.run(
-                  { action: "delist", listingId: l.id, version: l.version },
-                  clear,
-                )
-              }
-            >
-              {t("Delist", "下架")}
-            </button>
-          </div>
-        ))}
-        {!own.loading && !own.items.length && !own.error && (
-          <div className={emptyState}>
-            <p>{t("No active listings.", "暂无挂售。")}</p>
-            <p className="mt-1 text-xs text-slate-400">
-              {t(
-                "Choose a face value and quantity above, then List for sale.",
-                "在上方选择面额和张数，再点「挂售」。",
-              )}
-            </p>
-          </div>
-        )}
-        <PageEnd list={own} />
-        {editing && (
-          <ListingForm
-            key={editing.id}
-            initial={{
-              priceMinor: editing.priceMinor,
-              currency: editing.currency,
-              method: editing.method,
-              instructions: editing.instructions,
-              qr: editing.qr,
-            }}
-            face={editing.faceMinor}
-            count={editing.stock}
-            busy={work.busy}
-            onCancel={() => setEditing(null)}
-            onSave={(terms) =>
-              void work.run(
-                {
-                  action: "editListing",
-                  listingId: editing.id,
-                  version: editing.version,
-                  terms,
-                },
-                clear,
-              )
-            }
-          />
-        )}
-      </section>
       {(exports.items.length > 0 || !!exports.error) && (
         <details className={panel} open={draft?.replayed || undefined}>
           <summary className="cursor-pointer rounded text-xs font-semibold uppercase tracking-wide text-slate-500 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">

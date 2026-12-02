@@ -27,17 +27,18 @@
 .upgrade-download-progress::-webkit-progress-value { background: var(--color-upgrade-fill); }
 .upgrade-download-progress::-moz-progress-bar { background: var(--color-upgrade-fill); }
 
-/* Model Hub route picker. The two panes sit side by side once the picker
- * itself is wide enough; each row's arrow always points at the other pane. */
-.model-route-transfer {
+/* Two-pane transfer (`components/common/transfer-panes.tsx`): the Model Hub
+ * route queue and the voucher selling flow. The panes sit side by side once
+ * the container is wide enough; each row's arrow always points at the other pane. */
+.transfer-panes {
   container-type: inline-size;
 }
-.model-route-transfer-grid {
+.transfer-panes-grid {
   display: grid;
   min-width: 0;
   gap: 0.75rem;
 }
-.model-route-transfer-list {
+.transfer-panes-list {
   display: grid;
   align-content: start;
   gap: 0.375rem;
@@ -47,11 +48,11 @@
   overscroll-behavior: contain;
   padding: 0.5rem;
 }
-.model-route-transfer-horizontal { display: none; }
+.transfer-panes-horizontal { display: none; }
 @container (min-width: 36rem) {
-  .model-route-transfer-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  .model-route-transfer-horizontal { display: block; }
-  .model-route-transfer-vertical { display: none; }
+  .transfer-panes-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .transfer-panes-horizontal { display: block; }
+  .transfer-panes-vertical { display: none; }
 }
 .model-route-dot {
   position: relative;
