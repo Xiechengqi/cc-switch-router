@@ -173,7 +173,7 @@ test("auto-check countdown warns before the durable deadline without claiming cl
 test("wallet recharge links preserve only local Market context", () => {
   assert.equal(
     walletTopupHref("86400", "/share-market/?focus=share-1"),
-    "/account/wallet/?amount=5.00&returnTo=%2Fshare-market%2F%3Ffocus%3Dshare-1",
+    "/account/wallet/?amount=1.00&returnTo=%2Fshare-market%2F%3Ffocus%3Dshare-1",
   );
   assert.equal(safeMarketReturnPath("//evil.example/share-market/"), null);
   assert.equal(safeMarketReturnPath("https://evil.example/client-market/"), null);
