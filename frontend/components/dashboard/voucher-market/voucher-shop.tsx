@@ -16,12 +16,10 @@ import {
 } from "@/lib/market-vouchers";
 import { cn } from "@/lib/utils";
 import {
-  Count,
   chip,
   emptyState,
   errorLine,
   field,
-  heading,
   useVText,
   type Actions,
 } from "./voucher-controls";
@@ -117,15 +115,10 @@ export function VoucherShop({
 
   return (
     <section
-      aria-labelledby="voucher-shop-heading"
+      aria-label={t("Voucher shop", "卡密选购")}
       className="grid min-w-0 gap-3"
     >
       <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <h2 id="voucher-shop-heading" className={heading}>
-          {showMine ? t("Mine", "我的") : t("For sale", "在售")}
-          {/* Only a full count: with more pages, a partial number reads as the total. */}
-          {showMine ? null : <Count value={market?.next ? 0 : items.length} />}
-        </h2>
         <div
           role="tablist"
           aria-label={t("Card value", "面额")}

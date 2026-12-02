@@ -1,6 +1,5 @@
 "use client";
 import * as React from "react";
-import { Search } from "lucide-react";
 import {
   downloadCodes,
   money,
@@ -224,9 +223,14 @@ export function VoucherInventory({
     status = useStatus();
   const [face, setFace] = React.useState<number>(100),
     [quantity, setQuantity] = React.useState("1");
-  const [search, setSearch] = React.useState(orderFilter),
-    [ids, setIds] = React.useState<string[]>([]);
-  const cards = useVoucherList<Card>("cards", work.revision, search);
+  const [sellFace, setSellFace] = React.useState(0),
+    [sellQuantity, setSellQuantity] = React.useState("1");
+  const cards = useVoucherList<Card>("cards", work.revision);
+  // Listing and exporting pick cards by face value, so read every page.
+  const { next: moreCards, loading: cardsLoading, load: loadCards } = cards;
+  React.useEffect(() => {
+    if (moreCards && !cardsLoading) void loadCards(moreCards);
+  }, [moreCards, cardsLoading, loadCards]);
   const own = useVoucherList<Listing>("myListings", work.revision);
   const exports = useVoucherList<ExportBatch>("exports", work.revision);
   const [draft, setDraft] = React.useState<Receipt | null>(null),
@@ -271,19 +275,24 @@ export function VoucherInventory({
   const [publishing, setPublishing] = React.useState(false),
     [editing, setEditing] = React.useState<(Terms & Listing) | null>(null);
   React.useEffect(() => {
-    setSearch(orderFilter);
-    setIds([]);
     setPublishing(false);
     setEditing(null);
   }, [orderFilter]);
-  const selectable = cards.items.filter(
+  const held = cards.items.filter(
     (card) => card.state === "held" && !card.frozen,
   );
-  const selected = selectable.filter((card) => ids.includes(card.id));
-  const oneFace =
-    selected.length > 0 &&
-    selected.length <= 100 &&
-    selected.every((c) => c.faceMinor === selected[0].faceMinor);
+  const heldFaces = voucherFaces
+    .map((f) => [f, held.filter((card) => card.faceMinor === f).length])
+    .filter(([, n]) => n > 0);
+  const activeFace = heldFaces.some(([f]) => f === sellFace)
+    ? sellFace
+    : (heldFaces[0]?.[0] ?? 0);
+  const ofFace = held.filter((card) => card.faceMinor === activeFace);
+  const sq = Number(sellQuantity);
+  const sellValid =
+    Number.isInteger(sq) && sq >= 1 && sq <= Math.min(100, ofFace.length);
+  const selected = sellValid ? ofFace.slice(0, sq) : [];
+  const oneFace = selected.length > 0;
   const q = Number(quantity),
     cost = q * face;
   const valid =
@@ -293,7 +302,7 @@ export function VoucherInventory({
     cost <= access.remainingIssueMinor &&
     BigInt(q * face) * 86400n <= BigInt(access.mintableUnits);
   const clear = () => {
-    setIds([]);
+    setSellQuantity("1");
     setPublishing(false);
     setEditing(null);
   };
@@ -320,10 +329,7 @@ export function VoucherInventory({
           if (valid)
             void work.run(
               { action: "issue", faceMinor: face, quantity: q },
-              (receipt) => {
-                clear();
-                setSearch(receipt.id);
-              },
+              () => clear(),
             );
         }}
       >
@@ -376,8 +382,8 @@ export function VoucherInventory({
           </button>
         </div>
         <p className="text-sm text-slate-500">
-          {t("Available for issuance", "可制卡余额")}{" "}
-          · {money(Number(BigInt(access.mintableUnits) / 86400n))}
+          {t("Available for issuance", "可制卡余额")} ·{" "}
+          {money(Number(BigInt(access.mintableUnits) / 86400n))}
         </p>
         {BigInt(access.remainingIssueMinor) * 86400n <
           BigInt(access.mintableUnits) && (
@@ -388,171 +394,109 @@ export function VoucherInventory({
         )}
       </form>
       <section className={panel}>
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <div className="grid gap-1">
           <h2 className={heading}>
-            {t("My cards", "我的卡密")}
-            <Count value={cards.next ? 0 : cards.items.length} />
+            {t("List or export", "挂售或导出")}
+            <Count value={cards.next ? 0 : held.length} />
           </h2>
-          <label className="ml-auto flex h-9 w-56 min-w-0 shrink grow items-center gap-1.5 rounded-md border border-input bg-white px-2.5 text-sm shadow-sm hover:border-slate-400 focus-within:outline focus-within:outline-2 focus-within:outline-offset-[-2px] focus-within:outline-ring sm:grow-0">
-            <Search className="size-3.5 shrink-0 text-slate-400" aria-hidden />
-            <span className="sr-only">
-              {t(
-                "Find cards by card, batch or order ID",
-                "按卡号、批次或订单编号查找",
-              )}
-            </span>
-            <input
-              className="min-w-0 flex-1 bg-transparent text-xs outline-none focus-visible:outline-none"
-              value={search}
-              maxLength={100}
-              placeholder={t("Card, batch or order ID", "卡号、批次或订单号")}
-              onChange={(e) => {
-                setSearch(e.target.value);
-                clear();
-              }}
-            />
-          </label>
+          <p className="text-sm text-slate-500">
+            {t(
+              "Pick a face value and how many of your unused cards to list or export.",
+              "选择面额和张数，从你未使用的卡密中挂售或导出。",
+            )}
+          </p>
         </div>
-        <div className="flex flex-wrap gap-2">
-          {search && (
-            <button
-              type="button"
-              className={action}
-              onClick={() => {
-                clear();
-                setSearch("");
-              }}
+        {heldFaces.length ? (
+          <>
+            <div
+              className="flex flex-wrap gap-1"
+              role="group"
+              aria-label={t("Face value", "面额")}
             >
-              {t("Show all cards", "查看全部卡密")}
-            </button>
-          )}
-          {selectable.length > 1 && (
-            <button
-              type="button"
-              className={action}
-              disabled={work.busy || publishing}
-              onClick={() =>
-                setIds(selectable.slice(0, 100).map((card) => card.id))
-              }
-            >
-              {t("Select available cards on screen", "选中已显示的可用卡密")} (
-              {Math.min(100, selectable.length)})
-            </button>
-          )}
-          {selected.length > 0 && (
-            <button
-              type="button"
-              className={action}
-              disabled={work.busy || publishing}
-              onClick={() => setIds([])}
-            >
-              {t("Clear selection", "清除选择")}
-            </button>
-          )}
-        </div>
-        <ul className="max-h-96 divide-y divide-slate-200 overflow-y-auto">
-          {cards.items.map((c) => (
-            <li
-              key={c.id}
-              className="flex min-w-0 flex-wrap items-center gap-3 py-3"
-            >
-              <label className="flex min-w-0 flex-1 items-center gap-3">
-                <input
-                  type="checkbox"
-                  disabled={
-                    c.state !== "held" ||
-                    !!c.frozen ||
-                    work.busy ||
-                    publishing ||
-                    (selected.length >= 100 && !ids.includes(c.id))
-                  }
-                  checked={selected.some((v) => v.id === c.id)}
-                  onChange={(e) =>
-                    setIds((old) =>
-                      e.target.checked
-                        ? [...old, c.id]
-                        : old.filter((id) => id !== c.id),
-                    )
-                  }
-                />
-                <span className="min-w-0 text-sm text-slate-700">
-                  <strong className="tabular-nums text-slate-900">
-                    {money(c.faceMinor)}
-                  </strong>{" "}
-                  · {c.frozen ? t("Frozen", "已冻结") : status(c.state)}
-                  <small className="block break-all text-xs text-slate-500">
-                    {c.id}
-                  </small>
-                </span>
-              </label>
-              {c.state === "held" && !c.frozen ? (
+              {heldFaces.map(([f, n]) => (
                 <button
                   type="button"
-                  className={action}
-                  disabled={work.busy}
-                  onClick={() =>
-                    void work.run({ action: "redeemCard", cardId: c.id }, clear)
-                  }
+                  key={f}
+                  aria-pressed={activeFace === f}
+                  disabled={publishing}
+                  className={cn(chip(activeFace === f), "tabular-nums")}
+                  onClick={() => setSellFace(f)}
                 >
-                  {t("Redeem", "兑入余额")}
+                  ${f / 100}
+                  <span
+                    className={
+                      activeFace === f ? "text-sky-600" : "text-slate-400"
+                    }
+                  >
+                    {n}
+                  </span>
                 </button>
-              ) : null}
-            </li>
-          ))}
-        </ul>
-        {!cards.loading && !cards.items.length && !cards.error && (
+              ))}
+            </div>
+            <div className="flex flex-wrap items-end gap-2">
+              <label className="grid w-28 gap-1.5 text-sm font-medium text-slate-700">
+                {t("Quantity", "张数")}
+                <input
+                  required
+                  className={field}
+                  type="number"
+                  min={1}
+                  max={Math.min(100, ofFace.length)}
+                  value={sellQuantity}
+                  disabled={publishing}
+                  onChange={(e) => setSellQuantity(e.target.value)}
+                />
+              </label>
+              <button
+                type="button"
+                className={action}
+                disabled={!oneFace || work.busy || !access.outflowsOpen}
+                onClick={() => {
+                  setEditing(null);
+                  setPublishing(true);
+                }}
+              >
+                {t("List for sale", "挂售")}
+              </button>
+              <button
+                type="button"
+                className={action}
+                disabled={
+                  !oneFace ||
+                  !!draft?.codes ||
+                  work.busy ||
+                  publishing ||
+                  !access.outflowsOpen
+                }
+                onClick={() =>
+                  void work.run(
+                    {
+                      action: "prepareExport",
+                      cardIds: selected.map((c) => c.id),
+                    },
+                    (r) => {
+                      clear();
+                      setDraft(r);
+                      setDownloaded([]);
+                    },
+                  )
+                }
+              >
+                {t("Prepare TXT export", "准备 TXT 导出")}
+              </button>
+            </div>
+          </>
+        ) : !cards.loading && !cards.error ? (
           <div className={emptyState}>
             <p>
-              {search
-                ? t("No matching cards.", "没有符合条件的卡密。")
-                : t(
-                    "No cards yet. Issue some above, or buy them in the shop.",
-                    "还没有卡密。可以在上方发行，或去选购页购买。",
-                  )}
+              {t(
+                "No unused cards. Issue some above, or buy them in the shop.",
+                "没有未使用的卡密。可以在上方发行，或去选购页购买。",
+              )}
             </p>
           </div>
-        )}
+        ) : null}
         <PageEnd list={cards} />
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            className={action}
-            disabled={
-              !oneFace ||
-              work.busy ||
-              !access.outflowsOpen
-            }
-            onClick={() => {
-              setEditing(null);
-              setPublishing(true);
-            }}
-          >
-            {t("List selected", "挂售所选卡密")} ({selected.length})
-          </button>
-          <button
-            type="button"
-            className={action}
-            disabled={
-              !selected.length ||
-              selected.length > 100 ||
-              !!draft?.codes ||
-              work.busy ||
-              !access.outflowsOpen
-            }
-            onClick={() =>
-              void work.run(
-                { action: "prepareExport", cardIds: selected.map((c) => c.id) },
-                (r) => {
-                  clear();
-                  setDraft(r);
-                  setDownloaded([]);
-                },
-              )
-            }
-          >
-            {t("Prepare TXT export", "准备 TXT 导出")}
-          </button>
-        </div>
         {publishing && oneFace && (
           <ListingForm
             face={selected[0].faceMinor}
@@ -683,8 +627,8 @@ export function VoucherInventory({
             <p>{t("No active listings.", "暂无挂售。")}</p>
             <p className="mt-1 text-xs text-slate-400">
               {t(
-                "Select cards under My cards, then choose List selected.",
-                "在「我的卡密」中勾选卡密，再点「挂售所选卡密」。",
+                "Choose a face value and quantity above, then List for sale.",
+                "在上方选择面额和张数，再点「挂售」。",
               )}
             </p>
           </div>
