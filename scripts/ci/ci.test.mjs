@@ -58,6 +58,8 @@ test("parallel CI retains every existing financial gate and separates profile ca
   assert.match(buildStep, /run: [^\n]*cargo build --locked --release/);
   assert.match(buildStep, /verify-release\.mjs release-files\/tokenswitch-router-linux-amd64/);
   assert.match(job("frontend"), /path: frontend\/\.next\/cache/);
+  assert.match(job("frontend"), /-css-\$\{\{ hashFiles\('frontend\/app\/\*\*\/\*\.css', 'frontend\/tokens\.css'\) \}\}-/, "the Next cache must not cross a stylesheet change");
+  assert.match(job("frontend"), /npm run build\n\n      - name: Check exported CSS matches the source\n        run: node scripts\/audit\/audit-export-css\.mjs/);
   assert.match(job("frontend"), /node --test [^\n]*scripts\/audit\/share-contract-versions\.test\.mjs/);
   assert.doesNotMatch(source, /path: frontend\/\.next\s*$/m);
   assert.match(job("frontend"), /name: frontend-\$\{\{ github.sha \}\}/);

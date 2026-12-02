@@ -53,9 +53,11 @@ jobs:
         uses: actions/cache@v5
         with:
           path: frontend/.next/cache
-          key: next-${{ runner.os }}-node24-${{ hashFiles('frontend/package-lock.json', 'frontend/next.config.mjs') }}-${{ github.sha }}
+          # Stylesheets are part of the key: a cache restored across a globals.css
+          # change once shipped the previous commit's CSS with the new JS.
+          key: next-${{ runner.os }}-node24-${{ hashFiles('frontend/package-lock.json', 'frontend/next.config.mjs', 'frontend/postcss.config.mjs') }}-css-${{ hashFiles('frontend/app/**/*.css', 'frontend/tokens.css') }}-${{ github.sha }}
           restore-keys: |
-            next-${{ runner.os }}-node24-${{ hashFiles('frontend/package-lock.json', 'frontend/next.config.mjs') }}-
+            next-${{ runner.os }}-node24-${{ hashFiles('frontend/package-lock.json', 'frontend/next.config.mjs', 'frontend/postcss.config.mjs') }}-css-${{ hashFiles('frontend/app/**/*.css', 'frontend/tokens.css') }}-
 
       - name: Install frontend dependencies
         run: bash scripts/ci/timed.sh 'npm ci' npm --prefix frontend ci
@@ -95,6 +97,9 @@ jobs:
       - name: Build frontend assets
         working-directory: frontend
         run: bash ../scripts/ci/timed.sh 'Next.js export' npm run build
+
+      - name: Check exported CSS matches the source
+        run: node scripts/audit/audit-export-css.mjs
 
       - name: Upload frontend export for the same commit
         uses: actions/upload-artifact@v6
