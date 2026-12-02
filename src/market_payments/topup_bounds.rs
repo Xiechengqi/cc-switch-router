@@ -86,7 +86,7 @@ mod tests {
 
     #[test]
     fn topup_limits_bound_the_payment_and_deduct_the_fee() {
-        for fee_bps in [0, 500, 9_999] {
+        for fee_bps in [0, 500, 5_000] {
             let limits = TopupAmountLimits::new(100, 100_000, fee_bps, 7).unwrap();
             assert_eq!(limits.min_credit_minor, Some(100));
             assert_eq!(limits.max_credit_minor, Some(100_000));

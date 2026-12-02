@@ -9434,8 +9434,8 @@ mod tests {
                     "tokenId": "tron-usdt", "chain": "tron", "chainName": "Tron",
                     "symbol": "USDT", "minConfirmations": 19
                 }],
-                "minTopupMinor": 500, "maxTopupMinor": 5000,
-                "minCreditMinor": 500, "maxCreditMinor": 5000,
+                "minTopupMinor": 100, "maxTopupMinor": 5000,
+                "minCreditMinor": 100, "maxCreditMinor": 5000,
                 "maintenanceFeeBps": 500, "policyVersion": 1,
                 "channelRevision": 7, "channelSettingsVersion": 3, "canary": false
             })

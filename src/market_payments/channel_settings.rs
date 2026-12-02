@@ -157,7 +157,7 @@ mod tests {
         ChannelSettingsRequest {
             order_mode: order_mode.into(),
             allowed_methods: methods.iter().map(|m| m.to_string()).collect(),
-            min_topup_minor: Some(500),
+            min_topup_minor: Some(100),
             max_topup_minor: Some(100_000),
             fee_rate_bps: 100,
             fixed_fee_minor: 0,
