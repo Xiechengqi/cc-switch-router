@@ -637,7 +637,13 @@ export function VoucherInventory({
         {editing && (
           <ListingForm
             key={editing.id}
-            initial={editing}
+            initial={{
+              priceMinor: editing.priceMinor,
+              currency: editing.currency,
+              method: editing.method,
+              instructions: editing.instructions,
+              qr: editing.qr,
+            }}
             face={editing.faceMinor}
             count={editing.stock}
             busy={work.busy}
