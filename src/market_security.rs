@@ -1009,7 +1009,7 @@ mod tests {
     }
 
     #[test]
-    fn a_reused_or_password_changed_confirmation_cannot_authorize_money() {
+    fn a_reused_or_passwordless_confirmation_cannot_authorize_money() {
         let conn = crate::test_support::database().unwrap();
         let mut a = crate::market_finance_auth::test_session(&conn, "proof-test");
         a.auth_source_id = "device".into();
@@ -1027,17 +1027,23 @@ mod tests {
             validate_proof_tx(&conn, &a, time).is_err(),
             "one confirmation, one execution"
         );
-        // A password set after the confirmation re-enters the cooldown.
+        // A freshly set password confirms immediate money at once: there is
+        // no cooldown. (Changing it revokes every session elsewhere.)
         completed(&conn, &a, "step-2", "immediate");
         proof(&conn, &a, "p3", Some("step-2"));
         password(&conn, &a.user_id, "2026-11-16T12:00:00+00:00");
         a.financial_proof_id = Some("p3".into());
-        assert!(validate_proof_tx(&conn, &a, time).is_err());
-        // A first-transfer confirmation is not subject to the cooldown.
+        validate_proof_tx(&conn, &a, time).unwrap();
+        // Without a password on the account no confirmation authorizes money.
         completed(&conn, &a, "step-3", "confirm");
         proof(&conn, &a, "p4", Some("step-3"));
+        conn.execute(
+            "DELETE FROM user_password_credentials WHERE user_id=?1",
+            params![a.user_id],
+        )
+        .unwrap();
         a.financial_proof_id = Some("p4".into());
-        validate_proof_tx(&conn, &a, time).unwrap();
+        assert!(validate_proof_tx(&conn, &a, time).is_err());
     }
 
     #[test]
