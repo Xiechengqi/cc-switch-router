@@ -4,7 +4,7 @@ import test from "node:test";
 import { AGENT_DISPLAY_NAMES, AGENT_KEYS } from "./agent-detection";
 import { agentLogo } from "./agent-logos";
 
-test("every recognised Agent has a monochrome logo with its display name", () => {
+test("every recognised Agent has a currentColor logo with its display name", () => {
   for (const key of AGENT_KEYS) {
     const logo = agentLogo(key);
     assert.ok(logo, `missing logo for ${key}`);
@@ -15,6 +15,13 @@ test("every recognised Agent has a monochrome logo with its display name", () =>
     assert.doesNotMatch(logo.svg, /fill="#/);
     assert.doesNotMatch(logo.svg, /\s(?:width|height|style)="/);
     assert.doesNotMatch(logo.svg, /<title>/);
+  }
+});
+
+test("Claude Code keeps its catalog brand orange; the other Agents inherit the text colour", () => {
+  assert.equal(agentLogo("claude-code")?.color, "#D4915D");
+  for (const key of AGENT_KEYS.filter((key) => key !== "claude-code")) {
+    assert.equal(agentLogo(key)?.color, undefined, key);
   }
 });
 

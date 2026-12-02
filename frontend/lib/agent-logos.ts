@@ -1,7 +1,8 @@
 // Logos for the six recognised Agent CLIs. Pure data, no React: runs under
 // `tsx --test`. Four marks reuse the audited provider catalog; Antigravity and
-// pi are not providers, so their marks are frozen here. Every mark is
-// monochrome and inherits `currentColor`, so it sits quietly in dense rows.
+// pi are not providers, so their marks are frozen here. Every mark draws in
+// `currentColor`, so it sits quietly in dense rows; an Agent whose brand is
+// a colour (Claude's orange) also carries that colour from the catalog.
 import catalog from "./generated/provider-presentation.json";
 import { AGENT_DISPLAY_NAMES, isAgentKey } from "./agent-detection";
 import type { AgentKey } from "./types";
@@ -11,6 +12,8 @@ export type AgentLogo = {
   label: string;
   /** Frozen local SVG markup; never built from Server data. */
   svg: string;
+  /** Brand colour from the audited catalog, or undefined to inherit the text colour. */
+  color?: string;
 };
 
 // Google Antigravity mark (monochrome), from @lobehub/icons-static-svg 1.107.0.
@@ -27,6 +30,9 @@ const CATALOG_ICON_BY_AGENT: Partial<Record<AgentKey, string>> = {
   grok: "grok",
   opencode: "opencode",
 };
+
+// Agents drawn in their catalog brand colour instead of the row's text colour.
+const BRAND_COLORED_AGENTS: ReadonlySet<AgentKey> = new Set<AgentKey>(["claude-code"]);
 
 const FROZEN_SVG_BY_AGENT: Partial<Record<AgentKey, string>> = {
   agy: ANTIGRAVITY_SVG,
@@ -47,9 +53,11 @@ function monochrome(svg: string) {
 export function agentLogo(key: unknown): AgentLogo | null {
   if (!isAgentKey(key)) return null;
   const catalogKey = CATALOG_ICON_BY_AGENT[key];
-  const icons = catalog.icons as Record<string, { mode: string; content: string }>;
+  const icons = catalog.icons as Record<string, { mode: string; content: string; defaultColor?: string }>;
   const asset = catalogKey && Object.hasOwn(icons, catalogKey) ? icons[catalogKey] : undefined;
   const svg = FROZEN_SVG_BY_AGENT[key] ?? (asset?.mode === "inline" ? monochrome(asset.content) : undefined);
   if (!svg) return null;
-  return { key, label: AGENT_DISPLAY_NAMES[key], svg };
+  const brand = BRAND_COLORED_AGENTS.has(key) ? asset?.defaultColor : undefined;
+  const color = brand && /^#[0-9a-f]{6}$/i.test(brand) ? brand : undefined;
+  return { key, label: AGENT_DISPLAY_NAMES[key], svg, ...(color ? { color } : {}) };
 }
