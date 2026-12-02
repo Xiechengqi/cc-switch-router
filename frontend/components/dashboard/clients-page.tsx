@@ -5,7 +5,7 @@ import { Loader2 } from "lucide-react";
 import Link from "next/link";
 import { ClientShareMarketProvider } from "./client-share-market";
 import { ClientBoard } from "@/components/dashboard/client-board";
-import { LiveMap } from "@/components/dashboard/live-map";
+import { HomeMap } from "@/components/dashboard/home-map";
 import { useDashboardData } from "@/components/dashboard/dashboard-data";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 
@@ -31,7 +31,7 @@ export function ClientsPage() {
       <h1 className="sr-only">{t("nav.clientsTab")}</h1>
       {error ? <Alert status="danger" className="!text-slate-900">{error}</Alert> : null}
       {data && !data.clients.length && !data.shares?.length ? <section className="flex flex-wrap items-center gap-3 rounded-lg border border-border p-4 text-sm"><h2 className="font-medium">{t("home.empty")}</h2><Link href="/share-market/" className="text-primary hover:underline">{t("home.buyShare")}</Link><Link href="/client-market/" className="text-primary hover:underline">{t("home.rentClient")}</Link></section> : null}
-      <LiveMap data={data} />
+      <HomeMap data={data} />
       <ClientBoard
         clients={data?.clients || []}
         shares={data?.shares || []}

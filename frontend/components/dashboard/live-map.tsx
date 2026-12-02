@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { Button } from "@heroui/react";
 import { ChevronUp } from "lucide-react";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import { useDashboardFocus } from "@/components/dashboard/dashboard-focus";
@@ -518,7 +519,20 @@ function regionCodeFromMapCountry(country?: CountryMapPoint) {
   return (country.countryCode || "").trim();
 }
 
-export function LiveMap({ data }: { data: DashboardResponse | null }) {
+export function LiveMap({
+  data,
+  id,
+  className,
+  collapseButtonRef,
+  onCollapse,
+}: {
+  data: DashboardResponse | null;
+  id?: string;
+  className?: string;
+  collapseButtonRef?: React.Ref<HTMLButtonElement>;
+  /** Shows a "hide map" button in the top-right corner. */
+  onCollapse?: () => void;
+}) {
   const { t } = useLocaleText();
   const focus = useDashboardFocus();
   const { setRegionFilters } = useDashboardViewState();
@@ -742,7 +756,11 @@ export function LiveMap({ data }: { data: DashboardResponse | null }) {
   return (
     <section
       ref={shellRef}
-      className="relative h-[420px] min-w-0 max-w-full overflow-hidden rounded-[20px] border bg-white text-primary shadow-[0_4px_6px_rgba(15,23,42,0.04),0_12px_28px_rgba(15,23,42,0.05)]"
+      id={id}
+      className={cn(
+        "relative h-[420px] min-w-0 max-w-full overflow-hidden rounded-[20px] border bg-white text-primary shadow-[0_4px_6px_rgba(15,23,42,0.04),0_12px_28px_rgba(15,23,42,0.05)]",
+        className,
+      )}
       aria-label={t("map.aria")}
     >
       <div className="pointer-events-none absolute inset-0 z-10 bg-[radial-gradient(circle,rgba(15,23,42,0.05)_1px,transparent_1px)] bg-[length:28px_28px] bg-[position:14px_14px]" />
@@ -752,6 +770,19 @@ export function LiveMap({ data }: { data: DashboardResponse | null }) {
         className="pointer-events-auto absolute left-3 top-3 z-30 max-w-[min(72%,560px)] select-text"
       />
       <RequestTickerPanel data={data} />
+      {onCollapse ? (
+        <Button
+          ref={collapseButtonRef}
+          data-map-control
+          variant="ghost"
+          size="sm"
+          className="absolute right-2 top-2 z-30 h-9 gap-1.5 px-2.5 text-xs text-slate-600 hover:text-slate-900"
+          onClick={onCollapse}
+        >
+          <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+          <span className="sr-only sm:not-sr-only">{t("map.hide")}</span>
+        </Button>
+      ) : null}
       <div
         ref={mapLayerRef}
         className="absolute left-1/2 top-1/2 z-20 aspect-[2/1] w-full origin-center"
