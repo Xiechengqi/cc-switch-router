@@ -60,7 +60,7 @@ pub(super) fn validate_settings(
                 .max_topup_minor
                 .is_some_and(|max| max != MAX_TOPUP_MINOR))
     {
-        return invalid("channel top-up bounds must cover the fixed US$5–US$1,000 range");
+        return invalid("channel top-up bounds must cover the fixed US$1–US$1,000 range");
     }
     if !(0..=10_000).contains(&input.fee_rate_bps)
         || !(0..=1_000_000).contains(&input.fixed_fee_minor)

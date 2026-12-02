@@ -26,12 +26,15 @@ export function WalletPendingActions({
   voucherOrders,
   onChanged,
   onTopupChanged,
+  auditHref,
 }: {
   topups: MarketWalletTopup[];
   awaitingReturns: AwaitingReturn[];
   voucherOrders: number;
   onChanged: () => Promise<void>;
   onTopupChanged: (order: MarketWalletTopup) => void;
+  /** Router Owner only: where problem top-ups are handled on this page. */
+  auditHref?: string;
 }) {
   const { t, locale } = useLocaleText();
   const [closing, setClosing] = React.useState<MarketWalletTopup | null>(null);
@@ -67,20 +70,21 @@ export function WalletPendingActions({
       {error ? <p role="alert" className="rounded-lg bg-destructive/5 px-3 py-2 text-sm text-destructive">{error}</p> : null}
       <ul className="divide-y divide-border">
         {open.map((order) => {
-          const amount = formatMinorUsd(order.creditAmountMinor ?? order.amountMinor);
+          const amount = formatMinorUsd(order.amountMinor);
           const awaiting = order.buyerView ? order.buyerView.state === "awaiting_payment" : order.status === "pending";
           const canPay = order.buyerView?.canPay ?? awaiting;
           const canClose = order.buyerView?.canClose ?? awaiting;
           const until = order.buyerView?.payUntil ?? order.autoCloseAt;
+          const reviewing = order.status === "review_required";
           return (
             <li key={order.id} className={ROW}>
               <div className="grid min-w-0 gap-0.5">
                 <p className="flex items-center gap-2 text-sm font-semibold tabular-nums">
                   {awaiting ? <span aria-hidden className="size-2 rounded-full bg-accent pulse-dot" /> : <Clock3 className="size-4 text-muted-foreground" aria-hidden />}
-                  {t(awaiting ? "walletPage.topupAwaiting" : "walletPage.topupConfirming", { amount })}
+                  {t(awaiting ? "walletPage.topupAwaiting" : reviewing ? "walletPage.topupReviewing" : "walletPage.topupConfirming", { amount })}
                 </p>
                 <p className="text-xs text-muted-foreground">
-                  {awaiting && until ? t("walletPage.topupAwaitingUntil", { time: time(until) }) : t("walletPage.topupConfirmingNote")}
+                  {awaiting && until ? t("walletPage.topupAwaitingUntil", { time: time(until) }) : t(reviewing ? "walletPage.topupReviewingNote" : "walletPage.topupConfirmingNote")}
                 </p>
               </div>
               {awaiting ? (
@@ -96,6 +100,8 @@ export function WalletPendingActions({
                     </button>
                   ) : null}
                 </div>
+              ) : reviewing && auditHref ? (
+                <a className={LINK_BUTTON} href={auditHref}>{t("walletPage.topupAudit")}<ArrowRight className="size-4" aria-hidden /></a>
               ) : null}
             </li>
           );

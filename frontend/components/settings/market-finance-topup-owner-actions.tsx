@@ -1,11 +1,15 @@
 "use client";
 
 /* Owner-only top-up actions with a mandatory dry-run preview:
- * manual credit (matched on-chain transfer) and reversal of a credited top-up. */
+ * manual credit (matched on-chain transfer) and reversal of a credited top-up.
+ * Manual credit is one click: opening it previews with the transfer hash
+ * DujiaoPay recorded, and the server fills in the evidence (that hash) and the
+ * reason code. A hash field appears only when DujiaoPay recorded none. */
 
 import * as React from "react";
 import { Alert, Button, Modal } from "@heroui/react";
-import { Loader2 } from "lucide-react";
+import { ArrowUpRight, Loader2 } from "lucide-react";
+import { chainTransactionUrl } from "@/lib/market-explorer";
 import { CompactSelect } from "@/components/common/compact-select";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import {
@@ -48,18 +52,30 @@ export function MarketFinanceTopupOwnerActionDialog({ action, topup, onClose, on
     if (!open) return;
     setTxHash(""); setTokenId(""); setEvidence(""); setReason("");
     setAmount(topup ? (topup.amountMinor / 100).toFixed(2) : "");
-    setCreditPreview(null); setReversePreview(null); setPreviewFingerprint(""); setError("");
+    setCreditPreview(null); setReversePreview(null); setPreviewFingerprint(""); setError(""); setNeedsHash(false);
+    setAutoPreview(action === "credit");
   }, [open, action, topup]);
 
   const amountMinor = parseNonNegativeUsdMinor(amount);
   const amountValid = amountMinor != null && amountMinor > 0 && (!topup || amountMinor <= topup.amountMinor);
-  const txValid = /^[A-Za-z0-9x]{16,128}$/.test(txHash.trim());
+  const txValid = !txHash.trim() || /^[A-Za-z0-9x]{16,128}$/.test(txHash.trim());
+  const credit = action === "credit";
+  // Shown only after a preview without a hash fails: DujiaoPay recorded none.
+  const [needsHash, setNeedsHash] = React.useState(false);
   const evidenceValid = EVIDENCE.test(evidence.trim());
   const reasonValid = validMarketReasonCode(reason);
   const fingerprint = [action, txHash.trim(), tokenId, evidence.trim(), reason.trim(), amountMinor].join("|");
-  const inputsValid = evidenceValid && reasonValid && (action === "credit" ? txValid : amountValid);
+  const inputsValid = credit ? txValid && (!needsHash || !!txHash.trim()) : evidenceValid && reasonValid && amountValid;
   const hasPreview = action === "credit" ? !!creditPreview : !!reversePreview;
   const previewCurrent = hasPreview && previewFingerprint === fingerprint;
+
+  const [autoPreview, setAutoPreview] = React.useState(false);
+  React.useEffect(() => {
+    if (!autoPreview || !open) return;
+    setAutoPreview(false);
+    void run(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoPreview, open]);
 
   const run = async (dryRun: boolean) => {
     if (!topup || !action || busy || !inputsValid) return;
@@ -69,10 +85,8 @@ export function MarketFinanceTopupOwnerActionDialog({ action, topup, onClose, on
       if (action === "credit") {
         const result = await manualCreditMarketFinanceTopup(topup.id, {
           expectedUpdatedAt: topup.updatedAt,
-          txHash: txHash.trim(),
+          txHash: txHash.trim() || undefined,
           tokenId: tokenId || undefined,
-          evidenceReference: evidence.trim(),
-          reasonCode: reason.trim(),
           dryRun,
         });
         if (dryRun) { setCreditPreview(result); setPreviewFingerprint(fingerprint); }
@@ -89,6 +103,7 @@ export function MarketFinanceTopupOwnerActionDialog({ action, topup, onClose, on
         else { onClose(); await onDone(t("settings.marketFinance.topupRecovery.reverseDone")); }
       }
     } catch (cause) {
+      if (action === "credit" && dryRun && !txHash.trim()) setNeedsHash(true);
       setCreditPreview(null);
       setReversePreview(null);
       setError(ownerErrorText(t, cause));
@@ -108,19 +123,20 @@ export function MarketFinanceTopupOwnerActionDialog({ action, topup, onClose, on
           <form onSubmit={(event) => { event.preventDefault(); void run(true); }}>
             <Modal.Body className="grid max-h-[65vh] gap-3 overflow-y-auto text-sm">
               {topup ? <p className="font-medium tabular-nums">{formatMinorUsd(topup.amountMinor)} · <span className="break-all font-mono text-xs text-muted-foreground">{topup.merchantOrderId}</span></p> : null}
-              <p className="text-xs text-muted-foreground">{t(action === "reverse" ? "settings.marketFinance.topupRecovery.reverseNote" : "settings.marketFinance.topupRecovery.manualCreditNote")}</p>
-              {action === "credit" ? <>
+              <p className="text-xs text-muted-foreground">{t(action === "reverse" ? "settings.marketFinance.topupRecovery.reverseNote" : needsHash ? "settings.marketFinance.topupRecovery.needsHash" : "settings.marketFinance.topupRecovery.manualCreditNote")}</p>
+              {credit ? (needsHash ? <>
                 <OwnerField autoFocus label={t("settings.marketFinance.topupRecovery.txHash")} value={txHash} onChange={(event) => setTxHash(event.target.value)} invalid={!!txHash && !txValid} maxLength={128} inputClassName="font-mono text-xs" />
                 <div className="grid gap-1">
                   <span className="font-medium">{t("settings.marketFinance.topupRecovery.tokenId")}</span>
                   <CompactSelect ariaLabel={t("settings.marketFinance.topupRecovery.tokenId")} className="w-full" triggerClassName="h-11" value={tokenId} onChange={setTokenId}
                     options={[{ value: "", label: t("settings.marketFinance.topupRecovery.tokenAuto") }, ...MARKET_PAYMENT_TOKEN_IDS.map(value => ({ value, label: paymentTokenLabel(value).label }))]} />
                 </div>
-              </> : (
+              </> : null) : <>
                 <OwnerField autoFocus label={t("settings.marketFinance.topupRecovery.reverseAmount")} inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} invalid={!!amount && !amountValid} />
-              )}
-              <OwnerField label={t("settings.marketFinance.topupRecovery.evidence")} help={t("settings.marketFinance.topupRecovery.evidenceHelp")} value={evidence} onChange={(event) => setEvidence(event.target.value)} invalid={!!evidence && !evidenceValid} maxLength={200} inputClassName="font-mono text-xs" />
-              <OwnerField label={t("settings.marketFinance.owner.reasonCode")} help={t("settings.marketFinance.owner.reasonCodeHelp")} value={reason} onChange={(event) => setReason(event.target.value)} invalid={!!reason && !reasonValid} maxLength={64} inputClassName="font-mono" />
+                <OwnerField label={t("settings.marketFinance.topupRecovery.evidence")} help={t("settings.marketFinance.topupRecovery.evidenceHelp")} value={evidence} onChange={(event) => setEvidence(event.target.value)} invalid={!!evidence && !evidenceValid} maxLength={200} inputClassName="font-mono text-xs" />
+                <OwnerField label={t("settings.marketFinance.owner.reasonCode")} help={t("settings.marketFinance.owner.reasonCodeHelp")} value={reason} onChange={(event) => setReason(event.target.value)} invalid={!!reason && !reasonValid} maxLength={64} inputClassName="font-mono" />
+              </>}
+              {credit && busy && !creditPreview ? <p role="status" className="text-slate-500">{t("settings.marketFinance.topupRecovery.checking")}</p> : null}
               <div aria-live="polite" className="grid gap-2">
                 {creditPreview && action === "credit" ? <Alert status={creditPreview.credited ? "warning" : "success"}>
                   <div className="grid gap-1">
@@ -131,7 +147,15 @@ export function MarketFinanceTopupOwnerActionDialog({ action, topup, onClose, on
                       token: paymentTokenLabel(creditPreview.tokenId).label,
                     })}</span>
                     <span>{t("walletPolicy.ownerCreditSplit", { credit: formatMinorUsd(creditPreview.creditMinor), fee: formatMinorUsd(creditPreview.feeMinor) })}</span>
-                    <span className="text-xs">{t("settings.marketFinance.owner.previewNote")}</span>
+                    <span className="break-all font-mono text-xs">
+                      {creditPreview.txHash}
+                      {chainTransactionUrl(creditPreview.chain, creditPreview.txHash) ? (
+                        <a className="ml-1 inline-flex items-center gap-0.5 font-sans text-accent hover:underline" href={chainTransactionUrl(creditPreview.chain, creditPreview.txHash)!} target="_blank" rel="noopener noreferrer">
+                          {t("settings.marketFinance.topupRecovery.explorer")}<ArrowUpRight className="size-3" aria-hidden />
+                        </a>
+                      ) : null}
+                    </span>
+                    <span className="text-xs">{t("settings.marketFinance.topupRecovery.checkExplorer")}</span>
                   </div>
                 </Alert> : null}
                 {reversePreview && action === "reverse" ? <Alert status={reversePreview.shortfallMinor > 0 ? "warning" : "success"}>
@@ -151,12 +175,12 @@ export function MarketFinanceTopupOwnerActionDialog({ action, topup, onClose, on
             </Modal.Body>
             <Modal.Footer>
               <Button type="button" variant="outline" isDisabled={busy} onPress={onClose}>{t("common.cancel")}</Button>
-              <Button type="submit" variant="outline" isDisabled={busy || !inputsValid}>
+              {!credit || needsHash ? <Button type="submit" variant="outline" isDisabled={busy || !inputsValid}>
                 {busy ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : null}
                 {t("settings.marketFinance.owner.preview")}
-              </Button>
+              </Button> : null}
               <Button type="button" variant={action === "reverse" ? "danger" : "primary"} isDisabled={busy || !inputsValid || !previewCurrent} onPress={() => void run(false)}>
-                {t("settings.marketFinance.owner.confirm")}
+                {t(credit ? "settings.marketFinance.topupRecovery.creditConfirm" : "settings.marketFinance.owner.confirm")}
               </Button>
             </Modal.Footer>
           </form>

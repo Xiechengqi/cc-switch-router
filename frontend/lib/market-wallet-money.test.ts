@@ -181,9 +181,9 @@ test("wallet recharge links preserve only local Market context", () => {
   assert.equal(safeMarketReturnPath("/client-market/?focusHost=host-1"), "/client-market/?focusHost=host-1");
 });
 
-test("wallet recharge amounts round up to cents and respect the fixed $5–$1,000 range", () => {
+test("wallet recharge amounts round up to cents and respect the fixed $1–$1,000 range", () => {
   // Below the minimum top-up the suggestion is the minimum, never an invalid amount.
-  assert.match(walletTopupHref("8640001", "/client-market/"), /amount=5\.00/);
+  assert.match(walletTopupHref("86401", "/client-market/"), /amount=1\.00/);
   assert.match(walletTopupHref("864000000000000", "/client-market/"), /amount=1000\.00/);
   assert.equal(suggestedTopupAmount("0"), null);
   assert.equal(suggestedTopupAmount(String(1234n * 86_400n + 1n)), "12.35");

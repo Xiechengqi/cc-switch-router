@@ -51,20 +51,25 @@ pub(crate) fn policy_tx(conn: &Connection) -> Result<WalletPolicy, AppError> {
     .map_err(db_error("read wallet policy"))
 }
 
-/// Nonnegative, round-half-up to a cent, using a wide intermediate.
-pub(crate) fn topup_amounts(credit_minor: i64, rate_bps: i64) -> Result<(i64, i64), AppError> {
-    if credit_minor <= 0 || !(0..=10_000).contains(&rate_bps) {
+/// Splits what the buyer pays into `(fee, credit)`: the maintenance fee is
+/// deducted from the payment, rounded half-up to a cent with a wide
+/// intermediate. Paying $10 at 5% credits $9.50.
+pub(crate) fn topup_amounts(pay_minor: i64, rate_bps: i64) -> Result<(i64, i64), AppError> {
+    if pay_minor <= 0 || !(0..=10_000).contains(&rate_bps) {
         return Err(AppError::BadRequest(
             "invalid top-up amount or maintenance rate".into(),
         ));
     }
-    let fee = (i128::from(credit_minor) * i128::from(rate_bps) + 5_000) / 10_000;
+    let fee = (i128::from(pay_minor) * i128::from(rate_bps) + 5_000) / 10_000;
     let fee = i64::try_from(fee).map_err(|_| AppError::BadRequest("top-up fee overflow".into()))?;
-    let pay = credit_minor
-        .checked_add(fee)
-        .ok_or_else(|| AppError::BadRequest("top-up total overflow".into()))?;
-    crate::market_wallet::units_from_minor(pay)?;
-    Ok((fee, pay))
+    let credit = pay_minor - fee;
+    if credit <= 0 {
+        return Err(AppError::BadRequest(
+            "top-up credits nothing after the maintenance fee".into(),
+        ));
+    }
+    crate::market_wallet::units_from_minor(pay_minor)?;
+    Ok((fee, credit))
 }
 
 pub fn router() -> Router<ServerState> {
@@ -185,11 +190,11 @@ mod tests {
     use super::*;
     #[test]
     fn maintenance_fee_is_additive_and_rounds_half_up() {
-        assert_eq!(topup_amounts(1000, 500).unwrap(), (50, 1050));
-        assert_eq!(topup_amounts(110, 500).unwrap(), (6, 116));
+        assert_eq!(topup_amounts(1000, 500).unwrap(), (50, 950));
+        assert_eq!(topup_amounts(110, 500).unwrap(), (6, 104));
         assert_eq!(topup_amounts(100, 0).unwrap(), (0, 100));
         assert_eq!(topup_amounts(1, 1).unwrap(), (0, 1));
-        assert!(topup_amounts(i64::MAX, 10_000).is_err());
+        assert!(topup_amounts(100, 10_000).is_err());
         assert!(topup_amounts(0, 500).is_err());
     }
 }

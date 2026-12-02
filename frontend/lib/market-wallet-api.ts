@@ -761,15 +761,18 @@ export type MarketTopupManualCreditResult = {
   creditMinor: number;
   feeMinor: number;
   tokenId: string;
+  chain: string;
+  txHash: string;
   credited: boolean;
 };
 
+/** Hash, evidence and reason default on the server to the gateway's recorded transfer. */
 export async function manualCreditMarketFinanceTopup(id: string, input: {
   expectedUpdatedAt: string;
-  txHash: string;
+  txHash?: string;
   tokenId?: string;
-  evidenceReference: string;
-  reasonCode: string;
+  evidenceReference?: string;
+  reasonCode?: string;
   dryRun: boolean;
 }) {
   return parseJson<MarketTopupManualCreditResult>(await authFetch(

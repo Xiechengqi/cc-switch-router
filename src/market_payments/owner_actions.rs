@@ -98,11 +98,17 @@ async fn authenticated_gateway(
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct ManualCreditRequest {
     expected_updated_at: String,
-    /// The transfer hash the merchant matched to this order.
+    /// The transfer hash the merchant matched to this order. Defaults to the
+    /// hash DujiaoPay recorded, which the Owner checks on the explorer.
+    #[serde(default)]
     tx_hash: String,
     /// Used only when the gateway response omits the rail.
     token_id: Option<String>,
+    /// Defaults to the transfer hash.
+    #[serde(default)]
     evidence_reference: String,
+    /// Defaults to `owner_verified_payment`.
+    #[serde(default)]
     reason_code: String,
     dry_run: bool,
 }
@@ -117,6 +123,8 @@ pub(super) struct ManualCreditView {
     credit_minor: i64,
     fee_minor: i64,
     token_id: String,
+    chain: String,
+    tx_hash: String,
     credited: bool,
 }
 
@@ -216,6 +224,8 @@ fn apply_manual_credit_tx(
         credit_minor,
         fee_minor,
         token_id: token.clone(),
+        chain: chain.clone(),
+        tx_hash: tx_hash.clone(),
         credited: !input.dry_run,
     };
     if input.dry_run {
@@ -371,22 +381,37 @@ fn resolve_order_cases_tx(
     Ok(())
 }
 
+/// The one-step Owner flow sends only the order revision: the transfer hash
+/// comes from the gateway and the evidence points at that hash.
+fn fill_manual_credit_defaults(input: &mut ManualCreditRequest, gateway: &GatewayOrder) {
+    if input.tx_hash.trim().is_empty() {
+        input.tx_hash = gateway.tx_id.clone().unwrap_or_default();
+    }
+    if input.evidence_reference.trim().is_empty() {
+        input.evidence_reference = input.tx_hash.clone();
+    }
+    if input.reason_code.trim().is_empty() {
+        input.reason_code = "owner_verified_payment".into();
+    }
+}
+
 pub(super) async fn credit_manual_claim(
     State(state): State<ServerState>,
     headers: HeaderMap,
     Path(order_id): Path<String>,
-    Json(input): Json<ManualCreditRequest>,
+    Json(mut input): Json<ManualCreditRequest>,
 ) -> Result<impl axum::response::IntoResponse, AppError> {
     let session = crate::market_finance_auth::write_owner_session(&state, &headers).await?;
+    let (_, loaded, gateway) = authenticated_gateway(&state, &order_id).await?;
+    fill_manual_credit_defaults(&mut input, &gateway);
     if !valid_reason_code(&input.reason_code)
         || !valid_reference(&input.evidence_reference)
         || !valid_reference(&input.tx_hash)
     {
         return Err(AppError::BadRequest(
-            "reason code, evidence reference and transfer hash are required".into(),
+            "DujiaoPay recorded no transfer hash; enter the one you verified".into(),
         ));
     }
-    let (_, loaded, gateway) = authenticated_gateway(&state, &order_id).await?;
     let conn = state.store.conn.lock().await;
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)

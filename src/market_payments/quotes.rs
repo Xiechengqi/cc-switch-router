@@ -129,7 +129,8 @@ pub(super) fn quote_tx(
         policy.maintenance_fee_bps,
         policy.version,
     )?;
-    let (fee, pay) = limits.validate_credit(input.amount_minor)?;
+    let pay = input.amount_minor;
+    let (fee, credit) = limits.validate_amount(pay)?;
     let time = at.to_rfc3339();
     let recent: i64 = tx
         .query_row(
@@ -155,7 +156,7 @@ pub(super) fn quote_tx(
         channel_revision: channel.revision,
         channel_settings_version: channel.settings_version,
         policy_version: policy.version,
-        credit_minor: input.amount_minor,
+        credit_minor: credit,
         fee_bps: policy.maintenance_fee_bps,
         fee_minor: fee,
         pay_minor: pay,
@@ -192,8 +193,9 @@ pub(super) fn validate_current_tx(
         policy.maintenance_fee_bps,
         policy.version,
     )?;
-    let (fee, pay) = limits.validate_credit(quote.credit_minor)?;
-    if (quote.fee_minor, quote.pay_minor) != (fee, pay) {
+    // Quotes from before fees moved inside the payment fail here and are re-quoted.
+    let (fee, credit) = limits.validate_amount(quote.pay_minor)?;
+    if (quote.fee_minor, quote.credit_minor) != (fee, credit) {
         return Err(stale_quote());
     }
     Ok(())

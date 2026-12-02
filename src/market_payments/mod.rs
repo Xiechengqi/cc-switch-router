@@ -41,10 +41,11 @@ use self::dujiaopay::{
 };
 use self::topup_bounds::TopupAmountLimits;
 
-/// Fixed product range for wallet credit (fee excluded): US$5–US$1,000.
+/// Fixed product range for the amount the buyer pays: US$1–US$1,000. The
+/// maintenance fee comes out of it.
 /// Channels may only widen it; buyers always see the intersection.
 const MAX_TOPUP_MINOR: i64 = 100_000;
-const MIN_TOPUP_MINOR: i64 = 500;
+const MIN_TOPUP_MINOR: i64 = 100;
 /// Smallest channel minimum an Owner may still store (legacy channels used
 /// US$1). It never lowers the buyer range below `MIN_TOPUP_MINOR`.
 const CHANNEL_MIN_FLOOR_MINOR: i64 = 100;
@@ -964,8 +965,8 @@ struct BuyerChannelView {
     canary: bool,
 }
 
-/// Wallet-credit bounds: the global principal range intersected with the
-/// Owner-configured channel range. Maintenance fees are added separately.
+/// Payment bounds: the global range intersected with the Owner-configured
+/// channel range. The maintenance fee is deducted from the payment.
 fn effective_topup_bounds(settings: &ChannelSettingsView) -> (i64, i64) {
     let min = settings
         .min_topup_minor
@@ -5124,7 +5125,7 @@ async fn create_topup(
         crate::market_finance_auth::require_live_session_tx(&tx, &session, &now())?;
         let quote = quotes::read_quote_tx(&tx, &session.user_id, &input.quote_id)?;
         if quote.channel_id != input.channel_id
-            || quote.credit_minor != input.amount_minor
+            || quote.pay_minor != input.amount_minor
             || quote.token_id != input.token_id
         {
             return Err(quotes::stale_quote());
@@ -8102,7 +8103,7 @@ mod tests {
                 quote.pay_minor,
                 quote.gateway_cost_minor
             ),
-            (1000, 50, 1050, 24)
+            (950, 50, 1000, 23)
         );
         assert!(quotes::read_quote_tx(&conn, "other", &quote.id).is_err());
         assert!(
@@ -8143,7 +8144,7 @@ mod tests {
         let old = quotes::read_quote_tx(&conn, "buyer", &quote.id).unwrap();
         assert_eq!(
             (old.credit_minor, old.fee_minor, old.pay_minor),
-            (1000, 50, 1050)
+            (950, 50, 1000)
         );
     }
 
@@ -8165,7 +8166,7 @@ mod tests {
             .unwrap()
             .with_timezone(&Utc);
         let channels = buyer_channel_views(&conn, true).unwrap();
-        assert_eq!(channels[0].amount_limits.min_credit_minor, Some(500));
+        assert_eq!(channels[0].amount_limits.min_credit_minor, Some(100));
         assert_eq!(channels[0].amount_limits.max_credit_minor, Some(100_000));
         let quote = quotes::quote_tx(
             &conn,
@@ -8181,9 +8182,9 @@ mod tests {
         .unwrap();
         assert_eq!(
             (quote.credit_minor, quote.fee_minor, quote.pay_minor),
-            (100_000, 5_000, 105_000)
+            (95_000, 5_000, 100_000)
         );
-        for amount in [500, 95_239, 96_000] {
+        for amount in [100, 95_239, 96_000] {
             let valid = quotes::quote_tx(
                 &conn,
                 "buyer",
@@ -8196,10 +8197,10 @@ mod tests {
                 at,
             )
             .unwrap();
-            assert_eq!(valid.credit_minor, amount);
-            assert_eq!(valid.pay_minor, amount + valid.fee_minor);
+            assert_eq!(valid.pay_minor, amount);
+            assert_eq!(valid.credit_minor, amount - valid.fee_minor);
         }
-        for amount in [100, 499, 100_001, -1, i64::MAX] {
+        for amount in [99, 100_001, -1, i64::MAX] {
             let error = quotes::quote_tx(
                 &conn,
                 "buyer",
@@ -8258,7 +8259,7 @@ mod tests {
         let old = quotes::read_quote_tx(&conn, "buyer", &quote.id).unwrap();
         assert_eq!(
             (old.credit_minor, old.fee_minor, old.pay_minor),
-            (100_000, 5_000, 105_000)
+            (95_000, 5_000, 100_000)
         );
         let current = quotes::quote_tx(
             &conn,
@@ -8279,22 +8280,22 @@ mod tests {
                 current.fee_minor,
                 current.pay_minor
             ),
-            (100_000, 725, 7_250, 107_250)
+            (92_750, 725, 7_250, 100_000)
         );
 
-        // An exact US$5 principal range remains payable with a nonzero fee.
-        conn.execute("INSERT INTO market_payment_channel_settings (channel_id, max_topup_minor, updated_at) VALUES ('channel', 500, '2026-10-25')
-            ON CONFLICT (channel_id) DO UPDATE SET max_topup_minor = 500, version = market_payment_channel_settings.version + 1", []).unwrap();
+        // An exact US$1 range remains payable with a nonzero fee.
+        conn.execute("INSERT INTO market_payment_channel_settings (channel_id, max_topup_minor, updated_at) VALUES ('channel', 100, '2026-10-25')
+            ON CONFLICT (channel_id) DO UPDATE SET max_topup_minor = 100, version = market_payment_channel_settings.version + 1", []).unwrap();
         let channels = buyer_channel_views(&conn, true).unwrap();
-        assert_eq!(channels[0].amount_limits.min_credit_minor, Some(500));
-        assert_eq!(channels[0].amount_limits.max_credit_minor, Some(500));
+        assert_eq!(channels[0].amount_limits.min_credit_minor, Some(100));
+        assert_eq!(channels[0].amount_limits.max_credit_minor, Some(100));
         let minimum = quotes::quote_tx(
             &conn,
             "buyer",
             true,
             quotes::QuoteRequest {
                 channel_id: "channel".into(),
-                amount_minor: 500,
+                amount_minor: 100,
                 token_id: None,
             },
             at,
@@ -8302,10 +8303,10 @@ mod tests {
         .unwrap();
         assert_eq!(
             (minimum.credit_minor, minimum.fee_minor, minimum.pay_minor),
-            (500, 36, 536)
+            (93, 7, 100)
         );
         // A legacy channel narrower than the fixed floor offers no range at all.
-        conn.execute("UPDATE market_payment_channel_settings SET max_topup_minor = 100, version = version + 1 WHERE channel_id = 'channel'", []).unwrap();
+        conn.execute("UPDATE market_payment_channel_settings SET max_topup_minor = 99, version = version + 1 WHERE channel_id = 'channel'", []).unwrap();
         let channels = buyer_channel_views(&conn, true).unwrap();
         assert_eq!(channels[0].amount_limits.min_credit_minor, None);
         assert_eq!(channels[0].amount_limits.max_credit_minor, None);

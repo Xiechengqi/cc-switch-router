@@ -152,7 +152,7 @@ export function safeMarketReturnPath(raw: string | null): string | null {
 }
 
 /** Fixed top-up range in US cents; the server enforces the same rule. */
-export const MIN_TOPUP_MINOR = 500;
+export const MIN_TOPUP_MINOR = 100;
 export const MAX_TOPUP_MINOR = 100_000;
 
 /** A shortfall in ledger units, rounded up to whole cents. */
@@ -207,7 +207,7 @@ export function walletTopupHref(shortfallUnits: string, returnTo: string): strin
   return `/account/wallet/${query ? `?${query}` : ""}`;
 }
 
-export const TOPUP_PRESET_MINOR = [500, 1_000, 2_000, 5_000, 10_000] as const;
+export const TOPUP_PRESET_MINOR = [100, 500, 1_000, 5_000, 10_000] as const;
 /** Preselected top-up credit (US cents); the most common amount. */
 export const DEFAULT_TOPUP_MINOR = 2_000;
 const DEFAULT_TOPUP_MIN_MINOR = 100;

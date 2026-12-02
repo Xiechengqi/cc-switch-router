@@ -21,6 +21,7 @@ import { WalletTopupForm } from "@/components/market/wallet-topup-form";
 import { WalletTransferDrawer, type TransferPrefill } from "@/components/wallet/wallet-action-drawers";
 import { WalletBalanceHero } from "@/components/wallet/wallet-balance-hero";
 import { WalletLedger, unitsToDollarInput } from "@/components/wallet/wallet-ledger";
+import { WalletOwnerAudit, WALLET_AUDIT_ID } from "@/components/wallet/wallet-owner-audit";
 import { WalletPendingActions } from "@/components/wallet/wallet-pending-actions";
 import { useWalletData } from "@/components/wallet/use-wallet-data";
 import { ApiError } from "@/lib/api";
@@ -39,6 +40,7 @@ export function PlatformWalletPanel({ initialWallet, rememberKey }: { initialWal
   const { t } = useLocaleText();
   const params = useSearchParams();
   const actorId = session?.user?.id || "";
+  const isOwner = session?.canManageFinance === true;
   const data = useWalletData(actorId, initialWallet, rememberKey);
   const { wallet } = data;
 
@@ -51,7 +53,8 @@ export function PlatformWalletPanel({ initialWallet, rememberKey }: { initialWal
   const linkedTask = params.get("task");
   React.useEffect(() => {
     if (linkedTask === "transfer") setTransferOpen(true);
-  }, [linkedTask]);
+    if (linkedTask === "audit" && isOwner) document.getElementById(WALLET_AUDIT_ID)?.scrollIntoView({ block: "start" });
+  }, [linkedTask, isOwner]);
 
   // Returning from checkout: follow that order until it settles.
   const returnedTopupId = params.get("topup");
@@ -169,6 +172,7 @@ export function PlatformWalletPanel({ initialWallet, rememberKey }: { initialWal
             voucherOrders={wallet.pendingVoucherOrders ?? 0}
             onChanged={reload}
             onTopupChanged={data.replaceTopup}
+            auditHref={isOwner ? `#${WALLET_AUDIT_ID}` : undefined}
           />
           <section aria-label={t("walletPage.moreLabel")} className="grid min-w-0 gap-3">
             <button type="button" className={SECONDARY_CARD} onClick={() => { setPrefill(null); setTransferOpen(true); }}>
@@ -197,6 +201,7 @@ export function PlatformWalletPanel({ initialWallet, rememberKey }: { initialWal
         </div>
       </div>
 
+      {isOwner ? <WalletOwnerAudit onChanged={reload} /> : null}
       {wallet.canTopup || wallet.hasWalletActivity ? (
         <WalletLedger
           topups={data.topups}

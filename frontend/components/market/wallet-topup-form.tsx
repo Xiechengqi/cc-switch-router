@@ -466,7 +466,7 @@ export function WalletTopupForm({
         <span id={amountHelpId} className={`min-h-[1lh] text-xs ${amountError ? "text-destructive" : "text-muted-foreground"}`}>
           {!bounds ? t(selectedChannel ? "marketWallet.amountRangeUnavailable" : "marketWallet.noChannelHelp")
             : amountError ? t("marketWallet.amountRangeError", { min: formatMinorUsd(bounds.min), max: formatMinorUsd(bounds.max) })
-              : fee > 0 && activeQuote ? t("walletPage.feeIncluded", { fee: formatMinorUsd(fee), total: formatMinorUsd(activeQuote.payMinor) })
+              : activeQuote ? t(fee > 0 ? "walletPage.feeDeducted" : "walletPage.creditOnly", { fee: formatMinorUsd(fee), credit: formatMinorUsd(activeQuote.creditMinor) })
                 : ""}
         </span>
       </fieldset>
