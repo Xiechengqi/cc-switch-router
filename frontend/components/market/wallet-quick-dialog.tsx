@@ -83,7 +83,7 @@ export function WalletQuickDialog({ open, onOpenChange }: { open: boolean; onOpe
             <Link href={DASHBOARD_ACCOUNT_WALLET_PATH} tabIndex={busy ? -1 : undefined} onClick={(event) => { if (busy) event.preventDefault(); else close(); }} aria-disabled={busy} className="inline-flex min-h-11 items-center gap-1 text-sm font-medium text-primary underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring aria-disabled:pointer-events-none aria-disabled:opacity-50">
               {t("walletPage.quickMore")}<ArrowUpRight className="size-4" aria-hidden />
             </Link>
-            {!busy && <Link href={voucherMarketHref({ view: "redeem" })} className="inline-flex min-h-11 items-center text-sm font-medium text-primary hover:underline" onClick={close}>{t("walletPage.redeemVoucher")}</Link>}
+            {!busy && <Link href={voucherMarketHref({ view: "mine" })} className="inline-flex min-h-11 items-center text-sm font-medium text-primary hover:underline" onClick={close}>{t("walletPage.redeemVoucher")}</Link>}
             <Button variant="ghost" className="min-h-11" isDisabled={busy} onPress={close}>{t("common.close")}</Button>
           </Modal.Footer>
         </Modal.Dialog>

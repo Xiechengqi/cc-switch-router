@@ -74,7 +74,7 @@ export function notificationHref(item: UserNotification): string {
   }
   if (item.category === "system") return item.objectKind === "incident" && item.objectId ? "/metrics/?tab=alerts&incident=" + encodeURIComponent(item.objectId) : "/metrics/?tab=alerts";
   if (item.category === "client") return `/?focusKind=client&focusId=${encodeURIComponent(item.objectId)}&drawerKind=client&drawerId=${encodeURIComponent(item.objectId)}`;
-  if (item.eventKind === "voucher_order_updated" && typeof item.payload.orderId === "string") return item.payload.role === "handler" ? financeDeskHref("vouchers",item.payload.orderId) : voucherMarketHref({ view: "orders", order: item.payload.orderId });
-  if (item.eventKind === "voucher_seller_changed") return voucherMarketHref({ view: "cards" });
+  if (item.eventKind === "voucher_order_updated" && typeof item.payload.orderId === "string") return item.payload.role === "handler" ? financeDeskHref("vouchers",item.payload.orderId) : voucherMarketHref({ view: item.payload.role === "seller" ? "selling" : "mine", order: item.payload.orderId });
+  if (item.eventKind === "voucher_seller_changed") return voucherMarketHref({ view: "selling" });
   return "/account/wallet/";
 }

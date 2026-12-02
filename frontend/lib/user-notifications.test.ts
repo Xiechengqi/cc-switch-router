@@ -49,11 +49,11 @@ test("notification links use existing local routes and cannot follow payload URL
   const voucherOrder = "a".repeat(48);
   for (const role of ["buyer", "seller", "handler"]) {
     const path = notificationHref({ ...item, eventKind: "voucher_order_updated", objectKind: "voucher_order", payload: { role, orderId: voucherOrder, href: "https://invalid.test/" } });
-    assert.equal(path, role === "handler" ? `/operations/?section=finance&view=vouchers&voucherOrder=${voucherOrder}` : `/vouchers/?view=orders&order=${voucherOrder}`);
+    assert.equal(path, role === "handler" ? `/operations/?section=finance&view=vouchers&voucherOrder=${voucherOrder}` : `/vouchers/?view=${role === "seller" ? "selling" : "mine"}&order=${voucherOrder}`);
   }
-  assert.equal(notificationHref({ ...item, eventKind: "voucher_order_updated", payload: { orderId: "one/two?x=1" } }), "/vouchers/?view=orders&order=one%2Ftwo%3Fx%3D1");
+  assert.equal(notificationHref({ ...item, eventKind: "voucher_order_updated", payload: { orderId: "one/two?x=1" } }), "/vouchers/?view=mine&order=one%2Ftwo%3Fx%3D1");
   for (const suspended of [true, false]) {
-    assert.equal(notificationHref({ ...item, eventKind: "voucher_seller_changed", objectKind: "voucher_seller", payload: { suspended, href: "https://evil.test" } }), "/vouchers/?view=cards");
+    assert.equal(notificationHref({ ...item, eventKind: "voucher_seller_changed", objectKind: "voucher_seller", payload: { suspended, href: "https://evil.test" } }), "/vouchers/?view=selling");
   }
   const client = new URL(notificationHref({ ...item, category: "client", objectId: "one&two" }), "https://router.test");
   assert.equal(client.pathname, "/");

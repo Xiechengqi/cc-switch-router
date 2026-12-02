@@ -123,11 +123,17 @@ pub(super) fn destination(item: &Claimed, dashboard: &str) -> Option<String> {
     let handler = field(&item.payload, "role") == Some("handler");
     if !handler && item.event_kind.starts_with("voucher_") {
         url.set_path("/vouchers/");
+        // Sellers work under "Selling"; buyers find their orders under the shop's "Mine".
         if item.event_kind == "voucher_seller_changed" {
-            url.query_pairs_mut().append_pair("view", "cards");
+            url.query_pairs_mut().append_pair("view", "selling");
         } else if let Some(id) = field(&item.payload, "orderId") {
+            let view = if field(&item.payload, "role") == Some("seller") {
+                "selling"
+            } else {
+                "mine"
+            };
             url.query_pairs_mut()
-                .append_pair("view", "orders")
+                .append_pair("view", view)
                 .append_pair("order", id);
         }
         return Some(url.to_string());

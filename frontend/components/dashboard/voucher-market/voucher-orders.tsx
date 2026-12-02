@@ -32,16 +32,25 @@ export function VoucherOrders({
   work,
   admin = false,
   casesOnly = false,
+  role,
+  hideEmpty = false,
   initialId = "",
   onSelect,
   onInventory,
+  onOtherRole,
 }: {
   work: Actions;
   admin?: boolean;
   casesOnly?: boolean;
+  /** The caller's side to list: "buyer" in the shop's Mine, "seller" in Selling. */
+  role?: "buyer" | "seller";
+  /** Render nothing (but an opened order) while the list is empty and unfiltered. */
+  hideEmpty?: boolean;
   initialId?: string;
   onSelect?: (id: string) => void;
   onInventory?: (orderId: string) => void;
+  /** An opened order (say, from a link) belongs to the caller's other side. */
+  onOtherRole?: (role: "buyer" | "seller", id: string) => void;
 }) {
   const t = useVText(),
     status = useStatus();
@@ -52,6 +61,8 @@ export function VoucherOrders({
     work.revision,
     search,
     admin,
+    "",
+    admin ? "" : role,
   );
   const select = (value: string) => {
     setId(value);
@@ -68,7 +79,29 @@ export function VoucherOrders({
       (o.role === "seller" && ["paid", "disputed"].includes(o.state)));
   const attention = list.items.filter(needsMe);
   const rest = admin ? list.items : list.items.filter((o) => !needsMe(o));
-  const title = casesOnly ? t("Cases", "争议案件") : t("Orders", "交易订单");
+  const title = casesOnly
+    ? t("Cases", "争议案件")
+    : role === "buyer"
+      ? t("My orders", "我的订单")
+      : role === "seller"
+        ? t("Sales orders", "卖出订单")
+        : t("Orders", "交易订单");
+  const empty = !list.loading && !list.items.length && !list.error;
+  const opened = id ? (
+    <OrderView
+      key={id}
+      id={id}
+      work={work}
+      admin={admin}
+      onClose={() => select("")}
+      onInventory={onInventory}
+      onLoaded={(order) => {
+        if (!admin && role && order.role !== role && order.role !== "handler")
+          onOtherRole?.(order.role, order.id);
+      }}
+    />
+  ) : null;
+  if (hideEmpty && empty && !search) return opened;
   const row = (o: Order) => (
     <li key={o.id}>
       <button
@@ -80,7 +113,7 @@ export function VoucherOrders({
         <span className="flex min-w-0 flex-wrap items-baseline justify-between gap-2">
           <span className="font-semibold tabular-nums text-slate-900">
             {money(o.faceMinor)} × {o.quantity}
-            {!admin ? (
+            {!admin && !role ? (
               <span className="ml-2 text-xs font-normal text-slate-500">
                 {o.role === "buyer"
                   ? t("Buying", "买入")
@@ -110,16 +143,7 @@ export function VoucherOrders({
     "divide-y divide-slate-200 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm";
   return (
     <div className="grid min-w-0 gap-4">
-      {id && (
-        <OrderView
-          key={id}
-          id={id}
-          work={work}
-          admin={admin}
-          onClose={() => select("")}
-          onInventory={onInventory}
-        />
-      )}
+      {opened}
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <h2 className={heading}>
           {title}
@@ -158,7 +182,11 @@ export function VoucherOrders({
             id="voucher-orders-attention"
             className={cn(heading, "text-amber-700")}
           >
-            {t("Needs you", "待你处理")}
+            {role === "buyer"
+              ? t("Waiting for your payment", "待你付款")
+              : role === "seller"
+                ? t("Check the payment", "待你确认收款")
+                : t("Needs you", "待你处理")}
             <Count
               value={list.next ? 0 : attention.length}
               className="text-amber-600"
@@ -185,12 +213,17 @@ export function VoucherOrders({
           <ul className={listClass}>{rest.map(row)}</ul>
         )
       ) : null}
-      {!list.loading && !list.items.length && !list.error && (
+      {empty && (
         <div className={emptyState}>
           <p>
             {search
               ? t("No matching orders.", "没有符合条件的订单。")
-              : t("No orders yet.", "还没有订单。")}
+              : role === "buyer"
+                ? t(
+                    "No orders yet. Pick a card above to buy.",
+                    "还没有买入订单。在「全部」里挑一张卡密下单即可。",
+                  )
+                : t("No orders yet.", "还没有订单。")}
           </p>
         </div>
       )}
@@ -204,13 +237,17 @@ function OrderView({
   admin,
   onClose,
   onInventory,
+  onLoaded,
 }: {
   id: string;
   work: Actions;
   admin: boolean;
   onClose: () => void;
   onInventory?: (orderId: string) => void;
+  onLoaded?: (order: OrderDetail) => void;
 }) {
+  const loaded = React.useRef(onLoaded);
+  loaded.current = onLoaded;
   const t = useVText(),
     status = useStatus();
   const [order, setOrder] = React.useState<OrderDetail | null>(null),
@@ -229,6 +266,7 @@ function OrderView({
         if (live && seq === request) {
           setOrder(v);
           setError("");
+          loaded.current?.(v);
         }
       } catch (e) {
         if (live && seq === request) {

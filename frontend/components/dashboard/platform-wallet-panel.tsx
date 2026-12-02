@@ -189,7 +189,7 @@ export function PlatformWalletPanel({ initialWallet, rememberKey }: { initialWal
             </Link>
             <Link
               className="inline-flex min-h-11 items-center justify-self-start px-2 text-sm font-medium text-accent underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-              href={voucherMarketHref({ view: "redeem" })}
+              href={voucherMarketHref({ view: "mine" })}
             >
               {t("walletPage.redeemVoucher")}
             </Link>

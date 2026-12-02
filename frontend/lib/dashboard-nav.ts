@@ -272,11 +272,22 @@ export function clientMarketHref(options?: { providerId?: string }) {
   return buildDashboardHref(DASHBOARD_CLIENT_MARKET_PATH, params);
 }
 
-export const VOUCHER_MARKET_VIEWS = ["shop", "orders", "cards", "redeem"] as const;
+/**
+ * Voucher market tabs, as in the Share and Client markets: the shop (with the
+ * buyer's own orders and cards under "Mine"), selling, and the audit.
+ */
+export const VOUCHER_MARKET_VIEWS = ["shop", "mine", "selling", "audit"] as const;
 export type VoucherMarketView = (typeof VOUCHER_MARKET_VIEWS)[number];
+/** Views from before the tabs were merged, still in sent emails and bookmarks. */
+const LEGACY_VOUCHER_VIEWS: Record<string, VoucherMarketView> = {
+  orders: "mine",
+  redeem: "mine",
+  cards: "selling",
+};
 
 export function voucherMarketView(value: string | null | undefined): VoucherMarketView {
-  return VOUCHER_MARKET_VIEWS.includes(value as VoucherMarketView) ? value as VoucherMarketView : "shop";
+  if (VOUCHER_MARKET_VIEWS.includes(value as VoucherMarketView)) return value as VoucherMarketView;
+  return (value && LEGACY_VOUCHER_VIEWS[value]) || "shop";
 }
 
 /** Deep-link into the voucher market: a view, and the order it opens or filters cards by. */

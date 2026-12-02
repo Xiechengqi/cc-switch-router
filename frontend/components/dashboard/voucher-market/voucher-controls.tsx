@@ -195,6 +195,8 @@ export function useVoucherList<T>(
   search = "",
   admin = false,
   id = "",
+  /** `orders` only: keep the caller's buying or selling side. */
+  role: "" | "buyer" | "seller" = "",
 ) {
   const [items, setItems] = React.useState<T[]>([]),
     [next, setNext] = React.useState<string | null>(null);
@@ -209,7 +211,7 @@ export function useVoucherList<T>(
       try {
         const p = await voucherRead<VoucherPage<T>>(
           view,
-          { before, search, id },
+          role ? { before, search, id, role } : { before, search, id },
           admin,
         );
         if (request === generation.current) {
@@ -223,7 +225,7 @@ export function useVoucherList<T>(
         if (request === generation.current) setLoading(false);
       }
     },
-    [view, admin, search, id],
+    [view, admin, search, id, role],
   );
   React.useEffect(() => {
     setItems([]);

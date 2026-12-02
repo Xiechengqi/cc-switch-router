@@ -8,6 +8,8 @@ pub(super) struct Query {
     pub id: String,
     before: String,
     search: String,
+    /// `orders` only: "buyer" or "seller" keeps one side of the caller's orders.
+    role: String,
 }
 fn json_rows<P: Params>(c: &Connection, sql: &str, args: P) -> Result<Vec<Value>, AppError> {
     let rows = c
@@ -148,7 +150,11 @@ pub(super) fn get(
     admins: &std::collections::HashSet<String>,
     time: &str,
 ) -> Result<Value, AppError> {
-    if q.id.len() > 128 || q.search.len() > 100 || q.before.len() > 100 {
+    if q.id.len() > 128
+        || q.search.len() > 100
+        || q.before.len() > 100
+        || !matches!(q.role.as_str(), "" | "buyer" | "seller")
+    {
         return Err(invalid("Invalid voucher query"));
     }
     let before = if q.before.is_empty() { "~" } else { &q.before };
@@ -210,9 +216,9 @@ pub(super) fn get(
             Ok(page(json_rows(
                 c,
                 &format!(
-                    "SELECT json_object({ORDER_FIELDS}) FROM market_voucher_orders o WHERE {access} AND o.id<?2 AND (?3='' OR o.id=?3 OR o.listing_id=?3 OR EXISTS(SELECT 1 FROM market_voucher_order_items i WHERE i.order_id=o.id AND i.card_id=?3)) ORDER BY o.id DESC LIMIT 51"
+                    "SELECT json_object({ORDER_FIELDS}) FROM market_voucher_orders o WHERE {access} AND o.id<?2 AND (?3='' OR o.id=?3 OR o.listing_id=?3 OR EXISTS(SELECT 1 FROM market_voucher_order_items i WHERE i.order_id=o.id AND i.card_id=?3)) AND (?4='' OR (?4='buyer' AND o.buyer=?1) OR (?4='seller' AND o.seller=?1)) ORDER BY o.id DESC LIMIT 51"
                 ),
-                params![user, before, q.search],
+                params![user, before, q.search, q.role],
             )?))
         }
         "order" => {

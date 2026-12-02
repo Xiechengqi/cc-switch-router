@@ -79,15 +79,28 @@ export function VoucherShop({
   work,
   onOrdered,
   onSell,
+  mine,
 }: {
   authed: boolean;
   work: Actions;
   onOrdered: (orderId: string) => void;
-  /** Opens the seller's cards; absent when signed out. */
+  /** Opens the Selling tab; absent when signed out. */
   onSell?: () => void;
+  /**
+   * The "Mine" tab, first in the value filter as in the Share and Client
+   * shops: while selected, `view` (the buyer's orders and cards) replaces the
+   * listings. `count` is the orders waiting for the buyer's payment.
+   */
+  mine?: {
+    selected: boolean;
+    count: number;
+    onChange: (mine: boolean) => void;
+    view: React.ReactNode;
+  };
 }) {
   const t = useVText();
   const [face, setFace] = React.useState(0);
+  const showMine = !!mine?.selected;
   const [buying, setBuying] = React.useState<Listing | null>(null);
   const { market, error, loading, load } = useShopListings(face, work.revision);
   const items = market?.items ?? [];
@@ -109,23 +122,51 @@ export function VoucherShop({
     >
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <h2 id="voucher-shop-heading" className={heading}>
-          {t("For sale", "在售")}
+          {showMine ? t("Mine", "我的") : t("For sale", "在售")}
           {/* Only a full count: with more pages, a partial number reads as the total. */}
-          <Count value={market?.next ? 0 : items.length} />
+          {showMine ? null : <Count value={market?.next ? 0 : items.length} />}
         </h2>
         <div
           role="tablist"
           aria-label={t("Card value", "面额")}
           className="-m-1 flex min-w-0 flex-1 basis-full items-center gap-1 overflow-x-auto p-1 sm:basis-auto"
         >
+          {mine ? (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={showMine}
+              title={t(
+                "Your orders, your cards and redeeming a code",
+                "你的买入订单、持有的卡密和卡密兑换",
+              )}
+              className={chip(showMine)}
+              onClick={() => mine.onChange(true)}
+            >
+              {t("Mine", "我的")}
+              {mine.count ? (
+                <span
+                  className={cn(
+                    "tabular-nums",
+                    showMine ? "text-sky-600" : "text-amber-600",
+                  )}
+                >
+                  {mine.count}
+                </span>
+              ) : null}
+            </button>
+          ) : null}
           {faces.map((value) => (
             <button
               key={value}
               type="button"
               role="tab"
-              aria-selected={face === value}
-              className={chip(face === value)}
-              onClick={() => setFace(value)}
+              aria-selected={!showMine && face === value}
+              className={chip(!showMine && face === value)}
+              onClick={() => {
+                setFace(value);
+                if (showMine) mine?.onChange(false);
+              }}
             >
               {value ? `$${value / 100}` : t("All", "全部")}
             </button>
@@ -133,7 +174,9 @@ export function VoucherShop({
         </div>
       </div>
 
-      {error ? (
+      {showMine ? mine?.view : null}
+
+      {!showMine && error ? (
         <div
           role="alert"
           className={cn(
@@ -153,7 +196,7 @@ export function VoucherShop({
         </div>
       ) : null}
 
-      {market && !market.trading ? (
+      {showMine ? null : market && !market.trading ? (
         <div className={emptyState}>
           <p>
             {t(
@@ -186,14 +229,14 @@ export function VoucherShop({
                 className="font-medium text-accent underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 onClick={onSell}
               >
-                {t("Issue cards and list them", "发行卡密并挂售")}
+                {t("Sell cards under Selling", "去「挂售」发行并出售卡密")}
               </button>
             </p>
           ) : null}
         </div>
       ) : null}
 
-      {items.length ? (
+      {!showMine && items.length ? (
         <ul className={VOUCHER_CARD_GRID}>
           {items.map((listing) => (
             <li
@@ -265,7 +308,7 @@ export function VoucherShop({
         </ul>
       ) : null}
 
-      {loading ? (
+      {showMine ? null : loading ? (
         <p role="status" className="py-6 text-center text-sm text-slate-500">
           {t("Loading…", "加载中…")}
         </p>

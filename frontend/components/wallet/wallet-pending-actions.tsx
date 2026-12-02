@@ -122,7 +122,7 @@ export function WalletPendingActions({
         ))}
         {voucherOrders > 0 && <li className={ROW}>
           <p className="text-sm font-semibold">{t("walletPage.voucherActive",{count:voucherOrders})}</p>
-          <Link className={LINK_BUTTON} href={voucherMarketHref({ view: "orders" })}>{t("walletPage.view")}<ArrowRight className="size-4" aria-hidden /></Link>
+          <Link className={LINK_BUTTON} href={voucherMarketHref({ view: "mine" })}>{t("walletPage.view")}<ArrowRight className="size-4" aria-hidden /></Link>
         </li>}
       </ul>
       <ConfirmAlertDialog

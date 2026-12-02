@@ -771,7 +771,7 @@ fn render(item: &Claimed, dashboard: &str) -> (String, String) {
         return (
             format!("{subject_zh} / {subject_en}"),
             format!(
-                "{zh}\n{en}\n\n{}/vouchers/?view=cards",
+                "{zh}\n{en}\n\n{}/vouchers/?view=selling",
                 dashboard.trim_end_matches('/')
             ),
         );
@@ -1064,7 +1064,7 @@ mod tests {
         assert!(voucher_seller_notice_current_tx(&c, &item).unwrap());
         let (_, text) = render(&item, "https://router.example");
         assert!(text.contains("已被平台暂停"));
-        assert!(text.ends_with("/vouchers/?view=cards"));
+        assert!(text.ends_with("/vouchers/?view=selling"));
         c.execute(
             "UPDATE market_voucher_seller_suspensions SET suspended=0",
             [],
