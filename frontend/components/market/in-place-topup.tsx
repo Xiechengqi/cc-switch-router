@@ -179,10 +179,13 @@ export function InPlaceTopup({
           <Loader2 className="size-4 animate-spin motion-reduce:animate-none" aria-hidden />{t("common.loading")}
         </p>
       ) : null}
-      <p role="status" aria-live="polite" className="flex items-center gap-2 text-xs leading-5 text-muted-foreground">
-        {ordered ? <Loader2 className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none" aria-hidden /> : null}
-        {t(ordered ? "shareRent.topup.waiting" : "shareRent.topup.note")}
-      </p>
+      {/* The payment-tab note only fits official top-up; vouchers are bought on their own page. */}
+      {current?.wallet.canTopup ? (
+        <p role="status" aria-live="polite" className="flex items-center gap-2 text-xs leading-5 text-muted-foreground">
+          {ordered ? <Loader2 className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none" aria-hidden /> : null}
+          {t(ordered ? "shareRent.topup.waiting" : "shareRent.topup.note")}
+        </p>
+      ) : null}
     </div>
   );
 }

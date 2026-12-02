@@ -1,8 +1,9 @@
 "use client";
 
-/* Platform balance: top-up first.
- * Layout: balance → top up (primary) → needs attention (only when something
- * does) → send (drawer) and the voucher market (secondary) → one activity list.
+/* Platform balance.
+ * Layout: balance → add balance (official top-up when open, otherwise the
+ * voucher market) → needs attention (only when something does) → send
+ * (drawer) and a link to the voucher market page → one activity list.
  * Security, limits and corrections are fixed rules enforced by the server;
  * nothing here asks people to manage them. */
 
@@ -10,7 +11,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Button } from "@heroui/react";
-import { ArrowRightLeft, ArrowUpRight, CheckCircle2, ChevronRight, Clock3, RefreshCw, WalletCards } from "lucide-react";
+import { ArrowRightLeft, ArrowUpRight, CheckCircle2, ChevronRight, Clock3, RefreshCw, Ticket, WalletCards } from "lucide-react";
 import { useAuth } from "@/components/auth/auth-provider";
 import { AccountSectionHeader } from "@/components/dashboard/account-section";
 import { MarketBuyerDisputesList } from "@/components/dashboard/market-buyer-disputes-list";
@@ -19,12 +20,11 @@ import { WalletSectionLabel } from "@/components/market/wallet-primitives";
 import { WalletTopupForm } from "@/components/market/wallet-topup-form";
 import { WalletTransferDrawer, type TransferPrefill } from "@/components/wallet/wallet-action-drawers";
 import { WalletBalanceHero } from "@/components/wallet/wallet-balance-hero";
-import { VoucherMarket } from "@/components/wallet/voucher-market";
 import { WalletLedger, unitsToDollarInput } from "@/components/wallet/wallet-ledger";
 import { WalletPendingActions } from "@/components/wallet/wallet-pending-actions";
 import { useWalletData } from "@/components/wallet/use-wallet-data";
 import { ApiError } from "@/lib/api";
-import { WALLET_ACTIONS_ID } from "@/lib/dashboard-nav";
+import { DASHBOARD_VOUCHERS_PATH, WALLET_ACTIONS_ID, voucherMarketHref } from "@/lib/dashboard-nav";
 import { getMarketWalletTopup, recheckMarketWalletTopup, type MarketWallet, type MarketWalletTopup } from "@/lib/market-wallet-api";
 import { safeMarketReturnPath } from "@/lib/market-wallet-money";
 
@@ -106,9 +106,6 @@ export function PlatformWalletPanel({ initialWallet, rememberKey }: { initialWal
     void reload().catch(() => setRefreshError(t("walletPage.refreshFailed")));
   };
   const credited = returnedTopup?.status === "credited";
-  if (actorId && (linkedTask === "vouchers" || linkedTask === "redeem-voucher" || params.has("voucherOrder"))) {
-    return <VoucherMarket key={actorId} actor={actorId} onWalletChanged={reload} />;
-  }
 
   return (
     <div className="grid w-full min-w-0 gap-6">
@@ -182,8 +179,8 @@ export function PlatformWalletPanel({ initialWallet, rememberKey }: { initialWal
               </span>
               <ChevronRight className="size-5 shrink-0 text-muted-foreground transition-transform duration-200 group-hover:translate-x-1 motion-reduce:transition-none" aria-hidden />
             </button>
-            <Link className={SECONDARY_CARD} href="/account/wallet/?task=vouchers">
-              <span className={ICON_TILE}><WalletCards className="size-5" aria-hidden /></span>
+            <Link className={SECONDARY_CARD} href={DASHBOARD_VOUCHERS_PATH}>
+              <span className={ICON_TILE}><Ticket className="size-5" aria-hidden /></span>
               <span className="grid min-w-0 flex-1 gap-0.5">
                 <span className="text-base font-semibold tracking-tight">{t("walletPage.voucherMarket")}</span>
                 <span className="text-sm text-muted-foreground">{t("walletPage.voucherHint")}</span>
@@ -192,7 +189,7 @@ export function PlatformWalletPanel({ initialWallet, rememberKey }: { initialWal
             </Link>
             <Link
               className="inline-flex min-h-11 items-center justify-self-start px-2 text-sm font-medium text-accent underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-              href="/account/wallet/?task=redeem-voucher"
+              href={voucherMarketHref({ view: "redeem" })}
             >
               {t("walletPage.redeemVoucher")}
             </Link>

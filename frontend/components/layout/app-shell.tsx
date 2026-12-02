@@ -4,7 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Button, Dropdown, Header, Toast } from "@heroui/react";
-import { Activity, Coins, House, Languages, Lock, LogOut, Network, ServerCog, Settings, Share2, Trophy, Waypoints } from "lucide-react";
+import { Activity, Coins, House, Languages, Lock, LogOut, Network, ServerCog, Settings, Share2, Ticket, Trophy, Waypoints } from "lucide-react";
 import * as React from "react";
 import { LoginDialog } from "@/components/auth/login-dialog";
 import { useAuth } from "@/components/auth/auth-provider";
@@ -23,6 +23,7 @@ import {
   DASHBOARD_CLIENTS_PATH,
   DASHBOARD_SHARE_MARKET_PATH,
   DASHBOARD_CLIENT_MARKET_PATH,
+  DASHBOARD_VOUCHERS_PATH,
   DASHBOARD_GATEWAY_PATH,
   DASHBOARD_PROVIDERS_PATH,
   allowDashboardNavigation,
@@ -46,10 +47,10 @@ function sameRouterDomainClientRedirect(raw: string | null) {
   }
 }
 
-type DashboardNavKey = "clients" | "share-market" | "client-market" | "providers" | "gateway";
+type DashboardNavKey = "clients" | "share-market" | "client-market" | "vouchers" | "providers" | "gateway";
 
 /** Pages that show the section tabs. Account pages keep them, with none selected. */
-const DASHBOARD_NAV_PAGES: readonly DashboardShellActive[] = ["clients", "share-market", "client-market", "providers", "gateway", "account"];
+const DASHBOARD_NAV_PAGES: readonly DashboardShellActive[] = ["clients", "share-market", "client-market", "vouchers", "providers", "gateway", "account"];
 
 function DashboardNav({ active, authed }: { active: DashboardShellActive; authed: boolean }) {
   const { t } = useLocaleText();
@@ -57,6 +58,7 @@ function DashboardNav({ active, authed }: { active: DashboardShellActive; authed
     { id: "clients", href: DASHBOARD_CLIENTS_PATH, icon: House, label: t("nav.clientsTab") },
     { id: "share-market", href: DASHBOARD_SHARE_MARKET_PATH, icon: Share2, label: t("nav.shareMarketTab") },
     { id: "client-market", href: DASHBOARD_CLIENT_MARKET_PATH, icon: Network, label: t("nav.clientMarketTab") },
+    { id: "vouchers", href: DASHBOARD_VOUCHERS_PATH, icon: Ticket, label: t("nav.vouchersTab") },
     { id: "providers", href: DASHBOARD_PROVIDERS_PATH, icon: Trophy, label: t("nav.providersTab") },
     // The gateway is personal: an endpoint and key only a signed-in user has.
     ...(authed ? [{ id: "gateway" as const, href: DASHBOARD_GATEWAY_PATH, icon: Waypoints, label: t("nav.gatewayTab") }] : []),

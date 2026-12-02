@@ -7,8 +7,9 @@
  */
 
 import * as React from "react";
+import Link from "next/link";
 import { Button } from "@heroui/react";
-import { CheckCircle2, CreditCard, Loader2 } from "lucide-react";
+import { ArrowRight, CheckCircle2, CreditCard, Loader2, Ticket } from "lucide-react";
 import { CompactSelect } from "@/components/common/compact-select";
 import { InfoHint } from "@/components/common/info-hint";
 import { useLocaleText } from "@/components/i18n/locale-provider";
@@ -33,6 +34,7 @@ import {
   topupBounds,
   walletTopupCheckoutHref,
 } from "@/lib/market-wallet-money";
+import { DASHBOARD_VOUCHERS_PATH } from "@/lib/dashboard-nav";
 import { topupMethodOptions } from "@/lib/topup-methods";
 import { quoteWalletTopup, type TopupQuote } from "@/lib/wallet-policy-api";
 
@@ -91,6 +93,29 @@ export function WalletActionButton({
   );
 }
 
+/**
+ * Vouchers are the main way to buy balance: another user is paid directly and
+ * the card redeems at once. When official top-up is closed this is the only
+ * way in, so it takes the form's place instead of a dead-end notice.
+ * `onNavigate` closes a dialog that outlives the route change.
+ */
+export function VoucherBuyPanel({ onNavigate }: { onNavigate?: () => void }) {
+  const { t } = useLocaleText();
+  return (
+    <div className="grid min-w-0 content-start justify-items-start gap-3 rounded-lg border border-slate-300 bg-slate-50 p-4">
+      <p className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+        <Ticket className="size-4 shrink-0 text-accent" aria-hidden />
+        {t("walletVoucher.ctaTitle")}
+      </p>
+      <p className="text-sm leading-6 text-slate-600">{t("walletVoucher.ctaBody")}</p>
+      <Link href={DASHBOARD_VOUCHERS_PATH} onClick={onNavigate} className={`${WALLET_PRIMARY_BUTTON} w-full focus-visible:outline-offset-[-2px] sm:w-auto`}>
+        {t("walletVoucher.cta")}
+        <ArrowRight className="size-4 transition-transform duration-200 group-hover:translate-x-1 motion-reduce:transition-none" aria-hidden />
+      </Link>
+    </div>
+  );
+}
+
 export function WalletTopupForm({
   wallet,
   topups,
@@ -103,6 +128,7 @@ export function WalletTopupForm({
   onBusyChange,
   onOrderCreated,
   onReload,
+  onNavigate,
 }: {
   wallet: MarketWallet;
   /** Newest top-up orders, used to avoid paying twice for an unsettled amount. */
@@ -118,6 +144,8 @@ export function WalletTopupForm({
   onBusyChange?: (busy: boolean) => void;
   onOrderCreated: (order: MarketWalletTopup) => void;
   onReload: () => Promise<void>;
+  /** Called before a link leaves for the voucher market, e.g. to close a dialog. */
+  onNavigate?: () => void;
 }) {
   const { t } = useLocaleText();
   const [channels, setChannels] = React.useState<MarketWalletChannel[]>([]);
@@ -382,11 +410,13 @@ export function WalletTopupForm({
     void startTopup();
   };
 
-  if (!wallet.canTopup) {
-    return <div className="grid content-start gap-3 rounded-lg bg-muted/50 p-4 text-sm text-muted-foreground">
-      <p>{t(wallet.mode === "shadow" ? "marketWallet.shadow" : wallet.mode === "enabled" ? "marketWallet.topupUnavailable" : "marketWallet.notOpen")}</p>
-    </div>;
-  }
+  if (!wallet.canTopup)
+    return (
+      <div className="grid min-w-0 gap-3">
+        {wallet.mode === "shadow" ? <p className="text-sm text-muted-foreground">{t("marketWallet.shadow")}</p> : null}
+        <VoucherBuyPanel onNavigate={onNavigate} />
+      </div>
+    );
 
   const fee = activeQuote?.feeMinor ?? 0;
   return (
@@ -472,6 +502,12 @@ export function WalletTopupForm({
         {t("marketWallet.paymentTabBlocked")} <a href={checkoutFallback.url} target="_blank" rel="noopener noreferrer" className="font-semibold underline underline-offset-2">{t("marketWallet.openPaymentTab")}</a>
       </p> : null}
       {!methodOptions.length ? <p className="text-xs text-muted-foreground">{t("marketWallet.noChannelHelp")}</p> : null}
+      {!busy && !externalBusy ? (
+        <Link href={DASHBOARD_VOUCHERS_PATH} onClick={onNavigate} className="group inline-flex min-h-11 items-center gap-1 justify-self-start text-sm font-medium text-accent underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring">
+          <Ticket className="size-4" aria-hidden />{t("walletVoucher.alt")}
+          <ArrowRight className="size-4 transition-transform duration-200 group-hover:translate-x-1 motion-reduce:transition-none" aria-hidden />
+        </Link>
+      ) : null}
     </form>
   );
 }

@@ -258,7 +258,7 @@ try {
   // The quick dialog is top-up only: no task tabs, no voucher trading or sending inside.
   assert.equal(await quick.getByRole("tab").count(), 0, "quick dialog has no task tabs");
   assert.equal(await quick.locator("#wallet-transfer").count(), 0, "sending lives on the balance page");
-  await quick.getByRole("link", { name: "转账与交易请到平台余额页" }).click();
+  await quick.getByRole("link", { name: "转账与账单请到平台余额页" }).click();
   await page.waitForURL(`${baseUrl}/account/wallet/`);
   await page.locator("#wallet-actions").waitFor();
   await expectAmount("$9.00");

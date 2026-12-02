@@ -1,5 +1,6 @@
 "use client";
 import * as React from "react";
+import { notifyMarketBalanceChanged } from "@/lib/market-balance-events";
 import { ApiError } from "@/lib/api";
 import { walletErrorText } from "@/lib/wallet-errors";
 import { useLocaleText } from "@/components/i18n/locale-provider";
@@ -12,31 +13,76 @@ import {
   type Receipt,
 } from "@/lib/market-vouchers";
 
+import { cn } from "@/lib/utils";
+
+/* Dashboard rules (CLAUDE.md "Dashboard Toolbars" and "Contrast traps"):
+ * 36px controls, slate-300 field edges, focus drawn inside the element so
+ * scrolling lists and dialogs cannot clip it, and white buttons only. */
 export const field =
-  "min-h-9 w-full min-w-0 rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-ring";
-export const panel = "grid min-w-0 content-start gap-4 rounded-xl border border-border bg-card p-4 sm:p-5";
+  "min-h-9 w-full min-w-0 rounded-md border border-input bg-white px-2.5 py-1.5 text-sm text-foreground shadow-sm hover:border-slate-400 placeholder:text-muted-foreground/50 disabled:cursor-not-allowed disabled:opacity-60";
+export const panel =
+  "grid min-w-0 content-start gap-4 rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5";
 export const action =
-  "inline-flex min-h-9 items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-border bg-background px-3 py-2 text-sm font-medium hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50";
-// White primary per the design system: firmer border and shadow, never a blue fill.
-export const primary =
-  action + " border-slate-300 bg-white text-slate-900 shadow-sm hover:border-slate-400 hover:bg-slate-50 active:bg-slate-100";
+  "inline-flex h-9 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 transition-colors duration-200 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900 active:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50";
+// White primary: firmer border and shadow, never a blue fill.
+export const primary = cn(
+  action,
+  "border-slate-300 font-semibold text-slate-900 shadow-sm hover:border-slate-400",
+);
+/** Filter tab or toggle: gray, sky when selected. */
+export function chip(on: boolean) {
+  return cn(
+    "inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
+    on
+      ? "bg-sky-100 font-semibold text-sky-800"
+      : "bg-slate-100 font-medium text-slate-600 hover:bg-slate-200 hover:text-slate-900",
+  );
+}
+export const heading =
+  "shrink-0 whitespace-nowrap text-xs font-semibold uppercase tracking-wide text-slate-500";
+export const emptyState =
+  "rounded-md border border-dashed border-slate-200 px-4 py-10 text-center text-sm text-slate-500";
+export const errorLine =
+  "border-l-2 border-rose-400 bg-rose-50 px-3 py-2 text-sm text-rose-700";
+/** A count beside a section heading; hidden at 0. */
+export function Count({
+  value,
+  className,
+}: {
+  value: number;
+  className?: string;
+}) {
+  return value ? (
+    <span className={cn("ml-1.5 tabular-nums text-slate-400", className)}>
+      {value}
+    </span>
+  ) : null;
+}
 export function useVText() {
   const { locale } = useLocaleText();
-  return React.useCallback((en: string, zh: string) => (locale === "zh-CN" ? zh : en), [locale]);
+  return React.useCallback(
+    (en: string, zh: string) => (locale === "zh-CN" ? zh : en),
+    [locale],
+  );
 }
 const errorZh: Record<string, string> = {
   "Voucher record unavailable": "记录不可用。请核对卡密、归属及当前状态。",
   "Voucher issuance is closed": "发卡已暂停。",
   "Voucher exports are closed": "新导出已暂停。",
   "Wallet transfers are paused": "钱包已暂停转出，请稍后重试。",
-  "Outstanding voucher inventory limit exceeded": "发行后的未兑面额将超过上限。",
-  "Insufficient available funds after service commitments": "扣除到期服务款后，可用余额不足。",
+  "Outstanding voucher inventory limit exceeded":
+    "发行后的未兑面额将超过上限。",
+  "Insufficient available funds after service commitments":
+    "扣除到期服务款后，可用余额不足。",
   "Shared wallet outflow limit exceeded": "超过钱包的单笔或当日共享转出额度。",
-  "Inventory or terms changed; refresh and review": "库存或条款已变更，请刷新核对。",
+  "Inventory or terms changed; refresh and review":
+    "库存或条款已变更，请刷新核对。",
   "Listing terms changed": "卖家已更新挂售条款，请刷新核对。",
   "Order changed; review the current state": "订单已更新，请重新核对状态。",
-  "Order changed; review the evidence": "订单已有新记录，请刷新后重新核对证据。",
-  "Draft expired or its activation token is unavailable": "草稿已到期或启用凭据失效，请核对导出批次。",
+  "Order changed; review the evidence":
+    "订单已有新记录，请刷新后重新核对证据。",
+  "Draft expired or its activation token is unavailable":
+    "草稿已到期或启用凭据失效，请核对导出批次。",
   "New voucher trades are paused": "市场已暂停新交易。",
 };
 const buyingErrors: Record<string, [string, string]> = {
@@ -68,7 +114,10 @@ export function useVoucherActions(actor: string, admin = false) {
       alive.current = false;
     };
   }, []);
-  const run = async (command: VoucherCommand, done?: (receipt: Receipt) => void) => {
+  const run = async (
+    command: VoucherCommand,
+    done?: (receipt: Receipt) => void,
+  ) => {
     if (lock.current) return;
     lock.current = true;
     setBusy(true);
@@ -76,6 +125,8 @@ export function useVoucherActions(actor: string, admin = false) {
     setNotice("");
     try {
       const receipt = await voucherWrite(actor, command, admin);
+      // Issuing, buying and redeeming move the wallet; refresh the navbar balance.
+      if (actor) notifyMarketBalanceChanged(actor);
       if (alive.current) {
         done?.(receipt);
         setRevision((r) => r + 1);
@@ -91,36 +142,63 @@ export function useVoucherActions(actor: string, admin = false) {
     } catch (e) {
       if (alive.current) {
         const message = e instanceof Error ? e.message : String(e);
-        if (e instanceof ApiError && e.code && buyingErrors[e.code]) setError(t(...buyingErrors[e.code]));
+        if (e instanceof ApiError && e.code && buyingErrors[e.code])
+          setError(t(...buyingErrors[e.code]));
         else if (e instanceof ApiError && e.status === 429)
-          setError(t("Too many requests. Wait a moment before trying again.", "操作过于频繁，请稍后重试。"));
-        else setError((locale === "zh-CN" && errorZh[message]) || walletErrorText(e, translate, locale));
+          setError(
+            t(
+              "Too many requests. Wait a moment before trying again.",
+              "操作过于频繁，请稍后重试。",
+            ),
+          );
+        else
+          setError(
+            (locale === "zh-CN" && errorZh[message]) ||
+              walletErrorText(e, translate, locale),
+          );
       }
     } finally {
       lock.current = false;
       if (alive.current) setBusy(false);
     }
   };
-  return { busy, error, notice, revision, run, refresh: () => setRevision((r) => r + 1), setError };
+  return {
+    busy,
+    error,
+    notice,
+    revision,
+    run,
+    refresh: () => setRevision((r) => r + 1),
+    setError,
+  };
 }
 export type Actions = ReturnType<typeof useVoucherActions>;
 export function Feedback({ work }: { work: Actions }) {
   return (
     <>
       {work.error && (
-        <p role="alert" className="break-words text-sm text-destructive">
+        <p role="alert" className={cn(errorLine, "break-words")}>
           {work.error}
         </p>
       )}
       {work.notice && !work.error && (
-        <p role="status" className="text-sm text-muted-foreground">
+        <p
+          role="status"
+          className="border-l-2 border-emerald-400 bg-emerald-50 px-3 py-2 text-sm text-emerald-800"
+        >
           {work.notice}
         </p>
       )}
     </>
   );
 }
-export function useVoucherList<T>(view: string, revision: number, search = "", admin = false, id = "") {
+export function useVoucherList<T>(
+  view: string,
+  revision: number,
+  search = "",
+  admin = false,
+  id = "",
+) {
   const [items, setItems] = React.useState<T[]>([]),
     [next, setNext] = React.useState<string | null>(null);
   const [error, setError] = React.useState(""),
@@ -132,13 +210,18 @@ export function useVoucherList<T>(view: string, revision: number, search = "", a
       setLoading(true);
       setError("");
       try {
-        const p = await voucherRead<VoucherPage<T>>(view, { before, search, id }, admin);
+        const p = await voucherRead<VoucherPage<T>>(
+          view,
+          { before, search, id },
+          admin,
+        );
         if (request === generation.current) {
           setItems((old) => (before ? [...old, ...p.items] : p.items));
           setNext(p.next);
         }
       } catch (e) {
-        if (request === generation.current) setError(e instanceof Error ? e.message : String(e));
+        if (request === generation.current)
+          setError(e instanceof Error ? e.message : String(e));
       } finally {
         if (request === generation.current) setLoading(false);
       }
@@ -155,13 +238,27 @@ export function useVoucherList<T>(view: string, revision: number, search = "", a
   }, [load, revision]);
   return { items, next, error, loading, load };
 }
-export function PageEnd<T>({ list }: { list: ReturnType<typeof useVoucherList<T>> }) {
+export function PageEnd<T>({
+  list,
+}: {
+  list: ReturnType<typeof useVoucherList<T>>;
+}) {
   const t = useVText();
   if (list.error)
     return (
-      <div role="alert">
-        {list.error}{" "}
-        <button className={action} onClick={() => void list.load()}>
+      <div
+        role="alert"
+        className={cn(
+          errorLine,
+          "flex flex-wrap items-center justify-between gap-2",
+        )}
+      >
+        <span className="min-w-0 break-words">{list.error}</span>
+        <button
+          type="button"
+          className={action}
+          onClick={() => void list.load()}
+        >
           {t("Retry", "重试")}
         </button>
       </div>
@@ -174,7 +271,11 @@ export function PageEnd<T>({ list }: { list: ReturnType<typeof useVoucherList<T>
     );
   if (list.next)
     return (
-      <button type="button" className={action} onClick={() => void list.load(list.next!)}>
+      <button
+        type="button"
+        className={cn(action, "justify-self-center")}
+        onClick={() => void list.load(list.next!)}
+      >
         {t("Load more", "加载更多")}
       </button>
     );

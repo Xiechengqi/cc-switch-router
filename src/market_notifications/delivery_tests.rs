@@ -181,14 +181,14 @@ fn mail_has_escaped_structured_facts_safe_links_and_honest_receipt_instructions(
     let (subject, html, text) = render_email(&i, "https://router.example");
     assert!(subject.contains("Voucher order updated"));
     assert!(text.contains("Payment total: CNY 70.00"));
-    assert!(html.contains("voucherOrder=o%26x%3D1"));
+    assert!(html.contains("/vouchers/?view=orders&amp;order=o%26x%3D1"));
     i.payload["role"] = json!("handler");
     let (_, html, _) = render_email(&i, "https://router.example");
     assert!(html.contains("/operations/?section=finance&amp;view=vouchers&amp;voucherOrder="));
     let seller = item("voucher_seller_changed", json!({"suspended":true}));
     let (subject, _, text) = render_email(&seller, "https://router.example");
     assert!(subject.contains("Voucher selling suspended"));
-    assert!(text.contains("/account/wallet/?task=vouchers"));
+    assert!(text.contains("/vouchers/?view=cards"));
     for bad in ["javascript:alert(1)", "https://user:pass@router.example/"] {
         assert!(!render_email(&i, bad).1.contains("href="));
     }

@@ -119,11 +119,23 @@ pub(super) fn destination(item: &Claimed, dashboard: &str) -> Option<String> {
         }
         return Some(url.to_string());
     }
+    // The voucher market has its own page; handlers review on the finance desk below.
+    let handler = field(&item.payload, "role") == Some("handler");
+    if !handler && item.event_kind.starts_with("voucher_") {
+        url.set_path("/vouchers/");
+        if item.event_kind == "voucher_seller_changed" {
+            url.query_pairs_mut().append_pair("view", "cards");
+        } else if let Some(id) = field(&item.payload, "orderId") {
+            url.query_pairs_mut()
+                .append_pair("view", "orders")
+                .append_pair("order", id);
+        }
+        return Some(url.to_string());
+    }
     let provider = matches!(
         item.event_kind.as_str(),
         "earnings_converted" | "earnings_held" | "earnings_released" | "commission_policy_changed"
     );
-    let handler = field(&item.payload, "role") == Some("handler");
     url.set_path(if provider {
         "/account/provider-settings/"
     } else if handler {
@@ -133,9 +145,6 @@ pub(super) fn destination(item: &Claimed, dashboard: &str) -> Option<String> {
     });
     if provider {
         url.query_pairs_mut().append_pair("tab", "income");
-    }
-    if item.event_kind == "voucher_seller_changed" {
-        url.query_pairs_mut().append_pair("task", "vouchers");
     }
     if handler {
         url.query_pairs_mut()

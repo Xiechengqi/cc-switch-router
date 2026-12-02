@@ -16,8 +16,8 @@ import {
   useVoucherList,
   useVText,
   type Actions,
-} from "@/components/wallet/voucher-controls";
-import { VoucherOrders } from "@/components/wallet/voucher-orders";
+} from "@/components/dashboard/voucher-market/voucher-controls";
+import { VoucherOrders } from "@/components/dashboard/voucher-market/voucher-orders";
 import { financeDeskHref } from "@/lib/finance-navigation";
 import { parseNonNegativeUsdMinor } from "@/lib/market-wallet-money";
 import {

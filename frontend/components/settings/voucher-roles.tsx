@@ -17,7 +17,7 @@ import {
   useVoucherList,
   useVText,
   type Actions,
-} from "@/components/wallet/voucher-controls";
+} from "@/components/dashboard/voucher-market/voucher-controls";
 import type { VoucherHandler, VoucherSeller } from "@/lib/market-vouchers";
 
 const HEADING = "shrink-0 whitespace-nowrap text-xs font-semibold uppercase tracking-wide text-slate-500";

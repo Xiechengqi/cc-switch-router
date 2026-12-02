@@ -521,3 +521,36 @@ fn owner_delegates_disputes_and_a_suspended_seller_cannot_sell() {
     .unwrap();
     buy(&c, &buyer, &item);
 }
+
+#[test]
+fn public_listings_show_terms_but_never_payment_details() {
+    let (c, seller, buyer) = fixture(10_100);
+    let small = issue(&c, &seller, 100);
+    let large = issue(&c, &seller, 10_000);
+    listing(&c, &seller, &small);
+    listing(&c, &seller, &large);
+    let query = |value: Value| -> read::PublicQuery { serde_json::from_value(value).unwrap() };
+
+    let anonymous = read::public_listings(&c, None, &query(json!({})), AT).unwrap();
+    assert_eq!(anonymous["trading"], json!(true));
+    assert_eq!(anonymous["items"].as_array().unwrap().len(), 2);
+    let text = anonymous.to_string();
+    assert!(!text.contains("Reference account A") && !text.contains(&seller.user_id));
+    assert_eq!(anonymous["items"][0]["sellerTag"], json!(""));
+
+    let one_face =
+        read::public_listings(&c, Some(&buyer.user_id), &query(json!({"face":100})), AT).unwrap();
+    assert_eq!(one_face["items"].as_array().unwrap().len(), 1);
+    assert_eq!(one_face["items"][0]["faceMinor"], json!(100));
+    assert_ne!(one_face["items"][0]["sellerTag"], json!(""));
+    // The seller's own listings stay on "My cards", not in the market.
+    let own = read::public_listings(&c, Some(&seller.user_id), &query(json!({})), AT).unwrap();
+    assert!(own["items"].as_array().unwrap().is_empty());
+    assert!(read::public_listings(&c, None, &query(json!({"face":200})), AT).is_err());
+
+    c.execute("UPDATE market_voucher_policy SET trading=0", [])
+        .unwrap();
+    let closed = read::public_listings(&c, None, &query(json!({})), AT).unwrap();
+    assert_eq!(closed["trading"], json!(false));
+    assert!(closed["items"].as_array().unwrap().is_empty());
+}

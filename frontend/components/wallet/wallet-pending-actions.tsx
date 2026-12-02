@@ -6,6 +6,7 @@ import { ArrowRight, ArrowUpRight, Clock3 } from "lucide-react";
 import { ConfirmAlertDialog } from "@/components/common/confirm-alert-dialog";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import { WALLET_SECONDARY_BUTTON, WalletSectionLabel } from "@/components/market/wallet-primitives";
+import { voucherMarketHref } from "@/lib/dashboard-nav";
 import { closeMarketWalletTopup, type MarketWalletTopup } from "@/lib/market-wallet-api";
 import { formatMinorUsd, formatWalletUnits, walletTopupCheckoutHref } from "@/lib/market-wallet-money";
 import { walletErrorText } from "@/lib/wallet-errors";
@@ -121,7 +122,7 @@ export function WalletPendingActions({
         ))}
         {voucherOrders > 0 && <li className={ROW}>
           <p className="text-sm font-semibold">{t("walletPage.voucherActive",{count:voucherOrders})}</p>
-          <Link className={LINK_BUTTON} href="/account/wallet/?task=vouchers&view=orders">{t("walletPage.view")}<ArrowRight className="size-4" aria-hidden /></Link>
+          <Link className={LINK_BUTTON} href={voucherMarketHref({ view: "orders" })}>{t("walletPage.view")}<ArrowRight className="size-4" aria-hidden /></Link>
         </li>}
       </ul>
       <ConfirmAlertDialog

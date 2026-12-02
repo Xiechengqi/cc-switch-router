@@ -80,6 +80,8 @@ export type OrderEvent = {
   role: "buyer" | "seller" | "handler" | "system";
 };
 export type VoucherPage<T> = { items: T[]; next: string | null };
+/** What anyone, signed in or not, sees of the market. */
+export type PublicVoucherMarket = VoucherPage<Listing> & { trading: boolean; paymentMinutes: number };
 export type Receipt = {
   id: string;
   replayed?: boolean;
@@ -214,6 +216,27 @@ export async function voucherRead<T>(
   )
     throw new Error("Invalid voucher record");
   return data as T;
+}
+/**
+ * Listings without signing in. A signed-in caller's own listings are left out;
+ * payment accounts stay on the order. `face` is in minor units, 0 for all.
+ */
+export async function voucherPublicListings(face = 0, before = ""): Promise<PublicVoucherMarket> {
+  const query = new URLSearchParams();
+  if (face) query.set("face", String(face));
+  if (before) query.set("before", before);
+  const search = query.toString();
+  const response = await authFetch(`/v1/public/voucher-listings${search ? `?${search}` : ""}`, { cache: "no-store" });
+  const data = await parseJson<PublicVoucherMarket>(response);
+  if (
+    !data ||
+    !Array.isArray(data.items) ||
+    (data.next !== null && typeof data.next !== "string") ||
+    typeof data.trading !== "boolean" ||
+    !Number.isSafeInteger(data.paymentMinutes)
+  )
+    throw new Error("Invalid voucher page");
+  return data;
 }
 export async function voucherWrite(actor: string, command: VoucherCommand, admin = false): Promise<Receipt> {
   const context = readAuthState();

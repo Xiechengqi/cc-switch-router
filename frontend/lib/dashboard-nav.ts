@@ -1,6 +1,8 @@
 export const DASHBOARD_CLIENTS_PATH = "/";
 export const DASHBOARD_SHARE_MARKET_PATH = "/share-market/";
 export const DASHBOARD_CLIENT_MARKET_PATH = "/client-market/";
+/** Prepaid balance cards: the market where Router balance is bought and sold. */
+export const DASHBOARD_VOUCHERS_PATH = "/vouchers/";
 export const DASHBOARD_PROVIDERS_PATH = "/providers/";
 /** The signed-in user's unified model entry and its routing rules. */
 export const DASHBOARD_GATEWAY_PATH = "/gateway/";
@@ -85,6 +87,7 @@ export type DashboardRoute =
   | typeof DASHBOARD_CLIENTS_PATH
   | typeof DASHBOARD_SHARE_MARKET_PATH
   | typeof DASHBOARD_CLIENT_MARKET_PATH
+  | typeof DASHBOARD_VOUCHERS_PATH
   | typeof DASHBOARD_PROVIDERS_PATH
   | typeof DASHBOARD_GATEWAY_PATH
   | typeof DASHBOARD_ACCOUNT_PATH
@@ -95,7 +98,7 @@ export type DashboardRoute =
   | typeof DASHBOARD_ACCOUNT_SECURITY_PATH
   | typeof DASHBOARD_ACCOUNT_NOTIFICATIONS_PATH;
 export type DashboardShellActive =
-  | "clients" | "share-market" | "client-market" | "providers" | "gateway" | "account"
+  | "clients" | "share-market" | "client-market" | "vouchers" | "providers" | "gateway" | "account"
   | "settings" | "operations" | "metrics";
 
 export function normalizeDashboardPath(pathname: string): DashboardRoute | null {
@@ -113,6 +116,7 @@ export function normalizeDashboardPath(pathname: string): DashboardRoute | null 
   if (pathname.startsWith("/account/notifications")) return DASHBOARD_ACCOUNT_NOTIFICATIONS_PATH;
   if (pathname === "/account" || pathname === DASHBOARD_ACCOUNT_PATH) return DASHBOARD_ACCOUNT_PATH;
   if (pathname.startsWith("/client-market")) return DASHBOARD_CLIENT_MARKET_PATH;
+  if (pathname.startsWith("/vouchers")) return DASHBOARD_VOUCHERS_PATH;
   if (pathname.startsWith("/providers")) return DASHBOARD_PROVIDERS_PATH;
   if (pathname.startsWith("/gateway")) return DASHBOARD_GATEWAY_PATH;
   if (pathname.startsWith("/share-market")) return DASHBOARD_SHARE_MARKET_PATH;
@@ -135,9 +139,6 @@ export function defaultDashboardRouteFromSearch(search: string): DashboardRoute 
   const params = new URLSearchParams(search);
   if (params.get("drawerKind") === "market") return DASHBOARD_SHARE_MARKET_PATH;
   if (params.has("topup") || params.has("amount") || params.has("returnTo")) return DASHBOARD_ACCOUNT_WALLET_PATH;
-  // Links from the retired user-to-user balance trade (old emails and
-  // notifications) still land on the wallet page, which now hosts vouchers.
-  if (params.has("c2cOrder") || params.get("c2cSell") === "1") return DASHBOARD_ACCOUNT_WALLET_PATH;
   return DASHBOARD_CLIENTS_PATH;
 }
 
@@ -151,6 +152,7 @@ export function buildDashboardHref(route: DashboardRoute, params?: URLSearchPara
 export function pathnameForDashboardShell(pathname: string): DashboardShellActive {
   if (pathname.startsWith("/account")) return "account";
   if (pathname.startsWith("/client-market")) return "client-market";
+  if (pathname.startsWith("/vouchers")) return "vouchers";
   if (pathname.startsWith("/providers")) return "providers";
   if (pathname.startsWith("/gateway")) return "gateway";
   if (pathname.startsWith("/share-market")) return "share-market";
@@ -172,6 +174,10 @@ export function isClientMarketRoute(pathname: string) {
 
 export function isShareMarketRoute(pathname: string) {
   return pathname.startsWith("/share-market");
+}
+
+export function isVouchersRoute(pathname: string) {
+  return pathname.startsWith("/vouchers");
 }
 
 export function isProvidersRoute(pathname: string) {
@@ -264,6 +270,22 @@ export function clientMarketHref(options?: { providerId?: string }) {
   const params = new URLSearchParams();
   if (options?.providerId) params.set("provider", options.providerId);
   return buildDashboardHref(DASHBOARD_CLIENT_MARKET_PATH, params);
+}
+
+export const VOUCHER_MARKET_VIEWS = ["shop", "orders", "cards", "redeem"] as const;
+export type VoucherMarketView = (typeof VOUCHER_MARKET_VIEWS)[number];
+
+export function voucherMarketView(value: string | null | undefined): VoucherMarketView {
+  return VOUCHER_MARKET_VIEWS.includes(value as VoucherMarketView) ? value as VoucherMarketView : "shop";
+}
+
+/** Deep-link into the voucher market: a view, and the order it opens or filters cards by. */
+export function voucherMarketHref(options?: { view?: VoucherMarketView; order?: string; cardOrder?: string }) {
+  const params = new URLSearchParams();
+  if (options?.view && options.view !== "shop") params.set("view", options.view);
+  if (options?.order) params.set("order", options.order);
+  if (options?.cardOrder) params.set("cardOrder", options.cardOrder);
+  return buildDashboardHref(DASHBOARD_VOUCHERS_PATH, params);
 }
 
 export type ShareMarketWorkspaceParam = "catalog" | "rentals" | "selling";

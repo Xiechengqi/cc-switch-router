@@ -155,6 +155,7 @@ export const messages = {
     "nav.clientsTab": "Home",
     "nav.shareMarketTab": "Share Market",
     "nav.clientMarketTab": "Client Market",
+    "nav.vouchersTab": "Vouchers",
     "nav.providersTab": "Providers",
     "nav.gatewayTab": "Gateway",
     "nav.dashboardSections": "Dashboard sections",
@@ -1235,9 +1236,7 @@ export const messages = {
 
     "marketWallet.title": "Platform wallet",
     "marketWallet.subtitle": "One balance for Share Market and Client Market.",
-    "marketWallet.notOpen": "Official top-ups are closed. Existing balance spending, sending and vouchers are unaffected.",
 
-    "marketWallet.topupUnavailable": "Top-ups are temporarily unavailable. Existing wallet funds and transactions remain visible.",
     "marketWallet.available": "Available balance",
     "marketWallet.shortcutUnavailable": "Balance unavailable",
     "marketWallet.requiredNow": "First-period balance required",
@@ -3359,6 +3358,7 @@ export const messages = {
     "nav.clientsTab": "首页",
     "nav.shareMarketTab": "Share 市场",
     "nav.clientMarketTab": "Client 市场",
+    "nav.vouchersTab": "卡密市场",
     "nav.providersTab": "供应商",
     "nav.gatewayTab": "网关",
     "nav.dashboardSections": "控制台分区",
@@ -4424,9 +4424,7 @@ export const messages = {
 
     "marketWallet.title": "平台钱包",
     "marketWallet.subtitle": "Share Market 和 Client Market 共用一份余额。",
-    "marketWallet.notOpen": "官方充值暂未开放，不影响已有余额消费、转出和卡密。",
 
-    "marketWallet.topupUnavailable": "充值暂不可用，已有钱包余额和交易记录仍可查看。",
     "marketWallet.available": "可用余额",
     "marketWallet.shortcutUnavailable": "余额暂不可用",
     "marketWallet.requiredNow": "首期所需余额",

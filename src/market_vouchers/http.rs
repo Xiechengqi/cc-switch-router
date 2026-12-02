@@ -21,6 +21,7 @@ fn reply(value: Value) -> Reply {
 }
 pub fn router() -> Router<ServerState> {
     Router::new()
+        .route("/v1/public/voucher-listings", get(public_read))
         .route("/v1/market-wallet/vouchers", get(user_read))
         .route(USER_ACTIONS, axum::routing::post(user_write))
         .route("/v1/admin/market-finance/vouchers", get(admin_read))
@@ -28,6 +29,26 @@ pub fn router() -> Router<ServerState> {
             "/v1/admin/market-finance/vouchers/actions",
             axum::routing::post(admin_write),
         )
+}
+/// Browsing needs no login; a session, when present, only hides the caller's
+/// own listings. Buying still goes through the signed user actions.
+async fn public_read(
+    State(s): State<ServerState>,
+    h: HeaderMap,
+    Query(q): Query<read::PublicQuery>,
+) -> Reply {
+    // A broken session only costs the own-listing filter, never the page.
+    let a = crate::api::resolve_router_session(&s, &h)
+        .await
+        .ok()
+        .flatten();
+    let c = s.store.conn.lock().await;
+    reply(read::public_listings(
+        &c,
+        a.as_ref().map(|a| a.user_id.as_str()),
+        &q,
+        &crate::market_wallet::now(),
+    )?)
 }
 async fn user_read(
     State(s): State<ServerState>,

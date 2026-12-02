@@ -2,8 +2,9 @@
 
 /* Hallmark · component: quick balance dialog · genre: modern-minimal · theme: existing Router system
  * states: loading · ready · error · busy (top-up in flight blocks closing)
- * Top up without leaving the current page. Sending, vouchers and history live on
- * the balance page, one tap away.
+ * Top up without leaving the current page; with official top-up closed, the
+ * form points to the voucher market instead. Sending and history live on the
+ * balance page, one tap away.
  */
 
 import * as React from "react";
@@ -13,7 +14,7 @@ import { ArrowUpRight, Loader2, WalletCards } from "lucide-react";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import { WalletTopupForm } from "@/components/market/wallet-topup-form";
 import { useWalletSnapshot } from "@/components/market/in-place-topup";
-import { DASHBOARD_ACCOUNT_WALLET_PATH } from "@/lib/dashboard-nav";
+import { DASHBOARD_ACCOUNT_WALLET_PATH, voucherMarketHref } from "@/lib/dashboard-nav";
 import { formatWalletUnits, formatWalletUnitsAsCny, safeMarketReturnPath } from "@/lib/market-wallet-money";
 
 
@@ -72,6 +73,7 @@ export function WalletQuickDialog({ open, onOpenChange }: { open: boolean; onOpe
                   onBusyChange={setBusy}
                   onOrderCreated={addOrder}
                   onReload={reload}
+                  onNavigate={() => onOpenChange(false)}
                 />
                 <p className="text-xs leading-5 text-muted-foreground">{t("walletPage.topupNote")}</p>
               </div>
@@ -81,7 +83,7 @@ export function WalletQuickDialog({ open, onOpenChange }: { open: boolean; onOpe
             <Link href={DASHBOARD_ACCOUNT_WALLET_PATH} tabIndex={busy ? -1 : undefined} onClick={(event) => { if (busy) event.preventDefault(); else close(); }} aria-disabled={busy} className="inline-flex min-h-11 items-center gap-1 text-sm font-medium text-primary underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring aria-disabled:pointer-events-none aria-disabled:opacity-50">
               {t("walletPage.quickMore")}<ArrowUpRight className="size-4" aria-hidden />
             </Link>
-            {!busy && <Link href={DASHBOARD_ACCOUNT_WALLET_PATH+"?task=redeem-voucher"} className="inline-flex min-h-11 items-center text-sm font-medium text-primary hover:underline" onClick={close}>{t("walletPage.redeemVoucher")}</Link>}
+            {!busy && <Link href={voucherMarketHref({ view: "redeem" })} className="inline-flex min-h-11 items-center text-sm font-medium text-primary hover:underline" onClick={close}>{t("walletPage.redeemVoucher")}</Link>}
             <Button variant="ghost" className="min-h-11" isDisabled={busy} onPress={close}>{t("common.close")}</Button>
           </Modal.Footer>
         </Modal.Dialog>

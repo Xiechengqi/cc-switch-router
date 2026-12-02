@@ -2,7 +2,7 @@ import { financeDeskHref } from "@/lib/finance-navigation";
 import { authFetch } from "@/lib/auth";
 import { parseJson } from "@/lib/api";
 import { messages, type MessageKey } from "@/lib/i18n";
-import { clientMarketTenantHref } from "./dashboard-nav";
+import { clientMarketTenantHref, voucherMarketHref } from "./dashboard-nav";
 import { clientTerminationHref } from "@/lib/client-termination";
 
 export type UserNotification = {
@@ -74,7 +74,7 @@ export function notificationHref(item: UserNotification): string {
   }
   if (item.category === "system") return item.objectKind === "incident" && item.objectId ? "/metrics/?tab=alerts&incident=" + encodeURIComponent(item.objectId) : "/metrics/?tab=alerts";
   if (item.category === "client") return `/?focusKind=client&focusId=${encodeURIComponent(item.objectId)}&drawerKind=client&drawerId=${encodeURIComponent(item.objectId)}`;
-  if (item.eventKind === "voucher_order_updated" && typeof item.payload.orderId === "string") return item.payload.role === "handler" ? financeDeskHref("vouchers",item.payload.orderId) : `/account/wallet/?voucherOrder=${encodeURIComponent(item.payload.orderId)}`;
-  if (item.eventKind === "voucher_seller_changed") return "/account/wallet/?task=vouchers";
+  if (item.eventKind === "voucher_order_updated" && typeof item.payload.orderId === "string") return item.payload.role === "handler" ? financeDeskHref("vouchers",item.payload.orderId) : voucherMarketHref({ view: "orders", order: item.payload.orderId });
+  if (item.eventKind === "voucher_seller_changed") return voucherMarketHref({ view: "cards" });
   return "/account/wallet/";
 }

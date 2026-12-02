@@ -24,8 +24,7 @@ test("only explicit task links dispatch away from the root", () => {
   for (const search of ["", "?tab=mine", "?chat=i", "?marketShare=s&seatId=p", "?drawerKind=share&drawerId=s"]) assert.equal(rootTaskHref(search), null);
   assert.equal(rootTaskHref("?amount=10&returnTo=%2Fshare-market%2F"), "/account/wallet/?amount=10&returnTo=%2Fshare-market%2F");
   assert.equal(rootTaskHref("?topup=t"), "/account/wallet/?topup=t");
-  // Retired balance-trade links still reach the wallet page.
-  assert.equal(rootTaskHref("?c2cOrder=o"), "/account/wallet/?c2cOrder=o");
+  assert.equal(rootTaskHref("?c2cOrder=o"), null);
   assert.equal(rootTaskHref("?drawerKind=market&focus=s"), "/share-market/?drawerKind=market&focus=s");
 });
 test("host context fails closed and never mistakes an outage for a Router host", () => {

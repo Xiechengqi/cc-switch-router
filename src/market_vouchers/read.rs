@@ -62,6 +62,83 @@ pub(super) fn saved_receipt(
 }
 const CARD_FIELDS: &str = "'id',v.id,'batchId',v.batch_id,'faceMinor',v.face_minor,'state',v.state,'version',v.version,'frozen',v.frozen,'listingId',v.listing_id,'orderId',v.order_id,'exportId',v.export_id";
 const ORDER_FIELDS: &str = "'id',o.id,'faceMinor',o.face_minor,'quantity',o.quantity,'priceMinor',o.price_minor,'currency',o.currency,'method',o.method,'state',o.state,'deadline',o.deadline,'createdAt',o.created_at,'version',o.version,'lateState',o.late_state,'role',CASE WHEN o.buyer=?1 THEN 'buyer' WHEN o.seller=?1 THEN 'seller' ELSE 'handler' END";
+/// New orders need both the voucher market and wallet outflows open.
+fn market_open(c: &Connection) -> Result<bool, AppError> {
+    let w = crate::market_wallet_policy::policy_tx(c)?;
+    Ok(policy(c)?.trading && w.transfers_enabled && !w.transfers_paused)
+}
+
+/// Active listings with stock. `own` lists the caller's own listings (stock or
+/// not); otherwise other eligible sellers' listings, each seller shown only as
+/// a stable hashed tag. `face` (minor units) filters one denomination; 0 is all.
+fn listing_rows(
+    c: &Connection,
+    user: &str,
+    before: &str,
+    own: bool,
+    face: i64,
+    time: &str,
+) -> Result<Vec<Value>, AppError> {
+    let mut rows = json_rows(
+        c,
+        "WITH inventory AS (SELECT l.*, (SELECT COUNT(*) FROM market_voucher_cards v WHERE v.listing_id=l.id AND v.state='listed' AND v.frozen=0) AS stock FROM market_voucher_listings l WHERE l.id<?2 AND l.active=1 AND (?5=0 OR l.face_minor=?5) AND ((?3 AND l.seller=?1) OR (NOT ?3 AND l.seller!=?1 AND EXISTS(SELECT 1 FROM users u WHERE u.id=l.seller AND u.status='active' AND u.email_verified_at IS NOT NULL) AND NOT EXISTS(SELECT 1 FROM market_voucher_seller_suspensions s WHERE s.user_id=l.seller AND s.suspended=1) AND NOT EXISTS(SELECT 1 FROM market_voucher_unsettled_payments p WHERE p.seller=l.seller AND julianday(p.paid_at)<=julianday(?4)-1.0/24)))) SELECT json_object('id',id,'faceMinor',face_minor,'priceMinor',price_minor,'currency',currency,'method',method,'stock',stock,'version',version,'sellerTag',seller) FROM inventory WHERE (?3 OR stock>0) ORDER BY id DESC LIMIT 51",
+        params![user, before, own, time, face],
+    )?;
+    for row in &mut rows {
+        let seller = row["sellerTag"].as_str().ok_or_else(missing)?;
+        row["sellerTag"] = json!(digest(format!("voucher-seller:{seller}"))[..12].to_uppercase());
+    }
+    Ok(rows)
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct PublicQuery {
+    before: String,
+    face: i64,
+}
+
+/// The market as anyone sees it, signed in or not: whether new orders are
+/// open, the payment window, and listings from other sellers. A signed-in
+/// caller's own listings are left out, as in the private `listings` view.
+/// Payment accounts and QR codes stay on the order, never here.
+pub(super) fn public_listings(
+    c: &Connection,
+    user: Option<&str>,
+    q: &PublicQuery,
+    time: &str,
+) -> Result<Value, AppError> {
+    if q.before.len() > 100 || (q.face != 0 && !FACES.contains(&q.face)) {
+        return Err(invalid("Invalid voucher query"));
+    }
+    let open = market_open(c)?;
+    let mut out = if open {
+        let before = if q.before.is_empty() { "~" } else { &q.before };
+        page(listing_rows(
+            c,
+            user.unwrap_or(""),
+            before,
+            false,
+            q.face,
+            time,
+        )?)
+    } else {
+        page(vec![])
+    };
+    // `sellerTag` is an unkeyed digest of the user ID. Signed-in buyers already
+    // see it on the private view; anonymous visitors get no seller alias.
+    if user.is_none()
+        && let Some(items) = out["items"].as_array_mut()
+    {
+        for item in items {
+            item["sellerTag"] = json!("");
+        }
+    }
+    out["trading"] = json!(open);
+    out["paymentMinutes"] = json!(policy(c)?.payment_minutes);
+    Ok(out)
+}
+
 pub(super) fn get(
     c: &Connection,
     a: &AuthSession,
@@ -105,23 +182,10 @@ pub(super) fn get(
         )?)),
         "listings" | "myListings" => {
             let own = q.view == "myListings";
-            if !own {
-                let w = crate::market_wallet_policy::policy_tx(c)?;
-                if !policy(c)?.trading || !w.transfers_enabled || w.transfers_paused {
-                    return Ok(page(vec![]));
-                }
+            if !own && !market_open(c)? {
+                return Ok(page(vec![]));
             }
-            let mut rows = json_rows(
-                c,
-                "WITH inventory AS (SELECT l.*, (SELECT COUNT(*) FROM market_voucher_cards v WHERE v.listing_id=l.id AND v.state='listed' AND v.frozen=0) AS stock FROM market_voucher_listings l WHERE l.id<?2 AND l.active=1 AND ((?3 AND l.seller=?1) OR (NOT ?3 AND l.seller!=?1 AND EXISTS(SELECT 1 FROM users u WHERE u.id=l.seller AND u.status='active' AND u.email_verified_at IS NOT NULL) AND NOT EXISTS(SELECT 1 FROM market_voucher_seller_suspensions s WHERE s.user_id=l.seller AND s.suspended=1) AND NOT EXISTS(SELECT 1 FROM market_voucher_unsettled_payments p WHERE p.seller=l.seller AND julianday(p.paid_at)<=julianday(?4)-1.0/24)))) SELECT json_object('id',id,'faceMinor',face_minor,'priceMinor',price_minor,'currency',currency,'method',method,'stock',stock,'version',version,'sellerTag',seller) FROM inventory WHERE (?3 OR stock>0) ORDER BY id DESC LIMIT 51",
-                params![user, before, own, time],
-            )?;
-            for row in &mut rows {
-                let seller = row["sellerTag"].as_str().ok_or_else(missing)?;
-                row["sellerTag"] =
-                    json!(digest(format!("voucher-seller:{seller}"))[..12].to_uppercase());
-            }
-            Ok(page(rows))
+            Ok(page(listing_rows(c, user, before, own, 0, time)?))
         }
         "listing" => {
             let row = json_rows(
