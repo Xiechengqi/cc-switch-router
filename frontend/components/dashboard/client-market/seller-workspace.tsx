@@ -3,6 +3,10 @@
  * The seller's side of the Client market: Clients listed for rent, Clients
  * rented out now, and past rentals. From here a seller changes terms, pauses
  * new orders, unlists, or reclaims a rented Client.
+ *
+ * With `installationId` it shows only that Client's listing and current
+ * rental, without the toolbar or history: the Client card's "Manage rental"
+ * dialog on the home board.
  */
 import * as React from "react";
 import { Button, Modal, toast } from "@heroui/react";
@@ -34,6 +38,7 @@ import { ONLINE_CLIENT_CARD_GRID_CLASS, OnlineClientCard, OnlineSellingToolbar, 
 import { formatWalletUnits } from "@/lib/market-wallet-money";
 
 const HISTORY_PAGE_SIZE = 5;
+const NO_TERMINATIONS: ReadonlyMap<string, ClientTerminationHostSummary> = new Map();
 
 function probeKey(code: string): MessageKey {
   switch (code) {
@@ -85,8 +90,9 @@ export function SellerWorkspace({
   onAddOpen,
   onAddClose,
   onChanged,
-  terminations,
+  terminations = NO_TERMINATIONS,
   onTerminationOpen,
+  installationId,
 }: {
   listings: OnlineListing[];
   items: OnlineSellerItem[];
@@ -96,8 +102,10 @@ export function SellerWorkspace({
   onAddOpen: () => void;
   onAddClose: () => void;
   onChanged: () => void;
-  terminations: ReadonlyMap<string, ClientTerminationHostSummary>;
+  terminations?: ReadonlyMap<string, ClientTerminationHostSummary>;
   onTerminationOpen: (id: string) => void;
+  /** Show only this Client, for the board's "Manage rental" dialog. */
+  installationId?: string;
 }) {
   const { locale, t } = useLocaleText();
   const [query, setQuery] = React.useState("");
@@ -110,14 +118,18 @@ export function SellerWorkspace({
   const listingById = React.useMemo(() => new Map(listings.map((item) => [item.installationId, item])), [listings]);
   const text = query.trim().toLowerCase();
   const matches = (item: OnlineSellerItem) =>
-    !text || [item.label, item.title, item.tenantEmail].some((part) => (part || "").toLowerCase().includes(text));
-  const history = items.filter((item) => item.state === "released" && matches(item));
+    (!installationId || item.listingId === installationId) &&
+    (!text || [item.label, item.title, item.tenantEmail].some((part) => (part || "").toLowerCase().includes(text)));
+  // One Client in a dialog: no history, and one card per row.
+  const history = installationId ? [] : items.filter((item) => item.state === "released" && matches(item));
+  const cardGrid = installationId ? "grid min-w-0 grid-cols-1 gap-3" : ONLINE_CLIENT_CARD_GRID_CLASS;
   // Five per page, like the Share buyer's rental history.
   const historyPages = Math.max(1, Math.ceil(history.length / HISTORY_PAGE_SIZE));
   const shownHistoryPage = Math.min(historyPage, historyPages);
   const pagedHistory = history.slice((shownHistoryPage - 1) * HISTORY_PAGE_SIZE, shownHistoryPage * HISTORY_PAGE_SIZE);
-  const rented = items.filter(sellerItemRented);
-  const listed = items.filter((item) => item.state !== "released" && !sellerItemRented(item));
+  const scoped = installationId ? items.filter((item) => item.listingId === installationId) : items;
+  const rented = scoped.filter(sellerItemRented);
+  const listed = scoped.filter((item) => item.state !== "released" && !sellerItemRented(item));
   const visibleListed = listed.filter(matches);
   const visibleRented = rented.filter(matches);
   const price = (minor: number) => (minor ? formatUsdMoney(minor, locale) + t("online.perMonth") : t("online.free"));
@@ -213,17 +225,19 @@ export function SellerWorkspace({
   if (!loaded) return <p role="status" className="py-10 text-center text-sm text-muted-foreground">{t("common.loading")}</p>;
   return (
     <div className="grid min-w-0 gap-4">
-      {addOpen ? <ClientListingAddDialog initialId={initialInstallation} onClose={onAddClose} onListed={onChanged} /> : null}
-      <OnlineSellingToolbar listedCount={listed.length + rented.length} query={query} onQuery={setQuery} onAdd={onAddOpen} />
+      {addOpen && !installationId ? <ClientListingAddDialog initialId={initialInstallation} onClose={onAddClose} onListed={onChanged} /> : null}
+      {installationId ? null : (
+        <OnlineSellingToolbar listedCount={listed.length + rented.length} query={query} onQuery={setQuery} onAdd={onAddOpen} />
+      )}
       {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
       {visibleListed.length === 0 && visibleRented.length === 0 && history.length === 0 ? (
-        <p className="rounded-xl border border-dashed border-border px-4 py-10 text-center text-sm text-muted-foreground">
-          {t(text ? "clientMarket.shop.sellingSearchEmpty" : "clientMarket.shop.sellingEmpty")}
+        <p className="rounded-md border border-dashed border-slate-200 px-4 py-10 text-center text-sm text-slate-500">
+          {t(installationId ? "clientRentals.manageEmpty" : text ? "clientMarket.shop.sellingSearchEmpty" : "clientMarket.shop.sellingEmpty")}
         </p>
       ) : null}
 
       {visibleListed.length ? (
-        <div className={ONLINE_CLIENT_CARD_GRID_CLASS} aria-label={t("clientMarket.shop.cardGrid")}>
+        <div className={cardGrid} aria-label={t("clientMarket.shop.cardGrid")}>
           {visibleListed.map((item) => {
             const listing = item.listingId ? listingById.get(item.listingId) : undefined;
             const transitional = ["locking", "unlocking"].includes(item.state);
@@ -296,12 +310,15 @@ export function SellerWorkspace({
       ) : null}
 
       {visibleRented.length ? (
-        <section className="grid gap-2 border-t border-slate-200 pt-5" aria-labelledby="client-seller-rented">
+        <section
+          className={installationId ? "grid gap-2" : "grid gap-2 border-t border-slate-200 pt-5"}
+          aria-labelledby="client-seller-rented"
+        >
           <h3 id="client-seller-rented" className="text-xs font-semibold uppercase tracking-wide text-slate-500">
             {t("clientMarket.shop.filter.rented")}
             <span className="ml-1.5 tabular-nums text-slate-400">{rented.length}</span>
           </h3>
-          <div className={ONLINE_CLIENT_CARD_GRID_CLASS}>
+          <div className={cardGrid}>
             {visibleRented.map((item) => {
               const listing = item.listingId ? listingById.get(item.listingId) : undefined;
               const pending = item.reclaimEffectiveAt != null && ["starting", "active"].includes(item.state);

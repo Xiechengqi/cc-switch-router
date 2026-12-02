@@ -48,7 +48,9 @@ import { useClientChat } from "@/components/chat/client-chat";
 import { useAuth } from "@/components/auth/auth-provider";
 import { buildClientInstallCommand, InstallGuideDialog } from "@/components/dashboard/install-guide-dialog";
 
-import { clientMarketMineHref, clientMarketTenantHref, gatewayAddRouteHref } from "@/lib/dashboard-nav";
+import { ClientRentalButton } from "@/components/dashboard/client-rental-button";
+import { clientRentalMode } from "@/lib/client-rental-mode";
+import { gatewayAddRouteHref } from "@/lib/dashboard-nav";
 import { getShareMarketCatalog } from "@/lib/api";
 import { listingIdleCount } from "@/components/dashboard/share-market/market-utils";
 import { SubdomainCopyButton } from "@/components/dashboard/subdomain-copy-button";
@@ -157,13 +159,17 @@ function ClientDetailsButton({ onOpen }: { onOpen: () => void }) {
   );
 }
 
+/** The card's small pill actions: logs and the rental button. */
+const CLIENT_PILL_BUTTON_CLASS =
+  "inline-flex h-6 shrink-0 items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 text-[11px] font-medium text-slate-700 transition-colors hover:border-slate-300 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30 disabled:cursor-wait";
+
 function ClientLogsButton({ onOpen }: { onOpen: () => void }) {
   const { t } = useLocaleText();
   return (
     <ClientHeaderInlineButton
       aria-label={t("clientLogs.button")}
       onClick={onOpen}
-      className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 text-[11px] font-medium text-slate-700 transition-colors hover:border-slate-300 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
+      className={CLIENT_PILL_BUTTON_CLASS}
     >
       <ScrollText className="h-3 w-3" aria-hidden />
       <span>{t("clientLogs.button")}</span>
@@ -344,6 +350,7 @@ function ClientCard({
   const sharesPanelId = `dashboard-client-${client.installation.id}-shares`;
   const versionLabel = clientPlatformLabel(client);
   const rental = client.rental;
+  const rentalMode = clientRentalMode(client, session?.authenticated ? session.user?.email : null);
   // Only whoever manages the Client now: its tenant while rented, else its
   // owner. The drawer lists both.
   const manager = rental
@@ -421,20 +428,11 @@ function ClientCard({
               <ClientOpsMenu key={client.rental?.controlId || client.installation.id} client={client} onOpenSubdomainChange={onOpenSubdomainChange} />
               {client.logCollectionEnabled && onOpenLogs ? <ClientLogsButton onOpen={onOpenLogs} /> : null}
               <ClientChatButton client={client} />
-              {session?.authenticated &&
-                owner?.toLowerCase() === session.user?.email?.toLowerCase() &&
-                // Listing starts from "Add" in the Client market; the card only
-                // links an already listed Client back to where it is managed.
-                client.installation.marketListed && (
-                  <a
-                    className="rounded-md bg-sky-50 px-1.5 py-0.5 text-xs font-semibold text-sky-800"
-                    href={client.rental?.controlId
-                      ? clientMarketTenantHref(client.rental.controlId)
-                      : clientMarketMineHref(client.installation.id)}
-                  >
-                    {t(client.rental ? "clientRentals.details" : "dashboard.marketManaged")}
-                  </a>
-                )}
+              {/* Listing starts from "Add" in the Client market; the card manages,
+                  rents or shows the rental of an already listed Client in place. */}
+              {rentalMode ? (
+                <ClientRentalButton client={client} mode={rentalMode} name={identity} className={CLIENT_PILL_BUTTON_CLASS} />
+              ) : null}
             </div>
           </div>
 

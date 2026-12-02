@@ -13103,7 +13103,8 @@ impl AppStore {
                             r.management_version=2 AND coalesce(l.exclusive_management,0),
                             CASE WHEN r.buyer_id=?1 AND r.state='active' AND r.grant_until>unixepoch() AND (r.management_version<2 OR l.exclusive_management) THEN r.id END,
                             CASE WHEN r.buyer_id=?1 AND r.state='active' AND r.grant_until>unixepoch() AND (r.management_version<2 OR l.exclusive_management) THEN coalesce(r.host_label,r.alias) END,
-                            r.management_version=1 AND (r.state='starting' OR (r.state='active' AND r.grant_until>unixepoch()))
+                            r.management_version=1 AND (r.state='starting' OR (r.state='active' AND r.grant_until>unixepoch())),
+                            r.host_label
                         FROM online_client_leases r JOIN online_client_listings l USING(installation_id)
                         WHERE r.released_at IS NULL").map_err(|e|AppError::Internal(e.to_string()))?;
                     stmt.query_map(params![viewer_id, viewer_is_admin], |r| {
@@ -13117,6 +13118,7 @@ impl AppStore {
                                 migration_required: r.get(7)?,
                                 control_id: r.get(5)?,
                                 alias: r.get(6)?,
+                                host_label: r.get(8)?,
                             },
                         ))
                     })
@@ -13577,8 +13579,11 @@ impl AppStore {
                 // Health is a property of the installation even when its physical URL is private.
                 view.operational_summary = client_operational_summary(&view);
                 if let Some(rental) = &view.rental {
+                    // The tenant sees its entry. A physical lease keeps the
+                    // Client's own subdomain, which everyone saw before the
+                    // rental; a legacy `rent-` alias stays private to the tenant.
                     view.client_tunnel = view.client_tunnel.take().and_then(|mut tunnel| {
-                        let alias = rental.alias.as_ref()?;
+                        let alias = rental.alias.as_ref().or(rental.host_label.as_ref())?;
                         tunnel.subdomain = alias.clone();
                         tunnel.tunnel_url = config.tunnel_url(alias);
                         Some(tunnel)

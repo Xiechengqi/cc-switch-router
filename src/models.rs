@@ -4276,6 +4276,10 @@ pub struct DashboardClientRental {
     pub control_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub alias: Option<String>,
+    /// A physical lease's host label: the Client's own subdomain, public before
+    /// the rental too, so every viewer keeps seeing it on the board.
+    #[serde(skip)]
+    pub host_label: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]

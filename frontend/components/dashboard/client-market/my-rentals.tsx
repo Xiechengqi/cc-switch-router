@@ -4,6 +4,8 @@
  * tab. Each card follows the Share market card: status dot, name and price on
  * the first row, then the egress IP, the state, two small facts and one row
  * of actions. "Console" opens the workspace in the dashboard's console window.
+ * With `installationId` it shows only that Client's rental, one card wide: the
+ * Client card's "My rental" dialog on the home board.
  */
 import * as React from "react";
 import { Button, toast } from "@heroui/react";
@@ -34,40 +36,41 @@ function inTrial(lease: OnlineLease) {
   );
 }
 
-export function MyClientRentals({
-  revision,
-  highlightId,
-  onTerminationOpen,
-}: {
+type RentalsProps = {
   revision: number;
   /** A rental the buyer just ordered: highlighted and scrolled into view. */
   highlightId: string | null;
   onTerminationOpen: (id: string) => void;
-}) {
+  /** Only this Client's rental, for the board's "My rental" dialog. */
+  installationId?: string;
+  /** Called with each read, so a scoped caller can tell "none" from "loading". */
+  onLoaded?: (count: number) => void;
+};
+
+export function MyClientRentals(props: RentalsProps) {
   const { session } = useAuth();
   const actor = session?.authenticated ? session.user?.id : undefined;
-  return actor ? <Rentals key={actor} revision={revision} highlightId={highlightId} onTerminationOpen={onTerminationOpen} /> : null;
+  return actor ? <Rentals key={actor} {...props} /> : null;
 }
 
-function Rentals({
-  revision,
-  highlightId,
-  onTerminationOpen,
-}: {
-  revision: number;
-  highlightId: string | null;
-  onTerminationOpen: (id: string) => void;
-}) {
+function Rentals({ revision, highlightId, onTerminationOpen, installationId, onLoaded }: RentalsProps) {
   const { t } = useLocaleText();
   const [leases, setLeases] = React.useState<OnlineLease[] | null>(null);
   const [local, bump] = React.useReducer((n: number) => n + 1, 0);
   const [afterTrial, setAfterTrial] = React.useState<ClientAfterTrialTarget | null>(null);
+  const onLoadedRef = React.useRef(onLoaded);
+  onLoadedRef.current = onLoaded;
   React.useEffect(() => {
     const control = new AbortController();
     const read = () =>
       void getCurrentOnlineLeases(control.signal)
         .then((value) => {
-          if (!control.signal.aborted) setLeases(value.leases.filter((lease) => lease.releasedAt == null));
+          if (control.signal.aborted) return;
+          const next = value.leases.filter(
+            (lease) => lease.releasedAt == null && (!installationId || lease.installationId === installationId),
+          );
+          setLeases(next);
+          onLoadedRef.current?.(next.length);
         })
         .catch(() => undefined);
     read();
@@ -81,7 +84,7 @@ function Rentals({
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", poll);
     };
-  }, [revision, local]);
+  }, [revision, local, installationId]);
   const scrolled = React.useRef<string | null>(null);
   React.useEffect(() => {
     if (!highlightId || scrolled.current === highlightId) return;
@@ -98,7 +101,7 @@ function Rentals({
         {t("clientMarket.mine.title")}
         <span className="ml-1.5 tabular-nums text-slate-400">{leases.length}</span>
       </h3>
-      <div className={MARKET_SHARE_CARD_GRID_CLASS}>
+      <div className={installationId ? "grid min-w-0 grid-cols-1 gap-3" : MARKET_SHARE_CARD_GRID_CLASS}>
         {leases.map((lease) => (
           <RentalCard
             key={lease.leaseId}
