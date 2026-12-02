@@ -41,9 +41,6 @@ export function ShareEditDialog({
                   <div className="mt-2 flex flex-wrap items-center gap-2 text-sm text-slate-600">
                     <span className="break-all font-medium text-slate-900">{liveShare?.subdomain || liveShare?.shareName}</span>
                   </div>
-                  {liveShare?.ownerEmail ? (
-                    <p className="mt-1 text-xs text-slate-500">{liveShare.ownerEmail}</p>
-                  ) : null}
                 </div>
               </Modal.Header>
               <Modal.Body className="min-h-0 flex-1 overflow-y-auto !px-6 !py-5 !text-slate-900">
