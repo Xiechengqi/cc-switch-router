@@ -4,14 +4,15 @@
  * audience: Router market users · task: compare Provider trust, then open a market · tone: technical
  * The list is a published ranking, so every row says where its number comes
  * from: a formal rank with its score, or how far a collecting Provider is
- * from earning one. Market, availability and the open Provider live in the
- * URL; the search text does not, like every other market search.
+ * from earning one. Market and the open Provider live in the URL; the
+ * search text does not, like every other market search. The Provider detail
+ * and the ranking rules open as dialogs over the list.
  */
 
 import * as React from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Button, Drawer } from "@heroui/react";
+import { Button, Modal } from "@heroui/react";
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -22,8 +23,10 @@ import {
   Loader2,
   RefreshCw,
   Search,
+  X,
 } from "lucide-react";
 import { CountryFlag } from "@/components/common/country-flag";
+import { InfoHint } from "@/components/common/info-hint";
 import { SegmentedControl } from "@/components/common/segmented-control";
 import {
   ProviderBadges,
@@ -31,7 +34,6 @@ import {
   RankProgressChips,
   useProviderName,
 } from "@/components/dashboard/provider-rank-parts";
-import { drawerDialogClassName } from "@/components/dashboard/share-dashboard-utils";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import { getMarketProvider, getMarketProviders } from "@/lib/api";
 import { rememberedView, rememberView } from "@/lib/cached-resource";
@@ -246,7 +248,7 @@ function StatePanel({
   );
 }
 
-function DrawerShell({
+function DialogShell({
   open,
   width,
   onClose,
@@ -258,20 +260,19 @@ function DrawerShell({
   children: React.ReactNode;
 }) {
   return (
-    <Drawer.Backdrop isOpen={open} onOpenChange={(next) => !next && onClose()}>
-      <Drawer.Content placement="right">
-        <Drawer.Dialog
+    <Modal.Backdrop isOpen={open} onOpenChange={(next) => !next && onClose()}>
+      <Modal.Container placement="center">
+        <Modal.Dialog
           className={cn(
-            drawerDialogClassName,
-            "h-full",
-            width === "wide" ? "!w-[min(680px,calc(100vw-0.5rem))]" : "!w-[min(520px,calc(100vw-0.5rem))]",
+            "light flex max-h-[min(90vh,calc(100vh-1.5rem))] max-w-none flex-col overflow-hidden !bg-white !text-slate-900",
+            width === "wide" ? "w-[min(680px,calc(100vw-1.5rem))]" : "w-[min(560px,calc(100vw-1.5rem))]",
           )}
         >
-          <Drawer.CloseTrigger className="!h-11 !w-11 !bg-slate-100 !text-slate-700 hover:!bg-slate-200 active:!bg-slate-300" />
+          <Modal.CloseTrigger className="!bg-slate-100 !text-slate-700 hover:!bg-slate-200 hover:!text-slate-950" />
           {children}
-        </Drawer.Dialog>
-      </Drawer.Content>
-    </Drawer.Backdrop>
+        </Modal.Dialog>
+      </Modal.Container>
+    </Modal.Backdrop>
   );
 }
 
@@ -299,7 +300,7 @@ function SupplyHeading({ title, href, linkLabel }: { title: string; href?: strin
   );
 }
 
-function ProviderDetailDrawer({
+function ProviderDetailDialog({
   providerId,
   summary,
   generation,
@@ -330,16 +331,16 @@ function ProviderDetailDrawer({
   const performance = provider?.performance;
   const hasPerformance = performance?.averageTtftMs != null || performance?.averageTps != null;
   return (
-    <DrawerShell open={!!providerId} width="wide" onClose={onClose}>
-      <Drawer.Header>
+    <DialogShell open={!!providerId} width="wide" onClose={onClose}>
+      <Modal.Header className="border-0 shadow-none">
         <div className="min-w-0 pr-10">
-          <Drawer.Heading className="min-w-0 text-lg [overflow-wrap:anywhere]">
+          <Modal.Heading className="min-w-0 text-lg [overflow-wrap:anywhere]">
             {provider ? nameOf(provider) : t("providers.detail.title")}
-          </Drawer.Heading>
+          </Modal.Heading>
           {provider ? <div className="mt-2"><ProviderBadges provider={provider} /></div> : null}
         </div>
-      </Drawer.Header>
-      <Drawer.Body className="grid content-start gap-6 overflow-y-auto pb-8">
+      </Modal.Header>
+      <Modal.Body className="grid min-h-0 flex-1 content-start gap-6 overflow-y-auto pb-8">
         {loading && !provider ? (
           <div className="flex min-h-40 items-center justify-center gap-2 text-sm text-muted-foreground">
             <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -473,12 +474,12 @@ function ProviderDetailDrawer({
             ) : null}
           </>
         ) : null}
-      </Drawer.Body>
-    </DrawerShell>
+      </Modal.Body>
+    </DialogShell>
   );
 }
 
-function RankingMethodDrawer({
+function RankingMethodDialog({
   open,
   generation,
   onClose,
@@ -496,13 +497,13 @@ function RankingMethodDrawer({
   ] as const : [];
   const windows = generation?.windows;
   return (
-    <DrawerShell open={open} width="narrow" onClose={onClose}>
-      <Drawer.Header>
-        <Drawer.Heading className="pr-10 text-lg">
+    <DialogShell open={open} width="narrow" onClose={onClose}>
+      <Modal.Header className="border-0 shadow-none">
+        <Modal.Heading className="pr-10 text-lg">
           {t("providers.method.title")}
-        </Drawer.Heading>
-      </Drawer.Header>
-      <Drawer.Body className="grid content-start gap-6 overflow-y-auto pb-8">
+        </Modal.Heading>
+      </Modal.Header>
+      <Modal.Body className="grid min-h-0 flex-1 content-start gap-6 overflow-y-auto pb-8">
         {!generation ? (
           <div className="flex min-h-40 items-center justify-center gap-2 text-sm text-muted-foreground">
             <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -590,8 +591,8 @@ function RankingMethodDrawer({
             </dl>
           </>
         )}
-      </Drawer.Body>
-    </DrawerShell>
+      </Modal.Body>
+    </DialogShell>
   );
 }
 
@@ -604,7 +605,6 @@ export function ProvidersPage() {
   const searchParams = useSearchParams();
   const [providerId, setProviderId] = React.useState(() => searchParams.get("provider") || "");
   const [marketFilter, setMarketFilterState] = React.useState(() => providerMarketFilter(searchParams.get("market")));
-  const [availableOnly, setAvailableOnlyState] = React.useState(() => searchParams.get("available") === "1");
 
   // The public ranking needs no account scope; a remembered list renders at
   // once while it is re-read.
@@ -698,13 +698,6 @@ export function ProvidersPage() {
       else params.set("market", next);
     });
   }, []);
-  const setAvailableOnly = React.useCallback((next: boolean) => {
-    setAvailableOnlyState(next);
-    replaceCurrentSearch((params) => {
-      if (next) params.set("available", "1");
-      else params.delete("available");
-    });
-  }, []);
 
   const generation = providerList?.generation ?? null;
   const providers = providerList?.providers;
@@ -712,53 +705,26 @@ export function ProvidersPage() {
     () => filterMarketProviders(providers ?? [], {
       query,
       market: marketFilter,
-      availableOnly,
       nameOf,
     }),
-    [availableOnly, marketFilter, nameOf, providers, query],
+    [marketFilter, nameOf, providers, query],
   );
   const selectedSummary = providers?.find((provider) => provider.id === providerId);
-  const filtersActive = !!query || marketFilter !== "all" || availableOnly;
+  const filtersActive = !!query || marketFilter !== "all";
   const noneRanked = !!providers?.length && !providers.some(isFormallyRanked);
   const waiting = providerLoading && !providerList;
 
   const resetFilters = () => {
     setQuery("");
     setMarketFilterState("all");
-    setAvailableOnlyState(false);
     replaceCurrentSearch((params) => {
       params.delete("market");
-      params.delete("available");
     });
   };
 
   return (
-    <main className="mx-auto grid w-[calc(100%-2rem)] min-w-0 max-w-7xl gap-8 pb-12">
-      <header className="flex min-w-0 justify-end">
-        <h1 className="sr-only">{t("providers.title")}</h1>
-        <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
-          <Button
-            variant="ghost"
-            size="sm"
-            className="min-h-11 whitespace-nowrap"
-            isDisabled={!providerList}
-            onClick={() => setMethodOpen(true)}
-          >
-            <BarChart3 className="h-4 w-4" aria-hidden="true" />
-            {t("providers.method.open")}
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="min-h-11 whitespace-nowrap"
-            isDisabled={providerLoading}
-            onClick={() => void loadProviders()}
-          >
-            {providerLoading ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <RefreshCw className="h-4 w-4" aria-hidden="true" />}
-            {t("common.reload")}
-          </Button>
-        </div>
-      </header>
+    <main className="mx-auto grid w-[calc(100%-2rem)] min-w-0 max-w-7xl gap-4 pb-12">
+      <h1 className="sr-only">{t("providers.title")}</h1>
 
       {generation?.stale ? (
         <div className="flex min-w-0 items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900" role="status">
@@ -769,87 +735,92 @@ export function ProvidersPage() {
       {providerError && providerList ? (
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800" role="alert">
           <span>{t("providers.error.load")}</span>
-          <Button variant="ghost" size="sm" className="min-h-11 whitespace-nowrap" onClick={() => void loadProviders()}>
+          <Button variant="ghost" size="sm" className="h-9 whitespace-nowrap" onClick={() => void loadProviders()}>
             {t("common.retry")}
           </Button>
         </div>
       ) : null}
 
-      {noneRanked && generation ? (
-        <section className="relative grid min-w-0 gap-1 overflow-hidden rounded-xl border border-primary/20 bg-primary/5 px-5 py-5 text-foreground">
-          <span className="pointer-events-none absolute -right-16 -top-16 h-48 w-48 rounded-full bg-accent/10 blur-3xl" aria-hidden="true" />
-          <h2 className="relative text-base font-semibold">{t("providers.noRanked.title")}</h2>
-          <p className="relative max-w-3xl text-sm leading-6 text-muted-foreground">
-            {t("providers.noRanked.body", {
-              buyers: generation.minimumIndependentBuyers,
-              days: generation.minimumObservationDays,
-            })}
-          </p>
-        </section>
-      ) : null}
-
-      <section className="grid min-w-0 gap-4" aria-labelledby="provider-ranking-title">
-        <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-3">
-          <h2 id="provider-ranking-title" className="text-base font-semibold text-foreground">
-            {t("providers.rankingTitle")}
-          </h2>
-          <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums text-muted-foreground">
-            {providerList ? <span>{t("providers.results", { count: visibleProviders.length })}</span> : null}
-            {generation ? (
-              <span className="inline-flex items-center gap-1" title={formatDateTime(generation.publishedAt, locale)}>
-                <Clock className="h-3.5 w-3.5" aria-hidden="true" />
-                {t("providers.updatedAt", { time: formatRelativeTime(generation.publishedAt, locale) })}
-              </span>
-            ) : null}
-          </span>
-        </div>
-
-        <div className="flex min-w-0 flex-col gap-3 lg:flex-row lg:items-center">
-          <label className="relative min-w-0 flex-1 lg:max-w-md">
-            <span className="sr-only">{t("providers.search.label")}</span>
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+      <section className="grid min-w-0 gap-3" aria-label={t("providers.title")}>
+        {/* One toolbar row: search and market on the left, list facts and page actions on the right. */}
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <label className="flex h-9 w-48 shrink-0 grow items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 text-sm shadow-sm hover:border-slate-300 focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-[0.55] sm:grow-0">
+            <Search className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" />
             <input
-              type="search"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
+              aria-label={t("providers.search.label")}
               placeholder={t("providers.search.placeholder")}
               disabled={waiting}
-              className="min-h-11 w-full rounded-lg border border-border bg-card py-2 pl-9 pr-3 text-sm text-foreground outline-2 outline-offset-1 outline-transparent placeholder:text-muted-foreground/70 hover:bg-muted/40 focus-visible:outline-ring disabled:cursor-not-allowed disabled:bg-muted disabled:opacity-[0.55]"
+              className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-slate-400 disabled:cursor-not-allowed"
             />
-          </label>
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <SegmentedControl
-              value={marketFilter}
-              onChange={setMarketFilter}
-              ariaLabel={t("providers.market.label")}
-              size="md"
-              disabled={waiting}
-              items={[
-                { id: "all", label: t("providers.market.all") },
-                { id: "share", label: t("providers.market.share") },
-                { id: "client", label: t("providers.market.client") },
-              ]}
-            />
-            <button
-              type="button"
-              aria-pressed={availableOnly}
-              disabled={waiting}
-              onClick={() => setAvailableOnly(!availableOnly)}
-              className={cn(
-                "inline-flex min-h-11 items-center gap-2 whitespace-nowrap rounded-lg border px-3 text-sm font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-[0.55]",
-                availableOnly
-                  ? "border-primary/40 bg-primary/10 text-primary"
-                  : "border-border bg-card text-muted-foreground hover:text-foreground",
-              )}
-            >
-              <span className={cn("h-2 w-2 rounded-full", availableOnly ? "bg-emerald-500" : "bg-slate-300")} aria-hidden="true" />
-              {t("providers.availableOnly")}
-            </button>
-            {filtersActive ? (
-              <Button variant="ghost" size="sm" className="min-h-11 whitespace-nowrap" onClick={resetFilters}>
-                {t("providers.filters.clear")}
-              </Button>
+            {query ? (
+              <button
+                type="button"
+                aria-label={t("common.reset")}
+                className="rounded active:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                onClick={() => setQuery("")}
+              >
+                <X className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+              </button>
             ) : null}
+          </label>
+          <SegmentedControl
+            value={marketFilter}
+            onChange={setMarketFilter}
+            ariaLabel={t("providers.market.label")}
+            size="md"
+            disabled={waiting}
+            items={[
+              { id: "all", label: t("providers.market.all") },
+              { id: "share", label: t("providers.market.share") },
+              { id: "client", label: t("providers.market.client") },
+            ]}
+          />
+          <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-1">
+            <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums text-slate-500">
+              {providerList ? (
+                <span className="inline-flex items-center gap-1">
+                  {t("providers.results", { count: visibleProviders.length })}
+                  {noneRanked && generation ? (
+                    <InfoHint label={t("providers.noRanked.label")}>
+                      {t("providers.noRanked.hint", {
+                        buyers: generation.minimumIndependentBuyers,
+                        days: generation.minimumObservationDays,
+                      })}
+                    </InfoHint>
+                  ) : null}
+                </span>
+              ) : null}
+              {generation ? (
+                <span className="inline-flex items-center gap-1 whitespace-nowrap" title={formatDateTime(generation.publishedAt, locale)}>
+                  <Clock className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+                  {t("providers.updatedAt", { time: formatRelativeTime(generation.publishedAt, locale) })}
+                </span>
+              ) : null}
+            </span>
+            <span className="flex shrink-0 items-center gap-1">
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-9 gap-1.5 whitespace-nowrap px-2.5 text-xs"
+                isDisabled={!providerList}
+                onClick={() => setMethodOpen(true)}
+              >
+                <BarChart3 className="h-3.5 w-3.5" aria-hidden="true" />
+                {t("providers.method.open")}
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-9 gap-1.5 whitespace-nowrap px-2.5 text-xs"
+                isDisabled={providerLoading}
+                onClick={() => void loadProviders()}
+              >
+                {providerLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />}
+                {t("common.reload")}
+              </Button>
+            </span>
           </div>
         </div>
 
@@ -899,7 +870,7 @@ export function ProvidersPage() {
         </div>
       </section>
 
-      <ProviderDetailDrawer
+      <ProviderDetailDialog
         providerId={providerId}
         summary={selectedSummary}
         generation={generation}
@@ -909,7 +880,7 @@ export function ProvidersPage() {
         onClose={() => updateProviderQuery()}
       />
 
-      <RankingMethodDrawer
+      <RankingMethodDialog
         open={methodOpen}
         generation={generation}
         onClose={() => setMethodOpen(false)}
