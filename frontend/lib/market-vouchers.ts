@@ -11,12 +11,22 @@ export type VoucherPolicy = {
   version: number;
   outstandingMinor: number;
   paymentMinutes: number;
+  /** The range a seller's price multiplier may take; 10000 is the face value. */
+  minMultiplierBps: number;
+  maxMultiplierBps: number;
+};
+/** What prices are made of now. A null rate means it is stale: CNY listings are off sale. */
+export type VoucherPricing = {
+  minMultiplierBps: number;
+  maxMultiplierBps: number;
+  usdCnyRateMicros: number | null;
 };
 export type VoucherAccess = {
   policy: VoucherPolicy;
   mintableUnits: string;
   remainingIssueMinor: number;
   outflowsOpen: boolean;
+  pricing: VoucherPricing;
 };
 export type Card = {
   id: string;
@@ -59,12 +69,16 @@ export type VoucherInventoryRow = {
   draft: number;
   frozen: number;
 };
-export type Terms = VoucherPayment & { priceMinor: number };
 /** Why buyers cannot see a listing of yours; null when they can. */
-export type ListingHiddenReason = "empty" | "closed" | "unverified" | "suspended" | "overdue";
-export type Listing = Pick<Terms, "priceMinor" | "currency" | "method"> & {
+export type ListingHiddenReason = "empty" | "closed" | "unverified" | "suspended" | "overdue" | "rate";
+export type Listing = Pick<VoucherPayment, "currency" | "method"> & {
   id: string;
   faceMinor: number;
+  /** Unit price now: the face value at the live rate times the multiplier. Null while a CNY rate is stale. */
+  priceMinor: number | null;
+  /** The seller's multiplier, and the one it sells at (clamped to the Owner's range). */
+  multiplierBps: number;
+  effectiveBps: number;
   stock: number;
   sellerTag: string;
   version: number;
@@ -79,6 +93,9 @@ export type Order = {
   quantity: number;
   priceMinor: number;
   currency: string;
+  /** What the price was made of; null on orders placed before rate pricing. */
+  multiplierBps: number | null;
+  fxRateMicros: number | null;
   method: string;
   state: string;
   deadline: string;
@@ -103,12 +120,16 @@ export type OrderEvent = {
 };
 export type VoucherPage<T> = { items: T[]; next: string | null };
 /** What anyone, signed in or not, sees of the market. */
-export type PublicVoucherMarket = VoucherPage<Listing> & { trading: boolean; paymentMinutes: number };
+export type PublicVoucherMarket = VoucherPage<Listing> & {
+  trading: boolean;
+  paymentMinutes: number;
+  pricing: VoucherPricing;
+};
 export type Receipt = {
   id: string;
   replayed?: boolean;
   creditedMinor?: number;
-  /** `savePayment`: listings delisted because the currency changed. */
+  /** `savePayment`: always 0 now that prices follow the currency. */
   delisted?: number;
   codes?: { faceMinor: number; code: string }[];
   token?: string;
@@ -134,20 +155,19 @@ export type VoucherCommand =
       action: "publish";
       faceMinor: number;
       quantity: number;
-      priceMinor: number;
-      /** The payment setup's currency the price was entered in. */
-      currency: "USD" | "CNY";
+      multiplierBps: number;
     }
   | {
       action: "reprice";
       listingId: string;
       version: number;
-      priceMinor: number;
+      multiplierBps: number;
     }
   | { action: "delist"; listingId: string; version: number }
   | { action: "restock"; listingId: string; version: number; quantity: number }
   | { action: "withdraw"; listingId: string; version: number; quantity: number }
-  | { action: "buy"; listingId: string; version: number; quantity: number }
+  /** `priceMinor`: the unit price the buyer saw; a rate move since refuses the order. */
+  | { action: "buy"; listingId: string; version: number; quantity: number; priceMinor: number }
   | {
       action: "order";
       orderId: string;
@@ -295,7 +315,11 @@ export async function voucherPublicListings(face = 0, before = ""): Promise<Publ
     !Array.isArray(data.items) ||
     (data.next !== null && typeof data.next !== "string") ||
     typeof data.trading !== "boolean" ||
-    !Number.isSafeInteger(data.paymentMinutes)
+    !Number.isSafeInteger(data.paymentMinutes) ||
+    !data.pricing ||
+    !Number.isSafeInteger(data.pricing.minMultiplierBps) ||
+    !Number.isSafeInteger(data.pricing.maxMultiplierBps) ||
+    (data.pricing.usdCnyRateMicros !== null && !Number.isSafeInteger(data.pricing.usdCnyRateMicros))
   )
     throw new Error("Invalid voucher page");
   return data;
@@ -344,6 +368,36 @@ export function money(minor: number | bigint, currency = "USD") {
   const amount = `${(cents / 100n).toLocaleString("en-US")}.${(cents % 100n).toString().padStart(2, "0")}`;
   const symbol = currencySymbol[currency];
   return symbol ? symbol + amount : `${currency} ${amount}`;
+}
+/** The multiplier a new listing starts at: the face value. */
+export const voucherDefaultMultiplierBps = 10_000;
+/** `0.90×` */
+export function multiplierText(bps: number) {
+  return `${(bps / 10_000).toFixed(2)}×`;
+}
+/** A multiplier typed as `0.9` / `1.05`, in hundredths, or null while it is not one. */
+export function parseMultiplierBps(value: string) {
+  const text = value.trim();
+  if (!/^\d{1,2}(\.\d{0,2})?$|^\.\d{1,2}$/.test(text)) return null;
+  const bps = Math.round(Number(text) * 100) * 100;
+  return bps >= 100 && bps <= 100_000 ? bps : null;
+}
+/** `7.2000`: the USD/CNY rate a price was made with. */
+export function rateText(micros: number) {
+  return (micros / 1_000_000).toFixed(4);
+}
+/**
+ * The unit price the server charges: the face value, at the live rate in CNY,
+ * times the multiplier clamped to the Owner's range, rounded half up, at least
+ * one minor unit. Null for CNY while the rate is stale.
+ */
+export function voucherUnitPrice(faceMinor: number, currency: string, bps: number, pricing: VoucherPricing) {
+  const rate = currency === "USD" ? 1_000_000 : currency === "CNY" ? pricing.usdCnyRateMicros : null;
+  if (rate === null) return null;
+  const effective = Math.min(Math.max(bps, pricing.minMultiplierBps), Math.max(pricing.maxMultiplierBps, pricing.minMultiplierBps));
+  const scale = 10_000_000_000n;
+  const minor = (BigInt(faceMinor) * BigInt(rate) * BigInt(effective) + scale / 2n) / scale;
+  return Math.max(1, Number(minor));
 }
 /** A face value: whole dollars without cents (`$10`). */
 export function faceLabel(minor: number) {

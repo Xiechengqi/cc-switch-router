@@ -9,6 +9,7 @@ import { useLocaleText } from "@/components/i18n/locale-provider";
 import {
   faceLabel,
   money,
+  multiplierText,
   voucherRead,
   voucherWrite,
   type VoucherPage,
@@ -90,9 +91,15 @@ const errorZh: Record<string, string> = {
   "Not enough unused cards of this face value; refresh and review":
     "该面额的未使用卡密不足，请刷新后核对。",
   "Choose USD or CNY": "请选择美元或人民币。",
-  "Choose a positive price": "请输入大于 0 的售价。",
-  "Your payment currency changed; refresh and review the price":
-    "收款币种已变更，请刷新后核对售价。",
+  "Choose a price multiplier in hundredths": "倍率最多两位小数。",
+  "Choose a price multiplier within the allowed range":
+    "倍率超出允许范围，请刷新后核对。",
+  "The exchange rate is unavailable; try again later":
+    "人民币汇率暂时无法更新，请稍后再试。",
+  "The price moved with the exchange rate; review the new price":
+    "售价已随汇率变动，请核对新售价。",
+  "The lowest multiplier must not exceed the highest":
+    "最低倍率不能高于最高倍率。",
 };
 const orderDone: Record<string, [string, string]> = {
   paid: ["Payment declared", "已声明付款"],
@@ -127,19 +134,17 @@ function successText(
     case "cancelExport":
       return t("Export draft voided", "已作废导出草稿");
     case "savePayment":
-      return receipt.delisted
-        ? t(
-            `Payment setup saved; ${receipt.delisted} listing(s) in the old currency were delisted`,
-            `收款设置已保存，${receipt.delisted} 个旧币种挂售已下架`,
-          )
-        : t("Payment setup saved", "收款设置已保存");
+      return t("Payment setup saved", "收款设置已保存");
     case "publish":
       return t(
         `Listed ${faceLabel(command.faceMinor)} × ${command.quantity}`,
         `已挂售 ${faceLabel(command.faceMinor)} × ${command.quantity} 张`,
       );
     case "reprice":
-      return t("Price updated", "售价已更新");
+      return t(
+        `Multiplier set to ${multiplierText(command.multiplierBps)}`,
+        `倍率已改为 ${multiplierText(command.multiplierBps)}`,
+      );
     case "delist":
       return t("Delisted", "已下架");
     case "restock":
@@ -180,6 +185,8 @@ export function useVoucherActions(actor: string, admin = false) {
   const [revision, setRevision] = React.useState(0);
   /** Open dialogs showing `error` themselves; the page line stays quiet. */
   const [claims, setClaims] = React.useState(0);
+  /** Background refreshes (useVoucherPulse); unlike `revision`, never shows loading. */
+  const [pulse, setPulse] = React.useState(0);
   const t = useVText();
   const { locale, t: translate } = useLocaleText();
   React.useEffect(() => {
@@ -241,10 +248,13 @@ export function useVoucherActions(actor: string, admin = false) {
       setError("");
     };
   }, []);
+  const beat = React.useCallback(() => setPulse((p) => p + 1), []);
   return {
     busy,
     error,
     revision,
+    pulse,
+    beat,
     claimed: claims > 0,
     claim,
     run,
@@ -253,6 +263,44 @@ export function useVoucherActions(actor: string, admin = false) {
   };
 }
 export type Actions = ReturnType<typeof useVoucherActions>;
+/** How often an open voucher page rereads what other people may change. */
+export const VOUCHER_POLL_MS = 15_000;
+/** While an order waits on the other side (payment or delivery). */
+export const VOUCHER_ACTIVE_POLL_MS = 8_000;
+/**
+ * Beats `work.pulse` every `ms` while the page is visible, and once on
+ * returning to it, so lists pick up other people's orders and listings.
+ * It holds while a write runs or a dialog is open: the dialog works on the
+ * figures it opened with, and a version check refuses stale ones.
+ */
+export function useVoucherPulse(
+  work: Pick<Actions, "beat" | "busy" | "claimed">,
+  ms = VOUCHER_POLL_MS,
+) {
+  const { beat } = work;
+  const held = React.useRef(false);
+  held.current = work.busy || work.claimed;
+  React.useEffect(() => {
+    const tick = () => {
+      if (document.visibilityState === "visible" && !held.current) beat();
+    };
+    const timer = window.setInterval(tick, ms);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, [beat, ms]);
+}
+/**
+ * When a list reloads: `revision` after a write (shows loading, so actions
+ * wait for fresh figures) and `pulse` in the background (silent). A pulse of
+ * 0 means the view is hidden and should not poll.
+ */
+export type VoucherClock = number | { revision: number; pulse: number };
+function clockOf(clock: VoucherClock) {
+  return typeof clock === "number" ? { revision: clock, pulse: 0 } : clock;
+}
 /** A dialog that shows `work.error` itself calls this so it is not repeated on the page. */
 export function useClaimedError(work: Pick<Actions, "claim">) {
   const { claim } = work;
@@ -359,7 +407,7 @@ export function QuantityStepper({
 }
 export function useVoucherList<T>(
   view: string,
-  revision: number,
+  clock: VoucherClock,
   search = "",
   admin = false,
   id = "",
@@ -370,14 +418,23 @@ export function useVoucherList<T>(
     [next, setNext] = React.useState<string | null>(null);
   const [error, setError] = React.useState(""),
     [loading, setLoading] = React.useState(true);
+  const { revision, pulse } = clockOf(clock);
   const generation = React.useRef(0);
   /** The filters last loaded; a write alone refetches without blanking the list. */
   const loaded = React.useRef<unknown>(null);
+  const inFlight = React.useRef(false);
+  /** Pages on screen; past the first, a background reload would cut the list short. */
+  const pages = React.useRef(0);
   const load = React.useCallback(
-    async (before = "") => {
+    /** `silent`: a background reload that keeps the screen as it is on failure. */
+    async (before = "", silent = false) => {
+      if (silent && (inFlight.current || pages.current > 1)) return;
       const request = ++generation.current;
-      setLoading(true);
-      setError("");
+      inFlight.current = true;
+      if (!silent) {
+        setLoading(true);
+        setError("");
+      }
       try {
         const p = await voucherRead<VoucherPage<T>>(
           view,
@@ -387,12 +444,17 @@ export function useVoucherList<T>(
         if (request === generation.current) {
           setItems((old) => (before ? [...old, ...p.items] : p.items));
           setNext(p.next);
+          pages.current = before ? pages.current + 1 : 1;
+          if (silent) setError("");
         }
       } catch (e) {
-        if (request === generation.current)
+        if (request === generation.current && !silent)
           setError(e instanceof Error ? e.message : String(e));
       } finally {
-        if (request === generation.current) setLoading(false);
+        if (request === generation.current) {
+          inFlight.current = false;
+          if (!silent) setLoading(false);
+        }
       }
     },
     [view, admin, search, id, role],
@@ -400,14 +462,21 @@ export function useVoucherList<T>(
   React.useEffect(() => {
     if (loaded.current !== load) {
       loaded.current = load;
+      pages.current = 0;
       setItems([]);
       setNext(null);
     }
     void load();
     return () => {
       generation.current++;
+      inFlight.current = false;
     };
   }, [load, revision]);
+  const latest = React.useRef(load);
+  latest.current = load;
+  React.useEffect(() => {
+    if (pulse) void latest.current("", true);
+  }, [pulse]);
   return { items, next, error, loading, load };
 }
 export function PageEnd<T>({
@@ -482,30 +551,55 @@ export function useStatus() {
   return (value: string) => (statuses[value] ? t(...statuses[value]) : value);
 }
 
-/** One signed read (not a list), refetched after every write. */
-export function useVoucherView<T>(view: string, revision: number) {
+/** One signed read (not a list), refetched after every write and, silently, on each pulse. */
+export function useVoucherView<T>(view: string, clock: VoucherClock) {
+  const { revision, pulse } = clockOf(clock);
   const [data, setData] = React.useState<T | null>(null);
   const [error, setError] = React.useState("");
   const [loading, setLoading] = React.useState(true);
   const [nonce, setNonce] = React.useState(0);
+  const generation = React.useRef(0);
+  const inFlight = React.useRef(false);
+  const read = React.useCallback(
+    (silent: boolean) => {
+      if (silent && inFlight.current) return;
+      const request = ++generation.current;
+      const current = () => request === generation.current;
+      inFlight.current = true;
+      if (!silent) {
+        setError("");
+        setLoading(true);
+      }
+      voucherRead<T>(view)
+        .then((value) => {
+          if (!current()) return;
+          setData(value);
+          if (silent) setError("");
+        })
+        .catch((e) => {
+          if (current() && !silent)
+            setError(e instanceof Error ? e.message : String(e));
+        })
+        .finally(() => {
+          if (!current()) return;
+          inFlight.current = false;
+          if (!silent) setLoading(false);
+        });
+    },
+    [view],
+  );
   React.useEffect(() => {
-    let live = true;
-    setError("");
-    setLoading(true);
-    voucherRead<T>(view)
-      .then((value) => {
-        if (live) setData(value);
-      })
-      .catch((e) => {
-        if (live) setError(e instanceof Error ? e.message : String(e));
-      })
-      .finally(() => {
-        if (live) setLoading(false);
-      });
+    read(false);
     return () => {
-      live = false;
+      generation.current++;
+      inFlight.current = false;
     };
-  }, [view, revision, nonce]);
+  }, [read, revision, nonce]);
+  const latest = React.useRef(read);
+  latest.current = read;
+  React.useEffect(() => {
+    if (pulse) latest.current(true);
+  }, [pulse]);
   return { data, error, loading, retry: () => setNonce((n) => n + 1) };
 }
 

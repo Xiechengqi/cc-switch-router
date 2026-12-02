@@ -22,9 +22,13 @@ import { financeDeskHref } from "@/lib/finance-navigation";
 import { parseNonNegativeUsdMinor } from "@/lib/market-wallet-money";
 import {
   money,
+  multiplierText,
+  parseMultiplierBps,
+  rateText,
   voucherRead,
   type VoucherAccess,
   type VoucherPolicy,
+  type VoucherPricing,
   type Card,
   type Overview,
 } from "@/lib/market-vouchers";
@@ -48,17 +52,23 @@ function VoucherSettings({ actor, owner }: { actor: string; owner: boolean }) {
   const [current, setCurrent] = React.useState<VoucherPolicy | null>(null);
   const [draft, setDraft] = React.useState<VoucherPolicy | null>(null);
   const [limit, setLimit] = React.useState(""),
-    [minutes, setMinutes] = React.useState("");
+    [minutes, setMinutes] = React.useState(""),
+    [low, setLow] = React.useState(""),
+    [high, setHigh] = React.useState("");
+  const [pricing, setPricing] = React.useState<VoucherPricing | null>(null);
   const [error, setError] = React.useState("");
   React.useEffect(() => {
     let live = true;
     voucherRead<VoucherAccess>("policy")
-      .then(({ policy }) => {
+      .then(({ policy, pricing }) => {
         if (!live) return;
         setCurrent(policy);
         setDraft(policy);
         setLimit(String(policy.outstandingMinor / 100));
         setMinutes(String(policy.paymentMinutes));
+        setLow((policy.minMultiplierBps / 10_000).toFixed(2));
+        setHigh((policy.maxMultiplierBps / 10_000).toFixed(2));
+        setPricing(pricing);
         setError("");
       })
       .catch((e) => {
@@ -69,7 +79,10 @@ function VoucherSettings({ actor, owner }: { actor: string; owner: boolean }) {
     };
   }, [work.revision]);
   const minor = parseNonNegativeUsdMinor(limit),
-    windowMinutes = Number(minutes);
+    windowMinutes = Number(minutes),
+    lowBps = parseMultiplierBps(low),
+    highBps = parseMultiplierBps(high);
+  const rangeValid = lowBps !== null && highBps !== null && lowBps <= highBps;
   const valid =
     !!draft &&
     minor !== null &&
@@ -77,11 +90,15 @@ function VoucherSettings({ actor, owner }: { actor: string; owner: boolean }) {
     minor <= 100000000 &&
     Number.isInteger(windowMinutes) &&
     windowMinutes >= 5 &&
-    windowMinutes <= 60;
+    windowMinutes <= 60 &&
+    rangeValid;
   const changed =
     !!current &&
     !!draft &&
-    (minor !== current.outstandingMinor || windowMinutes !== current.paymentMinutes);
+    (minor !== current.outstandingMinor ||
+      windowMinutes !== current.paymentMinutes ||
+      lowBps !== current.minMultiplierBps ||
+      highBps !== current.maxMultiplierBps);
   return (
     <div className="grid min-w-0 gap-5">
       <section className={panel}>
@@ -100,12 +117,14 @@ function VoucherSettings({ actor, owner }: { actor: string; owner: boolean }) {
             onSubmit={(e) => {
               e.preventDefault();
               // Send exactly the policy fields; the server rejects unknown keys.
-              if (owner && valid && changed && minor !== null)
+              if (owner && valid && changed && minor !== null && lowBps !== null && highBps !== null)
                 void work.run({
                   action: "policy",
                   version: draft.version,
                   outstandingMinor: minor,
                   paymentMinutes: windowMinutes,
+                  minMultiplierBps: lowBps,
+                  maxMultiplierBps: highBps,
                 });
             }}
           >
@@ -135,6 +154,65 @@ function VoucherSettings({ actor, owner }: { actor: string; owner: boolean }) {
                 />
               </label>
             </div>
+            <fieldset className="grid gap-2">
+              <legend className="text-sm font-medium">{t("Seller price multiplier", "卖家售价倍率范围")}</legend>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="flex items-center gap-2 text-sm">
+                  <span className="sr-only">{t("Lowest multiplier", "最低倍率")}</span>
+                  <input
+                    className={field + " w-24 tabular-nums"}
+                    inputMode="decimal"
+                    required
+                    value={low}
+                    aria-invalid={!rangeValid}
+                    disabled={!owner || work.busy}
+                    onChange={(e) => setLow(e.target.value)}
+                  />
+                </label>
+                <span aria-hidden className="text-sm text-muted-foreground">
+                  ×&nbsp;–
+                </span>
+                <label className="flex items-center gap-2 text-sm">
+                  <span className="sr-only">{t("Highest multiplier", "最高倍率")}</span>
+                  <input
+                    className={field + " w-24 tabular-nums"}
+                    inputMode="decimal"
+                    required
+                    value={high}
+                    aria-invalid={!rangeValid}
+                    disabled={!owner || work.busy}
+                    onChange={(e) => setHigh(e.target.value)}
+                  />
+                </label>
+                <span aria-hidden className="text-sm text-muted-foreground">
+                  ×
+                </span>
+              </div>
+              <p className={"text-xs " + (rangeValid ? "text-muted-foreground" : "text-destructive")}>
+                {rangeValid
+                  ? t(
+                      `A card sells at its face value, at the live USD/CNY rate for CNY, times the seller's multiplier (1.00× is face value). Sellers choose ${multiplierText(lowBps!)}–${multiplierText(highBps!)}; listings outside a narrowed range sell at the nearest bound.`,
+                      `卡密售价 = 面额（人民币按实时汇率折算）× 卖家倍率，1.00× 即原价。卖家可设 ${multiplierText(lowBps!)}–${multiplierText(highBps!)}；收窄范围后，超出的挂售按最近的边界出售。`,
+                    )
+                  : t(
+                      "Enter two multipliers from 0.01 to 10.00, the lowest first.",
+                      "请填写 0.01–10.00 之间的两个倍率，最低在前。",
+                    )}
+              </p>
+              {pricing ? (
+                <p className={"text-xs " + (pricing.usdCnyRateMicros === null ? "text-amber-700" : "text-muted-foreground")}>
+                  {pricing.usdCnyRateMicros === null
+                    ? t(
+                        "The USD/CNY rate is stale: CNY listings are paused until it updates.",
+                        "美元/人民币汇率已过期：人民币挂售暂停出售，汇率更新后自动恢复。",
+                      )
+                    : t(
+                        `Live USD/CNY rate: ${rateText(pricing.usdCnyRateMicros)}`,
+                        `当前美元/人民币汇率：${rateText(pricing.usdCnyRateMicros)}`,
+                      )}
+                </p>
+              ) : null}
+            </fieldset>
             {owner ? (
               <button className={primary + " justify-self-start"} disabled={!valid || !changed || work.busy}>
                 {t("Save settings", "保存设置")}

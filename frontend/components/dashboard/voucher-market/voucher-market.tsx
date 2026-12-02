@@ -31,9 +31,13 @@ import { replaceCurrentSearch } from "@/lib/url-search";
 import { cn } from "@/lib/utils";
 import {
   Feedback,
+  VOUCHER_ACTIVE_POLL_MS,
+  VOUCHER_POLL_MS,
   errorLine,
   useVText,
   useVoucherActions,
+  useVoucherPulse,
+  type Actions,
 } from "./voucher-controls";
 import { VoucherInventory } from "./voucher-inventory";
 import { VoucherMine } from "./voucher-mine";
@@ -132,6 +136,8 @@ function SignedOutMarket({
 }) {
   const t = useVText();
   const work = useVoucherActions("");
+  // Guests see stock and prices move too.
+  useVoucherPulse(work);
   const signIn = () =>
     window.dispatchEvent(new CustomEvent(ROUTER_OPEN_LOGIN_EVENT));
   return (
@@ -169,34 +175,47 @@ function SignedOutMarket({
   );
 }
 
+const OPEN_ORDER = ["awaiting_payment", "paid", "disputed"];
 /**
  * Orders waiting on the caller, for the tab badges: unpaid orders they bought
  * and paid (or disputed) orders they sold. Counts the newest page only.
+ * `open`: some order of theirs is still moving (either side may act next).
  */
-function useWaitingOrders(revision: number) {
-  const [waiting, setWaiting] = React.useState({ buying: 0, selling: 0 });
+function useWaitingOrders({ revision, pulse }: Actions) {
+  const [waiting, setWaiting] = React.useState({
+    buying: 0,
+    selling: 0,
+    buyingOpen: false,
+    sellingOpen: false,
+  });
   React.useEffect(() => {
     let live = true;
-    const count = (role: "buyer" | "seller", states: string[]) =>
-      voucherRead<VoucherPage<Order>>("orders", { role }).then(
-        (page) => page.items.filter((o) => states.includes(o.state)).length,
-      );
+    const read = (role: "buyer" | "seller", states: string[]) =>
+      voucherRead<VoucherPage<Order>>("orders", { role }).then((page) => ({
+        waiting: page.items.filter((o) => states.includes(o.state)).length,
+        open: page.items.some((o) => OPEN_ORDER.includes(o.state)),
+      }));
     void Promise.allSettled([
-      count("buyer", ["awaiting_payment"]),
-      count("seller", ["paid", "disputed"]),
+      read("buyer", ["awaiting_payment"]),
+      read("seller", ["paid", "disputed"]),
     ]).then(([buying, selling]) => {
       // A failed count keeps the last answer; it only drives a badge.
       if (!live) return;
       setWaiting((old) => ({
-        buying: buying.status === "fulfilled" ? buying.value : old.buying,
-        selling: selling.status === "fulfilled" ? selling.value : old.selling,
+        ...old,
+        ...(buying.status === "fulfilled"
+          ? { buying: buying.value.waiting, buyingOpen: buying.value.open }
+          : {}),
+        ...(selling.status === "fulfilled"
+          ? { selling: selling.value.waiting, sellingOpen: selling.value.open }
+          : {}),
       }));
     });
     return () => {
       live = false;
     };
-  }, [revision]);
-  return waiting;
+  }, [revision, pulse]);
+  return { ...waiting, open: waiting.buyingOpen || waiting.sellingOpen };
 }
 
 /**
@@ -243,7 +262,13 @@ function SignedInMarket({
   const [visitedSelling, setVisitedSelling] = React.useState(
     linked.view === "selling",
   );
-  const waiting = useWaitingOrders(work.revision);
+  const waiting = useWaitingOrders(work);
+  // Faster while an order waits on a payment or a delivery, so the other
+  // side's step shows up without a manual refresh.
+  useVoucherPulse(
+    work,
+    waiting.open ? VOUCHER_ACTIVE_POLL_MS : VOUCHER_POLL_MS,
+  );
   const canAudit = useCanAudit(canManageFinance, isAdmin);
   // A link to the audit stays put until access is known, then falls back.
   const view: VoucherMarketView =
@@ -270,7 +295,12 @@ function SignedInMarket({
     return () => {
       live = false;
     };
-  }, [work.revision]);
+    // A pulse picks up a wallet pause or resume while the page is open.
+  }, [work.revision, work.pulse]);
+
+  // The Selling tab stays mounted while hidden (an export draft must survive);
+  // a pulse of 0 stops its polling, and the next real pulse refreshes it on return.
+  const sellingWork = view === "selling" ? work : { ...work, pulse: 0 };
 
   const sellingLabel = translate("market.tab.selling");
   const items: {
@@ -356,7 +386,7 @@ function SignedInMarket({
       {visitedSelling ? (
         <div hidden={view !== "selling"} className="grid min-w-0 gap-5">
           <VoucherOrders
-            work={work}
+            work={sellingWork}
             role="seller"
             hideEmpty
             initialId={view === "selling" ? linked.order : ""}
@@ -370,7 +400,7 @@ function SignedInMarket({
             {access ? (
               <VoucherInventory
                 access={access}
-                work={work}
+                work={sellingWork}
                 orderFilter={view === "selling" ? linked.cardOrder : ""}
               />
             ) : accessError ? (

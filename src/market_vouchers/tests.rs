@@ -79,18 +79,37 @@ fn payment_version(c: &Connection, a: &AuthSession) -> i64 {
     )
     .unwrap()
 }
-/// Lists one card at $1.00, creating the seller's USD payment setup first.
+/// Lists one card at half its face value, creating the seller's USD payment
+/// setup first.
 fn listing(c: &Connection, a: &AuthSession, card: &str) -> String {
     if payment_version(c, a) == 0 {
         orders::save_payment(c, a, 0, &payment("USD"), AT).unwrap();
     }
-    orders::publish(c, a, &[card.into()], 100, "USD", AT).unwrap()["id"]
+    orders::publish(c, a, &[card.into()], 5_000, AT).unwrap()["id"]
         .as_str()
         .unwrap()
         .into()
 }
+/// The unit price a buyer sees on the listing now.
+fn unit(c: &Connection, listing: &str) -> i64 {
+    let (face, currency, bps): (i64, String, i64) = c
+        .query_row(
+            "SELECT face_minor,currency,multiplier_bps FROM market_voucher_listings WHERE id=?1",
+            params![listing],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    Pricing::load(c, AT)
+        .unwrap()
+        .unit(face, &currency, bps)
+        .unwrap()
+}
 fn buy(c: &Connection, a: &AuthSession, listing: &str) -> String {
-    transaction(c, |tx| orders::buy(tx, a, listing, 1, 1, "192.0.2.7", AT)).unwrap()["id"]
+    let price = unit(c, listing);
+    transaction(c, |tx| {
+        orders::buy(tx, a, listing, 1, 1, price, "192.0.2.7", AT)
+    })
+    .unwrap()["id"]
         .as_str()
         .unwrap()
         .into()
@@ -152,6 +171,7 @@ fn discounted_sale_reserves_across_midnight_and_credits_only_on_redemption() {
     let (c, seller, buyer) = fixture(1000);
     let card = issue(&c, &seller, 1000);
     let item = listing(&c, &seller, &card);
+    let price = unit(&c, &item);
     assert!(
         transaction(&c, |tx| orders::buy(
             tx,
@@ -159,6 +179,7 @@ fn discounted_sale_reserves_across_midnight_and_credits_only_on_redemption() {
             &item,
             1,
             2,
+            price,
             "192.0.2.7",
             AT
         ))
@@ -173,9 +194,10 @@ fn discounted_sale_reserves_across_midnight_and_credits_only_on_redemption() {
             .to_string()
             .contains("Reference account A")
     );
-    orders::reprice(&c, &seller, &item, 1, 500, AT).unwrap();
+    orders::reprice(&c, &seller, &item, 1, 15_000, AT).unwrap();
     let detail = view(&c, &buyer, "order", &oid, AT).unwrap();
-    assert_eq!(detail["priceMinor"], 100);
+    assert_eq!(detail["priceMinor"], 500);
+    assert_eq!(detail["multiplierBps"], 5_000);
     assert_eq!(detail["faceMinor"], 1000);
     assert_eq!(
         outgoing_units_tx(&c, &seller.user_id, MIDNIGHT).unwrap(),
@@ -269,8 +291,7 @@ fn recovering_an_export_receipt_never_repeats_a_secret() {
             tx,
             &seller,
             std::slice::from_ref(&card),
-            100,
-            "USD",
+            10_000,
             AT
         ))
         .is_err()
@@ -420,6 +441,7 @@ fn false_payment_correction_retains_original_evidence_and_does_not_move_money() 
     )
     .unwrap();
     assert!(read::handler_can_read(&c, &handler.user_id, &oid).unwrap());
+    let price = unit(&c, &item);
     assert!(
         transaction(&c, |tx| orders::buy(
             tx,
@@ -427,6 +449,7 @@ fn false_payment_correction_retains_original_evidence_and_does_not_move_money() 
             &item,
             1,
             1,
+            price,
             "192.0.2.7",
             AT
         ))
@@ -503,6 +526,7 @@ fn owner_delegates_disputes_and_a_suspended_seller_cannot_sell() {
     );
     let market = view(&c, &buyer, "listings", "", AT).unwrap();
     assert!(market["items"].as_array().unwrap().is_empty());
+    let price = unit(&c, &item);
     assert!(
         transaction(&c, |tx| orders::buy(
             tx,
@@ -510,6 +534,7 @@ fn owner_delegates_disputes_and_a_suspended_seller_cannot_sell() {
             &item,
             1,
             1,
+            price,
             "192.0.2.7",
             AT
         ))
@@ -625,11 +650,11 @@ fn restock_and_withdraw_move_stock_but_keep_the_terms_buyers_reviewed() {
 }
 
 #[test]
-fn one_payment_setup_feeds_every_listing_and_a_currency_switch_delists() {
+fn one_payment_setup_feeds_every_listing_and_a_currency_switch_reprices() {
     let (c, seller, buyer) = fixture(1_200);
     let small = issue(&c, &seller, 100);
     assert!(
-        orders::publish(&c, &seller, std::slice::from_ref(&small), 100, "USD", AT).is_err(),
+        orders::publish(&c, &seller, std::slice::from_ref(&small), 10_000, AT).is_err(),
         "listing needs a payment setup"
     );
     assert!(orders::save_payment(&c, &seller, 1, &payment("USD"), AT).is_err());
@@ -643,7 +668,7 @@ fn one_payment_setup_feeds_every_listing_and_a_currency_switch_delists() {
     let large_listing = listing(&c, &seller, &large);
     let again = issue(&c, &seller, 100);
     assert!(
-        orders::publish(&c, &seller, std::slice::from_ref(&again), 300, "USD", AT).is_err(),
+        orders::publish(&c, &seller, std::slice::from_ref(&again), 10_000, AT).is_err(),
         "one listing per face value"
     );
     let order = buy(&c, &buyer, &small_listing);
@@ -662,30 +687,93 @@ fn one_payment_setup_feeds_every_listing_and_a_currency_switch_delists() {
     let detail = view(&c, &buyer, "order", &order, AT).unwrap();
     assert_eq!(detail["instructions"], json!("Reference account A"));
 
-    // Prices were set in dollars, so switching to CNY delists them.
+    // Prices follow the face value, so a switch to CNY keeps both listings on
+    // sale at the live rate: $10.00 x 7.2 x 0.5 = 36.00 yuan.
+    let now = parse_time(AT).unwrap().timestamp();
+    c.execute(
+        "INSERT INTO market_fx_rate_cache(id,rate_micros,source_timestamp,fetched_at) VALUES(1,7200000,?1,?1)",
+        params![now - 3600],
+    )
+    .unwrap();
     let saved = orders::save_payment(&c, &seller, 2, &payment("CNY"), AT).unwrap();
-    assert_eq!(saved["delisted"], json!(2));
+    assert_eq!(saved["delisted"], json!(0));
+    let market = view(&c, &buyer, "listings", "", AT).unwrap();
+    let small_item = market["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == json!(small_listing))
+        .cloned();
+    assert!(small_item.is_none(), "its only card is in the open order");
+    let large_item = market["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == json!(large_listing))
+        .cloned()
+        .unwrap();
+    assert_eq!(
+        (
+            large_item["currency"].clone(),
+            large_item["priceMinor"].clone()
+        ),
+        (json!("CNY"), json!(3_600))
+    );
+    let terms = view(&c, &seller, "listing", &large_listing, AT).unwrap();
+    assert_eq!(terms["version"], json!(3));
+    // A price the buyer did not see is refused, the live one goes through.
+    let version = 3;
+    assert!(matches!(
+        transaction(&c, |tx| orders::buy(
+            tx,
+            &buyer,
+            &large_listing,
+            version,
+            1,
+            3_500,
+            "192.0.2.7",
+            AT
+        )),
+        Err(AppError::Conflict(message)) if message.contains("price moved")
+    ));
+    // A stale rate takes CNY listings off the market and refuses orders.
+    c.execute(
+        "UPDATE market_fx_rate_cache SET source_timestamp=?1",
+        params![now - 3 * 24 * 3600],
+    )
+    .unwrap();
+    let market = view(&c, &buyer, "listings", "", AT).unwrap();
+    assert!(market["items"].as_array().unwrap().is_empty());
     let mine = view(&c, &seller, "myListings", "", AT).unwrap();
-    assert!(mine["items"].as_array().unwrap().is_empty());
-    let inventory = view(&c, &seller, "inventory", "", AT).unwrap();
-    let faces = inventory["items"].as_array().unwrap();
-    assert_eq!(faces[0]["faceMinor"], json!(100));
+    let large_mine = mine["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == json!(large_listing))
+        .cloned()
+        .unwrap();
+    assert_eq!(large_mine["hiddenReason"], json!("rate"));
+    assert!(large_mine["priceMinor"].is_null());
+    assert!(matches!(
+        transaction(&c, |tx| orders::buy(
+            tx,
+            &buyer,
+            &large_listing,
+            version,
+            1,
+            3_600,
+            "192.0.2.7",
+            AT
+        )),
+        Err(AppError::Conflict(message)) if message.contains("exchange rate")
+    ));
+    // Outside the Owner's range is refused; inside it is accepted.
+    assert!(orders::reprice(&c, &seller, &large_listing, version, 16_000, AT).is_err());
+    assert!(orders::reprice(&c, &seller, &large_listing, version, 12_345, AT).is_err());
+    orders::reprice(&c, &seller, &large_listing, version, 12_000, AT).unwrap();
     assert_eq!(
-        (faces[0]["held"].clone(), faces[0]["locked"].clone()),
-        (json!(1), json!(1))
-    );
-    assert_eq!(faces[1]["held"], json!(1));
-    // A fresh listing for the face is allowed again, priced in yuan.
-    assert!(
-        orders::publish(&c, &seller, std::slice::from_ref(&again), 720, "USD", AT).is_err(),
-        "a price entered in the old currency is refused"
-    );
-    let relisted =
-        orders::publish(&c, &seller, std::slice::from_ref(&again), 720, "CNY", AT).unwrap();
-    let terms = view(&c, &seller, "listing", relisted["id"].as_str().unwrap(), AT).unwrap();
-    assert_eq!(
-        (terms["currency"].clone(), terms["priceMinor"].clone()),
-        (json!("CNY"), json!(720))
+        view(&c, &seller, "listing", &large_listing, AT).unwrap()["multiplierBps"],
+        json!(12_000)
     );
 }
 

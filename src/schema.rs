@@ -515,6 +515,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
         148,
         include_str!("../schema/0148_voucher_seller_payment.sql"),
     ),
+    (149, include_str!("../schema/0149_voucher_rate_pricing.sql")),
 ];
 
 pub fn apply(conn: &Connection) -> Result<(), AppError> {
@@ -1146,6 +1147,60 @@ mod tests {
             )
             .is_err(),
             "one live listing per seller and face"
+        );
+    }
+
+    #[test]
+    fn migration_149_turns_fixed_prices_into_multipliers() {
+        let conn = memory_connection();
+        install_schema_through(&conn, 148);
+        let at = "2026-12-02T00:00:00Z";
+        conn.execute(
+            "INSERT INTO users(id,email_normalized,created_at,last_login_at) VALUES('s1','s1',?1,?1)",
+            params![at],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO market_fx_rate_cache(id,rate_micros,source_timestamp,fetched_at) VALUES(1,7200000,0,0)",
+            [],
+        )
+        .unwrap();
+        // $10 at 9.00 (0.9x), $1 at 7.92 yuan (1.1x at 7.2), $100 at $1
+        // (below the range) and a delisted $1 at 30 yuan (above it).
+        for (id, face, currency, price, active) in [
+            ("L1", 1000, "USD", 900, 1),
+            ("L2", 100, "CNY", 792, 1),
+            ("L3", 10000, "USD", 100, 1),
+            ("L4", 100, "CNY", 3000, 0),
+        ] {
+            conn.execute(
+                "INSERT INTO market_voucher_listings(id,seller,face_minor,currency,price_minor,method,instructions,qr,active,version,created_at)
+                 VALUES(?1,'s1',?2,?3,?4,'Bank','account',NULL,?5,1,?6)",
+                params![id, face, currency, price, active, at],
+            )
+            .unwrap();
+        }
+        upgrade_schema_through(&conn, 149);
+        let listing = |id: &str| {
+            conn.query_row(
+                "SELECT multiplier_bps,version FROM market_voucher_listings WHERE id=?1",
+                params![id],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
+            )
+            .unwrap()
+        };
+        assert_eq!(listing("L1"), (9000, 2));
+        assert_eq!(listing("L2"), (11000, 2));
+        assert_eq!(listing("L3"), (5000, 2), "clamped to the lowest bound");
+        assert_eq!(listing("L4"), (15000, 1), "inactive keeps its version");
+        assert_eq!(
+            conn.query_row(
+                "SELECT min_multiplier_bps,max_multiplier_bps FROM market_voucher_policy WHERE id=1",
+                [],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
+            )
+            .unwrap(),
+            (5000, 15000)
         );
     }
 

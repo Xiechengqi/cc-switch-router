@@ -12,6 +12,7 @@ import {
 import {
   faceLabel,
   money,
+  multiplierText,
   voucherFaces,
   voucherNow,
   type ExportBatch,
@@ -52,6 +53,7 @@ const hiddenText: Record<ListingHiddenReason, [string, string]> = {
   unverified: ["Email not verified", "账户邮箱未验证"],
   suspended: ["Selling suspended", "出售资格已暂停"],
   overdue: ["A paid order is overdue", "有逾期未处理的已付款订单"],
+  rate: ["Exchange rate unavailable", "汇率暂不可用"],
 };
 const iconButton = cn(action, "w-9 px-0 text-slate-600");
 const amberNote =
@@ -94,14 +96,14 @@ export function VoucherInventory({
   const t = useVText();
   const inventory = useVoucherView<{ items: VoucherInventoryRow[] }>(
     "inventory",
-    work.revision,
+    work,
   );
   const payment = useVoucherView<{ payment: VoucherPaymentProfile | null }>(
     "paymentProfile",
-    work.revision,
+    work,
   );
-  const own = useVoucherList<Listing>("myListings", work.revision);
-  const exports = useVoucherList<ExportBatch>("exports", work.revision);
+  const own = useVoucherList<Listing>("myListings", work);
+  const exports = useVoucherList<ExportBatch>("exports", work);
   const profile = payment.data?.payment ?? null;
   const [dialog, setDialog] = React.useState<Dialog | null>(null);
   const [draft, setDraft] = React.useState<Receipt | null>(null),
@@ -367,6 +369,7 @@ export function VoucherInventory({
           unused={rowOf(dialog.face).held}
           listing={rowOf(dialog.face).listing}
           profile={profile}
+          pricing={access.pricing}
           onCancel={cancel}
           onDone={done}
         />
@@ -375,6 +378,7 @@ export function VoucherInventory({
         <PriceDialog
           work={work}
           listing={rowOf(dialog.face).listing!}
+          pricing={access.pricing}
           onCancel={cancel}
           onDone={done}
         />
@@ -604,10 +608,18 @@ function Price({ listing }: { listing: Listing }) {
   const t = useVText();
   return (
     <span className="whitespace-nowrap text-slate-500">
+      {listing.priceMinor !== null ? (
+        <>
+          <span className="tabular-nums">
+            {money(listing.priceMinor, listing.currency)}
+          </span>
+          {t(" each", " / 张")}
+          {" · "}
+        </>
+      ) : null}
       <span className="tabular-nums">
-        {money(listing.priceMinor, listing.currency)}
+        {multiplierText(listing.effectiveBps)}
       </span>
-      {t(" each", " / 张")}
     </span>
   );
 }
@@ -645,11 +657,11 @@ function RowMenu({ row, actions }: { row: Row; actions: LedgerActions }) {
             </Dropdown.Item>
             <Dropdown.Item
               id="price"
-              textValue={t("Change price", "改价")}
+              textValue={t("Change multiplier", "改倍率")}
               isDisabled={!actions.ready || !actions.canSell || !listing}
               onAction={() => actions.open({ kind: "price", face })}
             >
-              {t("Change price", "改价")}
+              {t("Change multiplier", "改倍率")}
             </Dropdown.Item>
             <Dropdown.Item
               id="export"
@@ -924,7 +936,7 @@ function ExportHistory({
   return (
     <section
       aria-labelledby="voucher-exports"
-      className="grid min-w-0 gap-2 border-t border-slate-200 pt-5"
+      className="grid min-w-0 gap-2 pt-5"
     >
       <details className="group min-w-0" open={waiting > 0 || undefined}>
         <summary className="flex h-9 w-fit cursor-pointer list-none items-center gap-1 rounded-md px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [&::-webkit-details-marker]:hidden">

@@ -70,7 +70,7 @@ pub(super) fn saved_receipt(
     ).optional().storage()
 }
 const CARD_FIELDS: &str = "'id',v.id,'batchId',v.batch_id,'faceMinor',v.face_minor,'state',v.state,'version',v.version,'frozen',v.frozen,'listingId',v.listing_id,'orderId',v.order_id,'exportId',v.export_id";
-const ORDER_FIELDS: &str = "'id',o.id,'faceMinor',o.face_minor,'quantity',o.quantity,'priceMinor',o.price_minor,'currency',o.currency,'method',o.method,'state',o.state,'deadline',o.deadline,'createdAt',o.created_at,'version',o.version,'lateState',o.late_state,'role',CASE WHEN o.buyer=?1 THEN 'buyer' WHEN o.seller=?1 THEN 'seller' ELSE 'handler' END";
+const ORDER_FIELDS: &str = "'id',o.id,'faceMinor',o.face_minor,'quantity',o.quantity,'priceMinor',o.price_minor,'currency',o.currency,'multiplierBps',o.multiplier_bps,'fxRateMicros',o.fx_rate_micros,'method',o.method,'state',o.state,'deadline',o.deadline,'createdAt',o.created_at,'version',o.version,'lateState',o.late_state,'role',CASE WHEN o.buyer=?1 THEN 'buyer' WHEN o.seller=?1 THEN 'seller' ELSE 'handler' END";
 /// New orders need wallet outflows open; pausing transfers is the voucher
 /// market's emergency stop.
 fn market_open(c: &Connection) -> Result<bool, AppError> {
@@ -83,6 +83,9 @@ fn market_open(c: &Connection) -> Result<bool, AppError> {
 /// Otherwise the market: listings with stock from eligible sellers, the
 /// caller's own included and marked `mine`. Sellers are shown only as a stable
 /// hashed tag. `face` (minor units) filters one denomination; 0 is all.
+/// `priceMinor` is the unit price now (face x live rate x multiplier); CNY
+/// listings leave the market while the rate is stale (`hiddenReason` "rate",
+/// `priceMinor` null on the seller's own view).
 fn listing_rows(
     c: &Connection,
     user: &str,
@@ -91,6 +94,7 @@ fn listing_rows(
     face: i64,
     time: &str,
 ) -> Result<Vec<Value>, AppError> {
+    let pricing = Pricing::load(c, time)?;
     let mut rows = json_rows(
         c,
         "WITH inventory AS (SELECT l.*,
@@ -99,12 +103,19 @@ fn listing_rows(
                  WHEN EXISTS(SELECT 1 FROM market_voucher_seller_suspensions s WHERE s.user_id=l.seller AND s.suspended=1) THEN 'suspended'
                  WHEN EXISTS(SELECT 1 FROM market_voucher_unsettled_payments p WHERE p.seller=l.seller AND julianday(p.paid_at)<=julianday(?4)-1.0/24) THEN 'overdue' END AS seller_hidden
           FROM market_voucher_listings l WHERE l.id<?2 AND l.active=1 AND (?5=0 OR l.face_minor=?5) AND (NOT ?3 OR l.seller=?1))
-         SELECT json_object('id',id,'faceMinor',face_minor,'priceMinor',price_minor,'currency',currency,'method',method,'stock',stock,'version',version,'sellerTag',seller,
-            'mine',json(CASE WHEN seller=?1 THEN 'true' ELSE 'false' END),'hiddenReason',COALESCE(seller_hidden,CASE WHEN stock=0 THEN 'empty' END))
-         FROM inventory WHERE ?3 OR (seller_hidden IS NULL AND stock>0) ORDER BY id DESC LIMIT 51",
-        params![user, before, own, time, face],
+         SELECT json_object('id',id,'faceMinor',face_minor,'multiplierBps',multiplier_bps,'currency',currency,'method',method,'stock',stock,'version',version,'sellerTag',seller,
+            'mine',json(CASE WHEN seller=?1 THEN 'true' ELSE 'false' END),
+            'hiddenReason',COALESCE(seller_hidden,CASE WHEN currency='CNY' AND NOT ?6 THEN 'rate' WHEN stock=0 THEN 'empty' END))
+         FROM inventory WHERE ?3 OR (seller_hidden IS NULL AND stock>0 AND (currency!='CNY' OR ?6)) ORDER BY id DESC LIMIT 51",
+        params![user, before, own, time, face, pricing.rate_micros.is_some()],
     )?;
     for row in &mut rows {
+        let face = row["faceMinor"].as_i64().ok_or_else(missing)?;
+        let bps = row["multiplierBps"].as_i64().ok_or_else(missing)?;
+        let currency = row["currency"].as_str().ok_or_else(missing)?;
+        row["priceMinor"] = json!(pricing.unit(face, currency, bps));
+        // The multiplier it sells at, when the Owner's range moved past it.
+        row["effectiveBps"] = json!(pricing.effective(bps));
         let seller = row["sellerTag"].as_str().ok_or_else(missing)?;
         row["sellerTag"] = json!(digest(format!("voucher-seller:{seller}"))[..12].to_uppercase());
     }
@@ -156,7 +167,17 @@ pub(super) fn public_listings(
     }
     out["trading"] = json!(open);
     out["paymentMinutes"] = json!(policy(c)?.payment_minutes);
+    out["pricing"] = pricing_json(c, time)?;
     Ok(out)
+}
+
+/// What prices are made of now: the Owner's multiplier range and the verified
+/// USD/CNY rate (null while it is stale, when CNY listings are off sale).
+fn pricing_json(c: &Connection, time: &str) -> Result<Value, AppError> {
+    let p = Pricing::load(c, time)?;
+    Ok(
+        json!({"minMultiplierBps": p.min_bps, "maxMultiplierBps": p.max_bps, "usdCnyRateMicros": p.rate_micros}),
+    )
 }
 
 pub(super) fn get(
@@ -182,7 +203,7 @@ pub(super) fn get(
             let p = policy(c)?;
             Ok(
                 json!({"remainingIssueMinor":cards::remaining_issue_minor(c,user,&p)?,"policy":p,"mintableUnits":mintable(c,user,time)?.to_string(),"facesMinor":FACES,
-            "outflowsOpen":w.transfers_enabled && !w.transfers_paused}),
+            "outflowsOpen":w.transfers_enabled && !w.transfers_paused,"pricing":pricing_json(c,time)?}),
             )
         }
         "receipt" => saved_receipt(c, user, &q.id)?
@@ -238,7 +259,7 @@ pub(super) fn get(
         "listing" => {
             let row = json_rows(
                 c,
-                "SELECT json_object('id',id,'version',version,'priceMinor',price_minor,'currency',currency,'method',method,'instructions',instructions,'qr',qr) FROM market_voucher_listings WHERE id=?1 AND seller=?2",
+                "SELECT json_object('id',id,'version',version,'faceMinor',face_minor,'multiplierBps',multiplier_bps,'currency',currency,'method',method,'instructions',instructions,'qr',qr) FROM market_voucher_listings WHERE id=?1 AND seller=?2",
                 params![q.id, user],
             )?;
             row.into_iter().next().ok_or_else(missing)

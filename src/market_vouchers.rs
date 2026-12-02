@@ -175,19 +175,18 @@ enum Action {
         version: i64,
         payment: Payment,
     },
-    /// Lists unused cards of one face value at a price, paid through the
-    /// seller's payment setup. A seller has at most one listing per face.
+    /// Lists unused cards of one face value, priced at the face value (at the
+    /// live rate in CNY) times `multiplier_bps`, paid through the seller's
+    /// payment setup. A seller has at most one listing per face.
     Publish {
         face_minor: i64,
         quantity: i64,
-        price_minor: i64,
-        /// The payment setup's currency the price was entered in.
-        currency: String,
+        multiplier_bps: i64,
     },
     Reprice {
         listing_id: String,
         version: i64,
-        price_minor: i64,
+        multiplier_bps: i64,
     },
     Delist {
         listing_id: String,
@@ -205,10 +204,13 @@ enum Action {
         version: i64,
         quantity: i64,
     },
+    /// `price_minor` is the unit price the buyer saw; a rate move since then
+    /// refuses the order so they review the new price.
     Buy {
         listing_id: String,
         version: i64,
         quantity: i64,
+        price_minor: i64,
     },
     Order {
         order_id: String,
@@ -229,6 +231,8 @@ enum AdminAction {
         version: i64,
         outstanding_minor: i64,
         payment_minutes: i64,
+        min_multiplier_bps: i64,
+        max_multiplier_bps: i64,
     },
     Freeze {
         card_id: String,
@@ -265,20 +269,110 @@ struct Policy {
     version: i64,
     outstanding_minor: i64,
     payment_minutes: i64,
+    /// The range a seller's price multiplier may take (10000 = face value).
+    min_multiplier_bps: i64,
+    max_multiplier_bps: i64,
 }
 fn policy(c: &Connection) -> Result<Policy, AppError> {
     c.query_row(
-        "SELECT version,outstanding_minor,payment_minutes FROM market_voucher_policy WHERE id=1",
+        "SELECT version,outstanding_minor,payment_minutes,min_multiplier_bps,max_multiplier_bps FROM market_voucher_policy WHERE id=1",
         [],
         |r| {
             Ok(Policy {
                 version: r.get(0)?,
                 outstanding_minor: r.get(1)?,
                 payment_minutes: r.get(2)?,
+                min_multiplier_bps: r.get(3)?,
+                max_multiplier_bps: r.get(4)?,
             })
         },
     )
     .storage()
+}
+/// Multipliers are whole hundredths (0.01x) between these bounds.
+const MULTIPLIER_STEP_BPS: i64 = 100;
+const MULTIPLIER_LIMITS_BPS: std::ops::RangeInclusive<i64> = 100..=100_000;
+fn multiplier(bps: i64) -> Result<(), AppError> {
+    if !MULTIPLIER_LIMITS_BPS.contains(&bps) || bps % MULTIPLIER_STEP_BPS != 0 {
+        return Err(invalid("Choose a price multiplier in hundredths"));
+    }
+    Ok(())
+}
+/// What a listing costs now: the face value, converted at the verified
+/// USD/CNY rate for CNY, times the seller's multiplier clamped to the Owner's
+/// range. CNY has no price while the rate feed is stale.
+struct Pricing {
+    min_bps: i64,
+    max_bps: i64,
+    /// The verified rate, when fresh.
+    rate_micros: Option<i64>,
+    /// The last rate fetched, fresh or not (else the built-in one), for the
+    /// price a listing stores as a record when its terms change.
+    last_rate_micros: i64,
+}
+impl Pricing {
+    fn load(c: &Connection, time: &str) -> Result<Self, AppError> {
+        let p = policy(c)?;
+        let now = parse_time(time)?.timestamp();
+        let cached = c
+            .query_row(
+                "SELECT rate_micros,source_timestamp FROM market_fx_rate_cache WHERE id=1",
+                [],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
+            )
+            .optional()
+            .storage()?;
+        let rate = cached
+            .filter(|&(rate_micros, source)| {
+                crate::market_fx::MarketFxSnapshot {
+                    rate_micros,
+                    source_timestamp: Some(source),
+                    fetched_at: None,
+                }
+                .is_fresh_at(now)
+            })
+            .map(|(rate, _)| rate);
+        Ok(Self {
+            min_bps: p.min_multiplier_bps,
+            max_bps: p.max_multiplier_bps.max(p.min_multiplier_bps),
+            rate_micros: rate,
+            last_rate_micros: cached.map_or(
+                crate::market_common::DEFAULT_USD_CNY_RATE_MICROS,
+                |(rate, _)| rate,
+            ),
+        })
+    }
+    fn effective(&self, bps: i64) -> i64 {
+        bps.clamp(self.min_bps, self.max_bps)
+    }
+    /// The rate a currency is priced at: 1.0 for USD, the live rate for CNY.
+    fn rate(&self, currency: &str) -> Option<i64> {
+        match currency {
+            "USD" => Some(1_000_000),
+            "CNY" => self.rate_micros,
+            _ => None,
+        }
+    }
+    /// Unit price in the currency's minor unit, rounded half up, at least 1.
+    fn unit(&self, face_minor: i64, currency: &str, bps: i64) -> Option<i64> {
+        priced(face_minor, self.rate(currency)?, self.effective(bps))
+    }
+    /// The unit price kept on the listing row as a record: it uses the last
+    /// rate even when stale, so a CNY listing always has one.
+    fn stored(&self, face_minor: i64, currency: &str, bps: i64) -> i64 {
+        let rate = match currency {
+            "CNY" => self.last_rate_micros,
+            _ => 1_000_000,
+        };
+        priced(face_minor, rate, self.effective(bps)).unwrap_or(1)
+    }
+}
+fn priced(face_minor: i64, rate_micros: i64, bps: i64) -> Option<i64> {
+    let product = i128::from(face_minor) * i128::from(rate_micros) * i128::from(bps);
+    let scale = 10_000_000_000_i128;
+    i64::try_from((product + scale / 2) / scale)
+        .ok()
+        .map(|p| p.max(1))
 }
 fn verified(c: &Connection, user: &str) -> Result<(), AppError> {
     let ok:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM users WHERE id=?1 AND status='active' AND email_verified_at IS NOT NULL)",params![user],|r|r.get(0)).storage()?;

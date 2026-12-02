@@ -93,7 +93,7 @@ function MyCards({
   const t = useVText();
   const inventory = useVoucherView<{ items: VoucherInventoryRow[] }>(
     "inventory",
-    work.revision,
+    work,
   );
   const faces = (inventory.data?.items ?? []).filter(
     (row) => row.held > 0 || row.frozen > 0,
@@ -109,7 +109,7 @@ function MyCards({
     <section
       ref={ref}
       aria-labelledby="voucher-mine-cards"
-      className="grid scroll-mt-4 gap-2 border-t border-slate-200 pt-5"
+      className="grid scroll-mt-4 gap-2 pt-5"
     >
       <h3 id="voucher-mine-cards" className={heading}>
         {t("My cards", "我的卡密")}
@@ -278,7 +278,7 @@ function CardDetails({
     status = useStatus();
   const [search, setSearch] = React.useState(orderFilter);
   React.useEffect(() => setSearch(orderFilter), [orderFilter]);
-  const cards = useVoucherList<Card>("cards", work.revision, search.trim());
+  const cards = useVoucherList<Card>("cards", work, search.trim());
   return (
     <div className="mt-1 grid gap-2">
       <label className="flex h-9 w-full min-w-0 items-center gap-1.5 rounded-md border border-input bg-white px-2.5 text-sm shadow-sm hover:border-slate-400 focus-within:outline focus-within:outline-2 focus-within:outline-offset-[-2px] focus-within:outline-ring sm:w-72">
@@ -348,7 +348,7 @@ function RedeemForm({ work }: { work: Actions }) {
   return (
     <section
       aria-labelledby="voucher-redeem-heading"
-      className="grid gap-2 border-t border-slate-200 pt-5"
+      className="grid gap-2 pt-5"
     >
       <h3 id="voucher-redeem-heading" className={heading}>
         {t("Redeem a code", "兑换卡密")}

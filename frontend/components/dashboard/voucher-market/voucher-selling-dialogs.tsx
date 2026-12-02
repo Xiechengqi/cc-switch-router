@@ -6,15 +6,20 @@ import {
   downloadCodes,
   faceLabel,
   money,
+  multiplierText,
+  parseMultiplierBps,
+  rateText,
+  voucherDefaultMultiplierBps,
   voucherFaces,
+  voucherUnitPrice,
   type Listing,
   type Receipt,
   type VoucherAccess,
   type VoucherPayment,
   type VoucherPaymentProfile,
+  type VoucherPricing,
   voucherMaxBatch,
 } from "@/lib/market-vouchers";
-import { parseNonNegativeUsdMinor } from "@/lib/market-wallet-money";
 import { cn } from "@/lib/utils";
 import {
   action,
@@ -32,16 +37,23 @@ import {
  * signed command (issue may chain a listing) and shows its own failure; a
  * success closes it and toasts. */
 
-const MAX_PRICE_MINOR = 90_000_000_000_000;
 const label = "grid gap-1.5 text-sm font-medium text-slate-700";
 const hint = "text-xs font-normal text-slate-500";
+const amberNote =
+  "rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-800";
 
-/** Positive price in minor units, or null while the field is not one. */
-export function priceMinorOf(value: string) {
-  const minor = parseNonNegativeUsdMinor(value);
-  return minor !== null && minor > 0 && minor <= MAX_PRICE_MINOR ? minor : null;
+/** A multiplier field's value as the seller may submit it, or null. */
+function useMultiplier(pricing: VoucherPricing, initialBps: number) {
+  const [value, setValue] = React.useState((initialBps / 10_000).toFixed(2));
+  const parsed = parseMultiplierBps(value);
+  const bps =
+    parsed !== null &&
+    parsed >= pricing.minMultiplierBps &&
+    parsed <= pricing.maxMultiplierBps
+      ? parsed
+      : null;
+  return { value, setValue, bps };
 }
-const symbols: Record<string, string> = { USD: "$", CNY: "¥" };
 
 /** The shell every selling dialog shares (the shop's buy dialog, one for one). */
 function SellingDialog({
@@ -148,50 +160,108 @@ function Summary({
   );
 }
 
-function PriceField({
+/**
+ * The seller's multiplier on the face value. The price follows the live
+ * USD/CNY rate, so the field shows what one card costs at today's rate.
+ */
+function MultiplierField({
   currency,
+  face,
+  pricing,
   value,
   onChange,
-  face,
+  bps,
   autoFocus,
 }: {
   currency: string;
+  face: number;
+  pricing: VoucherPricing;
   value: string;
   onChange: (value: string) => void;
-  face: number;
+  /** The parsed, in-range multiplier; null while the field is not one. */
+  bps: number | null;
   autoFocus?: boolean;
 }) {
   const t = useVText();
+  const id = React.useId();
+  const unit =
+    bps !== null ? voucherUnitPrice(face, currency, bps, pricing) : null;
+  const range = `${multiplierText(pricing.minMultiplierBps)}–${multiplierText(pricing.maxMultiplierBps)}`;
+  const rate = pricing.usdCnyRateMicros;
   return (
-    <label className={label}>
-      {t(
-        `Price per ${faceLabel(face)} card`,
-        `每张 ${faceLabel(face)} 卡密的售价`,
-      )}
-      <span className="relative flex w-40 items-center">
-        <span
-          aria-hidden
-          className="pointer-events-none absolute left-2.5 text-sm text-slate-400"
-        >
-          {symbols[currency] ?? currency}
-        </span>
-        <input
-          required
-          autoFocus={autoFocus}
-          inputMode="decimal"
-          placeholder="0.00"
-          className={cn(field, "pl-6 tabular-nums")}
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-        />
-      </span>
-      <span className={hint}>
+    <div className="grid gap-1.5">
+      <label htmlFor={id} className="text-sm font-medium text-slate-700">
         {t(
-          `Buyers pay you in ${currency}, off the platform.`,
-          `买家线下以${currency === "CNY" ? "人民币" : "美元"}向你付款。`,
+          `Price multiplier for ${faceLabel(face)} cards`,
+          `${faceLabel(face)} 卡密的售价倍率`,
         )}
+      </label>
+      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+        <span className="relative flex w-28 items-center">
+          <input
+            id={id}
+            required
+            autoFocus={autoFocus}
+            inputMode="decimal"
+            autoComplete="off"
+            placeholder="1.00"
+            aria-invalid={bps === null}
+            aria-describedby={`${id}-hint`}
+            className={cn(
+              field,
+              "pr-7 tabular-nums aria-invalid:border-rose-400",
+            )}
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+          />
+          <span
+            aria-hidden
+            className="pointer-events-none absolute right-2.5 text-sm text-slate-400"
+          >
+            ×
+          </span>
+        </span>
+        <span
+          className="min-w-0 text-sm tabular-nums text-slate-600"
+          aria-live="polite"
+        >
+          {unit !== null ? (
+            <>
+              ={" "}
+              <strong className="font-semibold text-slate-900">
+                {money(unit, currency)}
+              </strong>
+              {t(" per card now", " / 张（当前）")}
+            </>
+          ) : bps !== null ? (
+            t("Priced once the rate updates", "汇率恢复后显示售价")
+          ) : null}
+        </span>
+        {bps !== voucherDefaultMultiplierBps ? (
+          <button
+            type="button"
+            className="h-9 rounded-md px-1 text-xs font-medium text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            onClick={() => onChange("1.00")}
+          >
+            {t("Back to face value", "恢复原价")}
+          </button>
+        ) : null}
+      </div>
+      <span
+        id={`${id}-hint`}
+        className={cn(hint, bps === null && value.trim() && "text-rose-700")}
+      >
+        {currency === "CNY"
+          ? t(
+              `Face value at the live rate${rate !== null ? ` (${rateText(rate)})` : ""} times the multiplier, ${range}. Buyers pay you in CNY, off the platform.`,
+              `售价 = 面额按实时汇率${rate !== null ? `（${rateText(rate)}）` : ""}折成人民币 × 倍率，可设 ${range}。买家线下以人民币向你付款。`,
+            )
+          : t(
+              `Face value times the multiplier, ${range}. Buyers pay you in USD, off the platform.`,
+              `售价 = 面额 × 倍率，可设 ${range}。买家线下以美元向你付款。`,
+            )}
       </span>
-    </label>
+    </div>
   );
 }
 
@@ -239,7 +309,7 @@ export function IssueDialog({
   );
   const [quantity, setQuantity] = React.useState(initialQuantity);
   const [listAfter, setListAfter] = React.useState(true);
-  const [price, setPrice] = React.useState("");
+  const multiplier = useMultiplier(access.pricing, voucherDefaultMultiplierBps);
   /** Cards already issued here whose listing step failed: retry only that. */
   const [issued, setIssued] = React.useState(0);
   const max = capacity.max(face);
@@ -249,10 +319,9 @@ export function IssueDialog({
   // Listing needs the market open and, for a new face, a payment setup.
   const canList = access.outflowsOpen && (!!listing || !!profile);
   const selling = listAfter && canList;
-  const priceMinor = priceMinorOf(price);
   const valid =
     (issued ? selling : max >= 1) &&
-    (!selling || !!listing || priceMinor !== null);
+    (!selling || !!listing || multiplier.bps !== null);
   const both = t(
     `Issued and listed ${faceLabel(face)} × ${n}`,
     `已制卡并挂售 ${faceLabel(face)} × ${n} 张`,
@@ -271,8 +340,7 @@ export function IssueDialog({
             action: "publish",
             faceMinor: face,
             quantity: n,
-            priceMinor: priceMinor!,
-            currency: profile!.currency,
+            multiplierBps: multiplier.bps!,
           },
       onDone,
       { success: issued ? undefined : both },
@@ -423,16 +491,18 @@ export function IssueDialog({
         ) : selling && listing ? (
           <p className="text-xs text-slate-500">
             {t(
-              `The new cards join your ${faceLabel(face)} listing at ${money(listing.priceMinor, listing.currency)} each.`,
-              `新卡补进现有 ${faceLabel(face)} 挂售，每张 ${money(listing.priceMinor, listing.currency)}。`,
+              `The new cards join your ${faceLabel(face)} listing at ${multiplierText(listing.effectiveBps)}${listing.priceMinor !== null ? ` (${money(listing.priceMinor, listing.currency)} each now)` : ""}.`,
+              `新卡补进现有 ${faceLabel(face)} 挂售，按 ${multiplierText(listing.effectiveBps)} 出售${listing.priceMinor !== null ? `（当前每张 ${money(listing.priceMinor, listing.currency)}）` : ""}。`,
             )}
           </p>
         ) : selling && profile ? (
-          <PriceField
+          <MultiplierField
             currency={profile.currency}
             face={face}
-            value={price}
-            onChange={setPrice}
+            pricing={access.pricing}
+            value={multiplier.value}
+            onChange={multiplier.setValue}
+            bps={multiplier.bps}
           />
         ) : null}
       </div>
@@ -564,8 +634,8 @@ export function PaymentDialog({
           className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-800"
         >
           {t(
-            `Switching currency delists your ${listings.length} listing(s): their cards go back to unused and need a new price.`,
-            `切换币种会下架现有 ${listings.length} 个挂售，卡密回到未使用，需要重新定价。`,
+            `Your ${listings.length} listing(s) stay on sale and are repriced in ${currency} at the live rate, keeping their multipliers.`,
+            `现有 ${listings.length} 个挂售不会下架，倍率不变，售价按实时汇率改以${currency === "CNY" ? "人民币" : "美元"}计。`,
           )}
         </p>
       ) : null}
@@ -653,6 +723,7 @@ export function ListDialog({
   unused,
   listing,
   profile,
+  pricing,
   onCancel,
   onDone,
 }: {
@@ -660,6 +731,7 @@ export function ListDialog({
   face: number;
   unused: number;
   listing: Listing | undefined;
+  pricing: VoucherPricing;
   /** Required when `listing` is missing: a new listing takes its terms. */
   profile: VoucherPaymentProfile | null;
   onCancel: () => void;
@@ -670,10 +742,13 @@ export function ListDialog({
   const [quantity, setN] = React.useState(max);
   // The count may drop while the dialog is open (another device sold some).
   const n = Math.min(quantity, Math.max(1, max));
-  const [price, setPrice] = React.useState("");
-  const priceMinor = priceMinorOf(price);
+  const multiplier = useMultiplier(pricing, voucherDefaultMultiplierBps);
   const currency = listing?.currency ?? profile?.currency ?? "USD";
-  const each = listing ? listing.priceMinor : priceMinor;
+  const each = listing
+    ? listing.priceMinor
+    : multiplier.bps !== null
+      ? voucherUnitPrice(face, currency, multiplier.bps, pricing)
+      : null;
   return (
     <SellingDialog
       title={
@@ -686,7 +761,9 @@ export function ListDialog({
       }
       work={work}
       onCancel={onCancel}
-      canSubmit={max >= 1 && (!!listing || (!!profile && priceMinor !== null))}
+      canSubmit={
+        max >= 1 && (!!listing || (!!profile && multiplier.bps !== null))
+      }
       onSubmit={() =>
         void work.run(
           listing
@@ -700,8 +777,7 @@ export function ListDialog({
                 action: "publish",
                 faceMinor: face,
                 quantity: n,
-                priceMinor: priceMinor!,
-                currency: profile!.currency,
+                multiplierBps: multiplier.bps!,
               },
           onDone,
         )
@@ -730,22 +806,24 @@ export function ListDialog({
         </span>
       </div>
       {listing ? null : (
-        <PriceField
+        <MultiplierField
           autoFocus
           currency={currency}
           face={face}
-          value={price}
-          onChange={setPrice}
+          pricing={pricing}
+          value={multiplier.value}
+          onChange={multiplier.setValue}
+          bps={multiplier.bps}
         />
       )}
       <Summary
         rows={[
           [
-            t("Price per card", "每张售价"),
+            t("Price per card now", "当前每张售价"),
             each !== null ? money(each, currency) : "—",
           ],
           [
-            t("Buyers pay you in total", "全部售出可收"),
+            t("At today's price, in total", "按当前价全部售出可收"),
             each !== null ? money(each * n, currency) : "—",
             true,
           ],
@@ -820,55 +898,74 @@ export function QuantityDialog({
   );
 }
 
+/** A new multiplier for a listing; the price keeps following the rate. */
 export function PriceDialog({
   work,
   listing,
+  pricing,
   onCancel,
   onDone,
 }: {
   work: Actions;
   listing: Listing;
+  pricing: VoucherPricing;
   onCancel: () => void;
   onDone: () => void;
 }) {
   const t = useVText();
-  const [price, setPrice] = React.useState(
-    (listing.priceMinor / 100).toFixed(2),
-  );
-  const priceMinor = priceMinorOf(price);
+  const multiplier = useMultiplier(pricing, listing.effectiveBps);
+  const now =
+    listing.priceMinor !== null
+      ? t(
+          ` (${money(listing.priceMinor, listing.currency)} each now)`,
+          `（当前每张 ${money(listing.priceMinor, listing.currency)}）`,
+        )
+      : "";
   return (
     <SellingDialog
       title={t(
         `Price of ${faceLabel(listing.faceMinor)} cards`,
-        `修改 ${faceLabel(listing.faceMinor)} 售价`,
+        `修改 ${faceLabel(listing.faceMinor)} 售价倍率`,
       )}
       work={work}
       onCancel={onCancel}
-      canSubmit={priceMinor !== null && priceMinor !== listing.priceMinor}
+      canSubmit={
+        multiplier.bps !== null && multiplier.bps !== listing.multiplierBps
+      }
       onSubmit={() =>
         void work.run(
           {
             action: "reprice",
             listingId: listing.id,
             version: listing.version,
-            priceMinor: priceMinor!,
+            multiplierBps: multiplier.bps!,
           },
           onDone,
         )
       }
-      submit={t("Save price", "保存售价")}
+      submit={t("Save multiplier", "保存倍率")}
     >
-      <PriceField
+      {listing.effectiveBps !== listing.multiplierBps ? (
+        <p role="status" className={amberNote}>
+          {t(
+            `The allowed range changed: this listing was set to ${multiplierText(listing.multiplierBps)} and now sells at ${multiplierText(listing.effectiveBps)}.`,
+            `倍率范围已调整：该挂售原设 ${multiplierText(listing.multiplierBps)}，目前按 ${multiplierText(listing.effectiveBps)} 出售。`,
+          )}
+        </p>
+      ) : null}
+      <MultiplierField
         autoFocus
         currency={listing.currency}
         face={listing.faceMinor}
-        value={price}
-        onChange={setPrice}
+        pricing={pricing}
+        value={multiplier.value}
+        onChange={multiplier.setValue}
+        bps={multiplier.bps}
       />
       <p className="text-xs text-slate-500">
         {t(
-          `Was ${money(listing.priceMinor, listing.currency)}. Orders already placed keep their price.`,
-          `原价 ${money(listing.priceMinor, listing.currency)}；已下单的订单按原价成交。`,
+          `Now ${multiplierText(listing.effectiveBps)}${now}. Orders already placed keep their price.`,
+          `现为 ${multiplierText(listing.effectiveBps)}${now}；已下单的订单按下单时的价格成交。`,
         )}
       </p>
     </SellingDialog>

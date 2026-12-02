@@ -3,6 +3,8 @@ import * as React from "react";
 import { ApiError } from "@/lib/api";
 import {
   money,
+  multiplierText,
+  rateText,
   voucherNow,
   voucherRead,
   type Order,
@@ -64,7 +66,7 @@ export function VoucherOrders({
     [id, setId] = React.useState(initialId);
   const list = useVoucherList<Order>(
     casesOnly ? "cases" : "orders",
-    work.revision,
+    work,
     search,
     admin,
     "",
@@ -223,7 +225,7 @@ export function VoucherOrders({
         {hidden ? null : (
           <section
             aria-labelledby="voucher-orders-all"
-            className="grid gap-2 border-t border-slate-200 pt-5"
+            className="grid gap-2 pt-5"
           >
             {toolbar}
             {rest.length ? (
@@ -252,7 +254,7 @@ export function VoucherOrders({
         attention.length ? (
           <section
             aria-labelledby="voucher-orders-rest"
-            className="grid gap-2 border-t border-slate-200 pt-5"
+            className="grid gap-2 pt-5"
           >
             <h3 id="voucher-orders-rest" className={heading}>
               {t("Other orders", "其他订单")}
@@ -423,6 +425,19 @@ function OrderView({
           <dd className="font-semibold tabular-nums text-slate-900">
             {money(order.priceMinor * order.quantity, order.currency)}
           </dd>
+          {order.multiplierBps !== null ? (
+            <dd className="text-xs tabular-nums text-slate-500">
+              {order.currency === "CNY" && order.fxRateMicros !== null
+                ? t(
+                    `USD/CNY ${rateText(order.fxRateMicros)} × ${multiplierText(order.multiplierBps)}`,
+                    `汇率 ${rateText(order.fxRateMicros)} × 倍率 ${multiplierText(order.multiplierBps)}`,
+                  )
+                : t(
+                    `Face value × ${multiplierText(order.multiplierBps)}`,
+                    `面额 × 倍率 ${multiplierText(order.multiplierBps)}`,
+                  )}
+            </dd>
+          ) : null}
         </div>
       </dl>
       <p className="break-all text-xs text-slate-500">

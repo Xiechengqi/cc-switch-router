@@ -209,21 +209,19 @@ async fn user_write(
             Action::Publish {
                 face_minor,
                 quantity,
-                price_minor,
-                currency,
+                multiplier_bps,
             } => orders::publish(
                 c,
                 &a,
                 &pick_held(c, &a.user_id, *face_minor, *quantity)?,
-                *price_minor,
-                currency,
+                *multiplier_bps,
                 t,
             ),
             Action::Reprice {
                 listing_id,
                 version,
-                price_minor,
-            } => orders::reprice(c, &a, listing_id, *version, *price_minor, t),
+                multiplier_bps,
+            } => orders::reprice(c, &a, listing_id, *version, *multiplier_bps, t),
             Action::Delist {
                 listing_id,
                 version,
@@ -252,7 +250,8 @@ async fn user_write(
                 listing_id,
                 version,
                 quantity,
-            } => orders::buy(c, &a, listing_id, *version, *quantity, &ip, t),
+                price_minor,
+            } => orders::buy(c, &a, listing_id, *version, *quantity, *price_minor, &ip, t),
             Action::Order {
                 order_id,
                 version,
@@ -292,17 +291,25 @@ async fn admin_write(
         match &input {
             AdminAction::Policy {
                 version, outstanding_minor, payment_minutes,
+                min_multiplier_bps, max_multiplier_bps,
             } => {
                 if !(100..=100_000_000).contains(outstanding_minor)
                     || !(5..=60).contains(payment_minutes)
                 {
                     return Err(invalid("Invalid voucher policy"));
                 }
+                multiplier(*min_multiplier_bps)?;
+                multiplier(*max_multiplier_bps)?;
+                if min_multiplier_bps > max_multiplier_bps {
+                    return Err(invalid("The lowest multiplier must not exceed the highest"));
+                }
+                // Listings outside a narrowed range sell at the nearest bound.
                 let count = conn.execute(
                     "UPDATE market_voucher_policy
-                     SET version=version+1, outstanding_minor=?2, payment_minutes=?3
+                     SET version=version+1, outstanding_minor=?2, payment_minutes=?3,
+                         min_multiplier_bps=?4, max_multiplier_bps=?5
                      WHERE id=1 AND version=?1",
-                    params![version, outstanding_minor, payment_minutes],
+                    params![version, outstanding_minor, payment_minutes, min_multiplier_bps, max_multiplier_bps],
                 ).storage()?;
                 changed(count, 1)?;
                 record(conn, "policy", "wallet", "policy", Some(&a), &json!(input).to_string(), time)?;

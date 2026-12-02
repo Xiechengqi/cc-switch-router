@@ -29,10 +29,13 @@ impl Payment {
         Ok(())
     }
 }
-fn price(minor: i64) -> Result<(), AppError> {
-    // Maximum keeps the aggregate (100 cards) exact in a browser number.
-    if !(1..=90_000_000_000_000).contains(&minor) {
-        return Err(invalid("Choose a positive price"));
+/// A multiplier the seller may set now: hundredths within the Owner's range.
+fn seller_multiplier(pricing: &Pricing, bps: i64) -> Result<(), AppError> {
+    multiplier(bps)?;
+    if pricing.effective(bps) != bps {
+        return Err(invalid(
+            "Choose a price multiplier within the allowed range",
+        ));
     }
     Ok(())
 }
@@ -70,9 +73,9 @@ pub(super) fn seller_payment(c: &Connection, user: &str) -> Result<Option<Paymen
     .storage()
 }
 /// Saves the payment setup and copies it onto every active listing, each a
-/// new version so buyers re-review. Prices are set in the setup's currency,
-/// so switching currency delists them (unreserved cards return to inventory).
-/// Existing orders keep the terms they were placed under.
+/// new version so buyers re-review. Prices follow the face value, so a new
+/// currency simply reprices the listings in it. Existing orders keep the
+/// terms they were placed under.
 pub(super) fn save_payment(
     c: &Connection,
     a: &AuthSession,
@@ -104,60 +107,37 @@ pub(super) fn save_payment(
     };
     changed(saved, 1)?;
     let listings = c
-        .prepare("SELECT id FROM market_voucher_listings WHERE seller=?1 AND active=1")
+        .prepare("SELECT id,face_minor,multiplier_bps FROM market_voucher_listings WHERE seller=?1 AND active=1")
         .storage()?
-        .query_map(params![user], |r| r.get::<_, String>(0))
+        .query_map(params![user], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))
+        })
         .storage()?
         .collect::<crate::db::Result<Vec<_>>>()
         .storage()?;
-    let delist = current.is_some_and(|old| old != payment.currency);
-    for listing in &listings {
-        if delist {
-            c.execute(
-                "UPDATE market_voucher_listings SET active=0,version=version+1 WHERE id=?1",
-                params![listing],
-            )
-            .storage()?;
-            c.execute("UPDATE market_voucher_cards SET state='held',listing_id=NULL,version=version+1 WHERE listing_id=?1 AND state='listed'",params![listing]).storage()?;
-            record(c, "listing", listing, "delist", Some(a), "currency", time)?;
-        } else {
-            c.execute("UPDATE market_voucher_listings SET method=?2,instructions=?3,qr=?4,version=version+1 WHERE id=?1",params![listing,method,instructions,payment.qr]).storage()?;
-            record(c, "listing", listing, "edit", Some(a), "payment", time)?;
-        }
+    let pricing = Pricing::load(c, time)?;
+    for (listing, face, bps) in &listings {
+        let stored = pricing.stored(*face, &payment.currency, *bps);
+        c.execute("UPDATE market_voucher_listings SET currency=?2,price_minor=?3,method=?4,instructions=?5,qr=?6,version=version+1 WHERE id=?1",params![listing,payment.currency,stored,method,instructions,payment.qr]).storage()?;
+        record(c, "listing", listing, "edit", Some(a), "payment", time)?;
     }
-    let delisted = if delist { listings.len() } else { 0 };
-    // The note keeps the count so a replayed receipt can still report it.
-    record(
-        c,
-        "payment",
-        user,
-        "save",
-        Some(a),
-        &delisted.to_string(),
-        time,
-    )?;
-    Ok(json!({"id": user, "delisted": delisted}))
+    // Receipts keep `delisted` (always 0 now) for clients that still read it.
+    record(c, "payment", user, "save", Some(a), "0", time)?;
+    Ok(json!({"id": user, "delisted": 0}))
 }
 pub(super) fn publish(
     c: &Connection,
     a: &AuthSession,
     ids: &[String],
-    price_minor: i64,
-    currency: &str,
+    multiplier_bps: i64,
     time: &str,
 ) -> Result<Value, AppError> {
     selection(ids)?;
-    price(price_minor)?;
+    let pricing = Pricing::load(c, time)?;
+    seller_multiplier(&pricing, multiplier_bps)?;
     seller_open(c, &a.user_id, time)?;
     let payment = seller_payment(c, &a.user_id)?
         .ok_or_else(|| conflict("Set up how buyers pay you before listing"))?;
-    // The price was typed against the currency the seller saw; another device
-    // may have switched it since.
-    if payment.currency != currency {
-        return Err(conflict(
-            "Your payment currency changed; refresh and review the price",
-        ));
-    }
     let face: i64 = c
         .query_row(
             "SELECT face_minor FROM market_voucher_cards WHERE id=?1 AND holder=?2",
@@ -180,26 +160,38 @@ pub(super) fn publish(
         ));
     }
     let listing = id();
-    c.execute("INSERT INTO market_voucher_listings(id,seller,face_minor,currency,price_minor,method,instructions,qr,active,version,created_at)
-        VALUES(?1,?2,?3,?4,?5,?6,?7,?8,1,1,?9)",params![listing,a.user_id,face,payment.currency,price_minor,payment.method,payment.instructions,payment.qr,time]).storage()?;
+    let stored = pricing.stored(face, &payment.currency, multiplier_bps);
+    c.execute("INSERT INTO market_voucher_listings(id,seller,face_minor,currency,price_minor,multiplier_bps,method,instructions,qr,active,version,created_at)
+        VALUES(?1,?2,?3,?4,?5,?10,?6,?7,?8,1,1,?9)",params![listing,a.user_id,face,payment.currency,stored,payment.method,payment.instructions,payment.qr,time,multiplier_bps]).storage()?;
     for card in ids {
         changed(c.execute("UPDATE market_voucher_cards SET state='listed',listing_id=?3,version=version+1 WHERE id=?1 AND holder=?2 AND state='held' AND face_minor=?4 AND frozen=0",params![card,a.user_id,listing,face]).storage()?,1)?;
     }
     record(c, "listing", &listing, "publish", Some(a), "", time)?;
     Ok(json!({"id":listing}))
 }
-/// A new price is new terms: the version moves so buyers re-review.
+/// A new multiplier is new terms: the version moves so buyers re-review.
 pub(super) fn reprice(
     c: &Connection,
     a: &AuthSession,
     listing: &str,
     version: i64,
-    price_minor: i64,
+    multiplier_bps: i64,
     time: &str,
 ) -> Result<Value, AppError> {
-    price(price_minor)?;
+    let pricing = Pricing::load(c, time)?;
+    seller_multiplier(&pricing, multiplier_bps)?;
     seller_open(c, &a.user_id, time)?;
-    changed(c.execute("UPDATE market_voucher_listings SET price_minor=?4,version=version+1 WHERE id=?1 AND seller=?2 AND version=?3 AND active=1",params![listing,a.user_id,version,price_minor]).storage()?,1)?;
+    let (face, currency): (i64, String) = c
+        .query_row(
+            "SELECT face_minor,currency FROM market_voucher_listings WHERE id=?1 AND seller=?2 AND version=?3 AND active=1",
+            params![listing, a.user_id, version],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .storage()?
+        .ok_or_else(|| conflict("Inventory or terms changed; refresh and review"))?;
+    let stored = pricing.stored(face, &currency, multiplier_bps);
+    changed(c.execute("UPDATE market_voucher_listings SET multiplier_bps=?4,price_minor=?5,version=version+1 WHERE id=?1 AND seller=?2 AND version=?3 AND active=1",params![listing,a.user_id,version,multiplier_bps,stored]).storage()?,1)?;
     record(c, "listing", listing, "edit", Some(a), "price", time)?;
     Ok(json!({"id":listing}))
 }
@@ -380,16 +372,29 @@ pub(super) fn buy(
     listing: &str,
     version: i64,
     quantity: i64,
+    price_minor: i64,
     ip: &str,
     time: &str,
 ) -> Result<Value, AppError> {
     if !(1..=MAX_BATCH as i64).contains(&quantity) {
         return Err(invalid("Invalid order quantity"));
     }
-    let (seller,face):(String,i64)=c.query_row("SELECT seller,face_minor FROM market_voucher_listings WHERE id=?1 AND version=?2 AND active=1",params![listing,version],|r|Ok((r.get(0)?,r.get(1)?))).optional().storage()?.ok_or_else(||conflict("Listing terms changed"))?;
+    let (seller,face,currency,bps):(String,i64,String,i64)=c.query_row("SELECT seller,face_minor,currency,multiplier_bps FROM market_voucher_listings WHERE id=?1 AND version=?2 AND active=1",params![listing,version],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional().storage()?.ok_or_else(||conflict("Listing terms changed"))?;
     if seller == a.user_id {
         return Err(invalid("Choose another seller's listing"));
     }
+    // The order locks the price computed now; it must be the one the buyer saw.
+    let pricing = Pricing::load(c, time)?;
+    let unit = pricing
+        .unit(face, &currency, bps)
+        .ok_or_else(|| conflict("The exchange rate is unavailable; try again later"))?;
+    if unit != price_minor {
+        return Err(conflict(
+            "The price moved with the exchange rate; review the new price",
+        ));
+    }
+    let effective = pricing.effective(bps);
+    let rate = pricing.rate(&currency);
     let policy = seller_open(c, &seller, time)?;
     safe(c, &a.user_id)?;
     let minor = face * quantity;
@@ -402,8 +407,8 @@ pub(super) fn buy(
     }
     trust::record_attempt_tx(c, &a.user_id, ip, time)?;
     let oid = id();
-    c.execute("INSERT INTO market_voucher_orders(id,listing_id,listing_version,seller,buyer,face_minor,quantity,price_minor,currency,method,instructions,qr,state,created_at,deadline,created_ip)
-       SELECT ?1,id,version,seller,?2,face_minor,?3,price_minor,currency,method,instructions,qr,'awaiting_payment',?4,?5,?7 FROM market_voucher_listings WHERE id=?6",params![oid,a.user_id,quantity,time,after(time,policy.payment_minutes)?,listing,ip]).storage()?;
+    c.execute("INSERT INTO market_voucher_orders(id,listing_id,listing_version,seller,buyer,face_minor,quantity,price_minor,currency,method,instructions,qr,state,created_at,deadline,created_ip,multiplier_bps,fx_rate_micros)
+       SELECT ?1,id,version,seller,?2,face_minor,?3,?8,currency,method,instructions,qr,'awaiting_payment',?4,?5,?7,?9,?10 FROM market_voucher_listings WHERE id=?6",params![oid,a.user_id,quantity,time,after(time,policy.payment_minutes)?,listing,ip,unit,effective,rate]).storage()?;
     changed(c.execute("INSERT INTO market_voucher_order_items(order_id,card_id) SELECT ?1,id FROM market_voucher_cards WHERE listing_id=?2 AND state='listed' AND frozen=0 ORDER BY id LIMIT ?3",params![oid,listing,quantity]).storage()?,quantity as usize)?;
     changed(c.execute("UPDATE market_voucher_cards SET state='locked',order_id=?1,version=version+1 WHERE id IN(SELECT card_id FROM market_voucher_order_items WHERE order_id=?1) AND state='listed' AND frozen=0",params![oid]).storage()?,quantity as usize)?;
     updated(c, &oid, "ordered", Some(a), "", time)
