@@ -46,17 +46,24 @@ pub(super) fn saved_receipt(
     key: &str,
 ) -> Result<Option<(String, Value)>, AppError> {
     conn.query_row(
-        "SELECT r.fingerprint, r.object_id, v.face_minor
+        "SELECT r.fingerprint, r.object_id, COALESCE(v.face_minor, CAST(b.note AS INTEGER)), CAST(p.note AS INTEGER)
          FROM market_voucher_receipts r
          LEFT JOIN market_voucher_events e ON e.proof_id=r.proof_id
             AND e.object_kind='card' AND e.object_id=r.object_id AND e.action='redeem' AND e.actor=r.actor
          LEFT JOIN market_voucher_cards v ON v.id=e.object_id AND v.redeemed_by=r.actor
+         LEFT JOIN market_voucher_events b ON b.proof_id=r.proof_id
+            AND b.object_kind='redemption' AND b.object_id=r.object_id AND b.action='redeem' AND b.actor=r.actor
+         LEFT JOIN market_voucher_events p ON p.proof_id=r.proof_id
+            AND p.object_kind='payment' AND p.object_id=r.object_id AND p.action='save' AND p.actor=r.actor
          WHERE r.actor=?1 AND r.request_key=?2",
         params![actor, key],
         |row| {
             let mut receipt = json!({"id": row.get::<_, String>(1)?, "replayed": true});
             if let Some(credited) = row.get::<_, Option<i64>>(2)? {
                 receipt["creditedMinor"] = json!(credited);
+            }
+            if let Some(delisted) = row.get::<_, Option<i64>>(3)? {
+                receipt["delisted"] = json!(delisted);
             }
             Ok((row.get(0)?, receipt))
         },
@@ -194,9 +201,23 @@ pub(super) fn get(
         }
         "exports" => Ok(page(json_rows(
             c,
-            "SELECT json_object('id',id,'state',state,'quantity',quantity,'totalMinor',total_minor,'expiresAt',expires_at) FROM market_voucher_exports WHERE holder=?1 AND id<?2 ORDER BY id DESC LIMIT 51",
+            "SELECT json_object('id',id,'state',state,'quantity',quantity,'totalMinor',total_minor,'expiresAt',expires_at,'createdAt',created_at,'activatedAt',activated_at,
+                'faces',(SELECT json_group_array(json_object('faceMinor',f.face_minor,'quantity',f.n)) FROM (SELECT v.face_minor,COUNT(*) AS n FROM market_voucher_export_items i JOIN market_voucher_cards v ON v.id=i.card_id WHERE i.export_id=x.id GROUP BY v.face_minor ORDER BY v.face_minor) f)) FROM market_voucher_exports x WHERE holder=?1 AND id<?2 ORDER BY id DESC LIMIT 51",
             params![user, before],
         )?)),
+        // Per face: what the caller holds, in each state, for the seller ledger.
+        "inventory" => Ok(json!({"items": json_rows(
+            c,
+            "SELECT json_object('faceMinor',face_minor,'held',SUM(state='held' AND frozen=0),'listed',SUM(state='listed' AND frozen=0),
+                'locked',SUM(state='locked'),'draft',SUM(state='draft'),'frozen',SUM(frozen=1 AND state IN('held','listed')))
+             FROM market_voucher_cards WHERE holder=?1 GROUP BY face_minor ORDER BY face_minor",
+            params![user],
+        )?})),
+        "paymentProfile" => Ok(json!({"payment": json_rows(
+            c,
+            "SELECT json_object('currency',currency,'method',method,'instructions',instructions,'qr',qr,'version',version,'updatedAt',updated_at) FROM market_voucher_seller_payment WHERE seller=?1",
+            params![user],
+        )?.into_iter().next()})),
         "listings" | "myListings" => {
             let own = q.view == "myListings";
             let open = market_open(c)?;

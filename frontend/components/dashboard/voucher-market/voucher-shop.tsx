@@ -8,8 +8,10 @@ import { Button, Modal } from "@heroui/react";
 import { Ticket } from "lucide-react";
 import { ROUTER_OPEN_LOGIN_EVENT } from "@/components/dashboard/client-market/host-utils";
 import {
+  faceLabel,
   money,
   voucherFaces,
+  voucherMaxBatch,
   voucherPublicListings,
   type Listing,
   type PublicVoucherMarket,
@@ -19,7 +21,8 @@ import {
   chip,
   emptyState,
   errorLine,
-  field,
+  QuantityStepper,
+  useClaimedError,
   useVText,
   type Actions,
 } from "./voucher-controls";
@@ -161,7 +164,7 @@ export function VoucherShop({
                 if (showMine) mine?.onChange(false);
               }}
             >
-              {value ? `$${value / 100}` : t("All", "全部")}
+              {value ? faceLabel(value) : t("All", "全部")}
             </button>
           ))}
         </div>
@@ -209,8 +212,8 @@ export function VoucherShop({
           <p>
             {face
               ? t(
-                  `No $${face / 100} cards for sale right now.`,
-                  `暂无 $${face / 100} 面额的在售卡密。`,
+                  `No ${faceLabel(face)} cards for sale right now.`,
+                  `暂无 ${faceLabel(face)} 面额的在售卡密。`,
                 )
               : t("No cards for sale right now.", "暂无在售卡密。")}
           </p>
@@ -242,7 +245,7 @@ export function VoucherShop({
                     {t("Balance per card", "每张到账余额")}
                   </p>
                   <p className="text-2xl font-semibold tabular-nums tracking-tight text-slate-900">
-                    ${listing.faceMinor / 100}
+                    {faceLabel(listing.faceMinor)}
                   </p>
                 </div>
                 <span className="flex shrink-0 items-center gap-1">
@@ -313,7 +316,9 @@ export function VoucherShop({
                   onPress={() => buy(listing)}
                 >
                   <Ticket className="size-4" aria-hidden />
-                  {authed ? t("Buy", "购买") : t("Sign in to buy", "登录后购买")}
+                  {authed
+                    ? t("Buy", "购买")
+                    : t("Sign in to buy", "登录后购买")}
                 </Button>
               )}
             </li>
@@ -366,9 +371,11 @@ function VoucherBuyDialog({
   onOrdered: (orderId: string) => void;
 }) {
   const t = useVText();
-  const [qty, setQty] = React.useState("1");
-  const n = Number(qty);
-  const valid = Number.isInteger(n) && n >= 1 && n <= listing.stock;
+  // A failed buy shows here, not again on the page behind.
+  useClaimedError(work);
+  const max = Math.min(voucherMaxBatch, listing.stock);
+  const [n, setN] = React.useState(1);
+  const valid = n >= 1 && n <= max;
   const close = () => {
     if (!work.busy) onClose();
   };
@@ -396,28 +403,34 @@ function VoucherBuyDialog({
             <Modal.CloseTrigger isDisabled={work.busy} />
             <Modal.Header>
               <Modal.Heading>
-                {t("Buy", "购买")} ${listing.faceMinor / 100}{" "}
-                {t("cards", "卡密")}
+                {t(
+                  `Buy ${faceLabel(listing.faceMinor)} cards`,
+                  `购买 ${faceLabel(listing.faceMinor)} 卡密`,
+                )}
               </Modal.Heading>
             </Modal.Header>
             <Modal.Body className="grid min-h-0 content-start gap-4 overflow-y-auto">
-              <label className="grid gap-1.5 text-sm font-medium text-slate-700">
-                {t("Number of cards", "购买张数")}
-                <input
-                  className={cn(field, "w-32")}
-                  type="number"
-                  inputMode="numeric"
-                  min={1}
-                  max={listing.stock}
-                  required
-                  autoFocus
-                  value={qty}
-                  onChange={(e) => setQty(e.target.value)}
-                />
-                <span className="text-xs font-normal text-slate-500">
-                  {t(`Up to ${listing.stock}`, `最多 ${listing.stock} 张`)}
+              <div className="grid gap-1.5">
+                <span className="text-sm font-medium text-slate-700">
+                  {t("Number of cards", "购买张数")}
                 </span>
-              </label>
+                <QuantityStepper
+                  value={n}
+                  max={max}
+                  total={listing.stock}
+                  onChange={setN}
+                  label={t("Number of cards", "购买张数")}
+                  disabled={work.busy}
+                />
+                {listing.stock > voucherMaxBatch ? (
+                  <span className="text-xs text-slate-500">
+                    {t(
+                      `${voucherMaxBatch} per order`,
+                      `每单最多 ${voucherMaxBatch} 张`,
+                    )}
+                  </span>
+                ) : null}
+              </div>
               <dl className="grid gap-2 rounded-lg border border-slate-300 bg-slate-50 p-3 text-sm">
                 <div className="flex items-baseline justify-between gap-3">
                   <dt className="text-slate-600">

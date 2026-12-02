@@ -63,17 +63,28 @@ fn issue(c: &Connection, a: &AuthSession, face: i64) -> String {
     )
     .unwrap()
 }
-fn terms(price: i64) -> Terms {
-    Terms {
-        currency: "USD".into(),
-        price_minor: price,
+fn payment(currency: &str) -> Payment {
+    Payment {
+        currency: currency.into(),
         method: "Bank".into(),
         instructions: "Reference account A".into(),
         qr: None,
     }
 }
+fn payment_version(c: &Connection, a: &AuthSession) -> i64 {
+    c.query_row(
+        "SELECT COALESCE(MAX(version),0) FROM market_voucher_seller_payment WHERE seller=?1",
+        params![a.user_id],
+        |r| r.get(0),
+    )
+    .unwrap()
+}
+/// Lists one card at $1.00, creating the seller's USD payment setup first.
 fn listing(c: &Connection, a: &AuthSession, card: &str) -> String {
-    orders::publish(c, a, &[card.into()], &terms(100), AT).unwrap()["id"]
+    if payment_version(c, a) == 0 {
+        orders::save_payment(c, a, 0, &payment("USD"), AT).unwrap();
+    }
+    orders::publish(c, a, &[card.into()], 100, "USD", AT).unwrap()["id"]
         .as_str()
         .unwrap()
         .into()
@@ -162,7 +173,7 @@ fn discounted_sale_reserves_across_midnight_and_credits_only_on_redemption() {
             .to_string()
             .contains("Reference account A")
     );
-    orders::edit(&c, &seller, &item, 1, Some(&terms(500)), AT).unwrap();
+    orders::reprice(&c, &seller, &item, 1, 500, AT).unwrap();
     let detail = view(&c, &buyer, "order", &oid, AT).unwrap();
     assert_eq!(detail["priceMinor"], 100);
     assert_eq!(detail["faceMinor"], 1000);
@@ -216,7 +227,8 @@ fn recovering_an_export_receipt_never_repeats_a_secret() {
     let (c, seller, buyer) = fixture(100);
     let card = issue(&c, &seller, 100);
     let command = Action::PrepareExport {
-        card_ids: vec![card.clone()],
+        face_minor: 100,
+        quantity: 1,
     };
     let key = "saved-file-intent";
     let prepare = || {
@@ -250,12 +262,15 @@ fn recovering_an_export_receipt_never_repeats_a_secret() {
         .is_err()
     );
     assert!(cards::redeem(&c, &buyer, cards::Credential::Bearer(code), AT).is_err());
+    // With a payment setup, so only the exported card can refuse the listing.
+    orders::save_payment(&c, &seller, 0, &payment("USD"), AT).unwrap();
     assert!(
         transaction(&c, |tx| orders::publish(
             tx,
             &seller,
             std::slice::from_ref(&card),
-            &terms(100),
+            100,
+            "USD",
             AT
         ))
         .is_err()
@@ -349,7 +364,7 @@ fn expired_drafts_and_unpaid_orders_release_stock_without_reviving_old_claims() 
     let item = listing(&c, &seller, &card);
     let oid = buy(&c, &buyer, &item);
     assert!(view(&c, &buyer, "order", &oid, later).unwrap()["instructions"].is_null());
-    orders::edit(&c, &seller, &item, 1, None, AT).unwrap();
+    orders::delist(&c, &seller, &item, 1, AT).unwrap();
     orders::expire_orders(&c, later).unwrap();
     orders::act(
         &c,
@@ -607,4 +622,127 @@ fn restock_and_withdraw_move_stock_but_keep_the_terms_buyers_reviewed() {
         .unwrap();
     assert_eq!(mine(&c)["stock"], json!(3));
     assert_eq!(mine(&c)["hiddenReason"], json!("closed"));
+}
+
+#[test]
+fn one_payment_setup_feeds_every_listing_and_a_currency_switch_delists() {
+    let (c, seller, buyer) = fixture(1_200);
+    let small = issue(&c, &seller, 100);
+    assert!(
+        orders::publish(&c, &seller, std::slice::from_ref(&small), 100, "USD", AT).is_err(),
+        "listing needs a payment setup"
+    );
+    assert!(orders::save_payment(&c, &seller, 1, &payment("USD"), AT).is_err());
+    orders::save_payment(&c, &seller, 0, &payment("USD"), AT).unwrap();
+    assert!(
+        orders::save_payment(&c, &seller, 0, &payment("USD"), AT).is_err(),
+        "a stale version is refused"
+    );
+    let small_listing = listing(&c, &seller, &small);
+    let large = issue(&c, &seller, 1000);
+    let large_listing = listing(&c, &seller, &large);
+    let again = issue(&c, &seller, 100);
+    assert!(
+        orders::publish(&c, &seller, std::slice::from_ref(&again), 300, "USD", AT).is_err(),
+        "one listing per face value"
+    );
+    let order = buy(&c, &buyer, &small_listing);
+
+    // Same currency: the new account reaches every listing as a new version.
+    let mut updated = payment("USD");
+    updated.instructions = "Reference account B".into();
+    orders::save_payment(&c, &seller, 1, &updated, AT).unwrap();
+    let terms = view(&c, &seller, "listing", &large_listing, AT).unwrap();
+    assert_eq!(terms["instructions"], json!("Reference account B"));
+    assert_eq!(terms["version"], json!(2));
+    let profile = view(&c, &seller, "paymentProfile", "", AT).unwrap();
+    assert_eq!(profile["payment"]["version"], json!(2));
+    // The open order keeps the account it was placed under.
+    orders::act(&c, &buyer, &order, 1, orders::Operation::Paid, None, AT).unwrap();
+    let detail = view(&c, &buyer, "order", &order, AT).unwrap();
+    assert_eq!(detail["instructions"], json!("Reference account A"));
+
+    // Prices were set in dollars, so switching to CNY delists them.
+    let saved = orders::save_payment(&c, &seller, 2, &payment("CNY"), AT).unwrap();
+    assert_eq!(saved["delisted"], json!(2));
+    let mine = view(&c, &seller, "myListings", "", AT).unwrap();
+    assert!(mine["items"].as_array().unwrap().is_empty());
+    let inventory = view(&c, &seller, "inventory", "", AT).unwrap();
+    let faces = inventory["items"].as_array().unwrap();
+    assert_eq!(faces[0]["faceMinor"], json!(100));
+    assert_eq!(
+        (faces[0]["held"].clone(), faces[0]["locked"].clone()),
+        (json!(1), json!(1))
+    );
+    assert_eq!(faces[1]["held"], json!(1));
+    // A fresh listing for the face is allowed again, priced in yuan.
+    assert!(
+        orders::publish(&c, &seller, std::slice::from_ref(&again), 720, "USD", AT).is_err(),
+        "a price entered in the old currency is refused"
+    );
+    let relisted =
+        orders::publish(&c, &seller, std::slice::from_ref(&again), 720, "CNY", AT).unwrap();
+    let terms = view(&c, &seller, "listing", relisted["id"].as_str().unwrap(), AT).unwrap();
+    assert_eq!(
+        (terms["currency"].clone(), terms["priceMinor"].clone()),
+        (json!("CNY"), json!(720))
+    );
+}
+
+#[test]
+fn commands_pick_unused_cards_by_face_and_redeem_them_together() {
+    let (c, seller, _) = fixture(1_300);
+    let cards: Vec<String> = (0..3).map(|_| issue(&c, &seller, 100)).collect();
+    issue(&c, &seller, 1000);
+    c.execute(
+        "UPDATE market_voucher_cards SET frozen=1 WHERE id=?1",
+        params![cards[0]],
+    )
+    .unwrap();
+    assert!(
+        pick_held(&c, &seller.user_id, 100, 3).is_err(),
+        "frozen cards are skipped"
+    );
+    assert!(pick_held(&c, &seller.user_id, 200, 1).is_err());
+    let picked = pick_held(&c, &seller.user_id, 100, 2).unwrap();
+    assert_eq!(picked, cards[1..].to_vec());
+    let before = balance(&c, &seller);
+    let redeemed = transaction(&c, |tx| cards::redeem_held(tx, &seller, &picked, AT)).unwrap();
+    assert_eq!(redeemed["creditedMinor"], json!(200));
+    assert_eq!(
+        balance(&c, &seller) - before,
+        units_from_minor(200).unwrap()
+    );
+    let inventory = view(&c, &seller, "inventory", "", AT).unwrap();
+    assert_eq!(inventory["items"][0]["held"], json!(0));
+    assert_eq!(inventory["items"][0]["frozen"], json!(1));
+    assert_eq!(inventory["items"][1]["held"], json!(1));
+    assert_eq!(audit::audit_tx(&c, AT).unwrap(), 0);
+
+    // A replayed batch still reports what it credited.
+    let replay = || {
+        transaction(&c, |tx| {
+            http::apply_once(
+                tx,
+                &seller,
+                "redeem-batch",
+                "user",
+                &Action::RedeemHeld {
+                    face_minor: 1000,
+                    quantity: 1,
+                },
+                AT,
+                |tx, time| {
+                    let ids = pick_held(tx, &seller.user_id, 1000, 1)?;
+                    cards::redeem_held(tx, &seller, &ids, time)
+                },
+            )
+        })
+    };
+    assert_eq!(replay().unwrap()["creditedMinor"], json!(1000));
+    let again = replay().unwrap();
+    assert_eq!(
+        (again["creditedMinor"].clone(), again["replayed"].clone()),
+        (json!(1000), json!(true))
+    );
 }

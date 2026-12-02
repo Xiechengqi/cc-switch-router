@@ -38,6 +38,7 @@ export function VoucherOrders({
   onSelect,
   onInventory,
   onOtherRole,
+  children,
 }: {
   work: Actions;
   admin?: boolean;
@@ -51,6 +52,11 @@ export function VoucherOrders({
   onInventory?: (orderId: string) => void;
   /** An opened order (say, from a link) belongs to the caller's other side. */
   onOtherRole?: (role: "buyer" | "seller", id: string) => void;
+  /**
+   * Rendered between the orders that need the caller and the rest, which
+   * then become a later section (Selling: the inventory sits there).
+   */
+  children?: React.ReactNode;
 }) {
   const t = useVText(),
     status = useStatus();
@@ -101,7 +107,8 @@ export function VoucherOrders({
       }}
     />
   ) : null;
-  if (hideEmpty && empty && !search) return opened;
+  const hidden = hideEmpty && empty && !search;
+  if (hidden && !children) return opened;
   const row = (o: Order) => (
     <li key={o.id}>
       <button
@@ -141,62 +148,106 @@ export function VoucherOrders({
   );
   const listClass =
     "divide-y divide-slate-200 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm";
+  const toolbar = (
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
+      <h2 id="voucher-orders-all" className={heading}>
+        {title}
+        <Count value={list.next ? 0 : list.items.length} />
+      </h2>
+      <label className="ml-auto flex h-9 w-56 min-w-0 shrink grow items-center gap-1.5 rounded-md border border-input bg-white px-2.5 text-sm shadow-sm hover:border-slate-400 focus-within:outline focus-within:outline-2 focus-within:outline-offset-[-2px] focus-within:outline-ring sm:grow-0">
+        <Search className="size-3.5 shrink-0 text-slate-400" aria-hidden />
+        <span className="sr-only">
+          {t("Find order or card number", "查找订单或卡号")}
+        </span>
+        <input
+          className="min-w-0 flex-1 bg-transparent text-xs outline-none focus-visible:outline-none"
+          value={search}
+          maxLength={100}
+          placeholder={t("Order or card number", "订单号或卡号")}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+        {search ? (
+          <button
+            type="button"
+            aria-label={t("Clear search", "清除搜索")}
+            className="grid size-6 shrink-0 place-items-center rounded text-slate-400 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            onClick={() => setSearch("")}
+          >
+            <X className="size-3.5" aria-hidden />
+          </button>
+        ) : null}
+      </label>
+    </div>
+  );
+  const attentionLane = attention.length ? (
+    <section aria-labelledby="voucher-orders-attention" className="grid gap-2">
+      <h3
+        id="voucher-orders-attention"
+        className={cn(heading, "text-amber-700")}
+      >
+        {role === "buyer"
+          ? t("Waiting for your payment", "待你付款")
+          : role === "seller"
+            ? t("Check the payment", "待你确认收款")
+            : t("Needs you", "待你处理")}
+        <Count
+          value={list.next ? 0 : attention.length}
+          className="text-amber-600"
+        />
+      </h3>
+      <ul className={cn(listClass, "border-amber-200")}>
+        {attention.map(row)}
+      </ul>
+    </section>
+  ) : null;
+  const emptyNote = empty && (
+    <div className={emptyState}>
+      <p>
+        {search
+          ? t("No matching orders.", "没有符合条件的订单。")
+          : role === "buyer"
+            ? t(
+                "No orders yet. Pick a card above to buy.",
+                "还没有买入订单。在「全部」里挑一张卡密下单即可。",
+              )
+            : t("No orders yet.", "还没有订单。")}
+      </p>
+    </div>
+  );
+  if (children !== undefined)
+    return (
+      <div className="grid min-w-0 gap-5">
+        {opened}
+        {attentionLane}
+        {children}
+        {hidden ? null : (
+          <section
+            aria-labelledby="voucher-orders-all"
+            className="grid gap-2 border-t border-slate-200 pt-5"
+          >
+            {toolbar}
+            {rest.length ? (
+              <ul className={listClass}>{rest.map(row)}</ul>
+            ) : null}
+            {emptyNote}
+            {!rest.length && attention.length && !list.loading ? (
+              <p className="text-sm text-slate-500">
+                {t(
+                  "Every order is waiting on you above.",
+                  "所有订单都在上方待处理。",
+                )}
+              </p>
+            ) : null}
+            <PageEnd list={list} />
+          </section>
+        )}
+      </div>
+    );
   return (
     <div className="grid min-w-0 gap-4">
       {opened}
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <h2 className={heading}>
-          {title}
-          <Count value={list.next ? 0 : list.items.length} />
-        </h2>
-        <label className="ml-auto flex h-9 w-56 min-w-0 shrink grow items-center gap-1.5 rounded-md border border-input bg-white px-2.5 text-sm shadow-sm hover:border-slate-400 focus-within:outline focus-within:outline-2 focus-within:outline-offset-[-2px] focus-within:outline-ring sm:grow-0">
-          <Search className="size-3.5 shrink-0 text-slate-400" aria-hidden />
-          <span className="sr-only">
-            {t("Find order or card number", "查找订单或卡号")}
-          </span>
-          <input
-            className="min-w-0 flex-1 bg-transparent text-xs outline-none focus-visible:outline-none"
-            value={search}
-            maxLength={100}
-            placeholder={t("Order or card number", "订单号或卡号")}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-          {search ? (
-            <button
-              type="button"
-              aria-label={t("Clear search", "清除搜索")}
-              className="grid size-6 shrink-0 place-items-center rounded text-slate-400 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-              onClick={() => setSearch("")}
-            >
-              <X className="size-3.5" aria-hidden />
-            </button>
-          ) : null}
-        </label>
-      </div>
-      {attention.length ? (
-        <section
-          aria-labelledby="voucher-orders-attention"
-          className="grid gap-2"
-        >
-          <h3
-            id="voucher-orders-attention"
-            className={cn(heading, "text-amber-700")}
-          >
-            {role === "buyer"
-              ? t("Waiting for your payment", "待你付款")
-              : role === "seller"
-                ? t("Check the payment", "待你确认收款")
-                : t("Needs you", "待你处理")}
-            <Count
-              value={list.next ? 0 : attention.length}
-              className="text-amber-600"
-            />
-          </h3>
-          <ul className={cn(listClass, "border-amber-200")}>
-            {attention.map(row)}
-          </ul>
-        </section>
-      ) : null}
+      {toolbar}
+      {attentionLane}
       {rest.length ? (
         attention.length ? (
           <section
@@ -213,20 +264,7 @@ export function VoucherOrders({
           <ul className={listClass}>{rest.map(row)}</ul>
         )
       ) : null}
-      {empty && (
-        <div className={emptyState}>
-          <p>
-            {search
-              ? t("No matching orders.", "没有符合条件的订单。")
-              : role === "buyer"
-                ? t(
-                    "No orders yet. Pick a card above to buy.",
-                    "还没有买入订单。在「全部」里挑一张卡密下单即可。",
-                  )
-                : t("No orders yet.", "还没有订单。")}
-          </p>
-        </div>
-      )}
+      {emptyNote}
       <PageEnd list={list} />
     </div>
   );

@@ -323,3 +323,29 @@ pub(super) fn redeem(
     record(c, "card", &card, "redeem", Some(a), "", time)?;
     Ok(json!({"id":card, "creditedMinor":face}))
 }
+/// Redeems several unused cards at once; the receipt is one redemption
+/// record whose note carries the credited total for replays.
+pub(super) fn redeem_held(
+    c: &Connection,
+    a: &AuthSession,
+    ids: &[String],
+    time: &str,
+) -> Result<Value, AppError> {
+    selection(ids)?;
+    let mut credited = 0i64;
+    for card in ids {
+        let value = redeem(c, a, Credential::Held(card), time)?;
+        credited += value["creditedMinor"].as_i64().ok_or_else(missing)?;
+    }
+    let redemption = id();
+    record(
+        c,
+        "redemption",
+        &redemption,
+        "redeem",
+        Some(a),
+        &credited.to_string(),
+        time,
+    )?;
+    Ok(json!({"id":redemption, "creditedMinor":credited, "quantity":ids.len()}))
+}

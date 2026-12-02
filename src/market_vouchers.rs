@@ -96,11 +96,40 @@ struct SignedCommand<T> {
     actor: String,
     command: T,
 }
+/// Unused cards of one face value are interchangeable, so commands name a
+/// face and a count; the oldest unfrozen held cards are taken.
+fn pick_held(
+    c: &Connection,
+    user: &str,
+    face: i64,
+    quantity: i64,
+) -> Result<Vec<String>, AppError> {
+    if !FACES.contains(&face) || !(1..=MAX_BATCH as i64).contains(&quantity) {
+        return Err(invalid("Select between 1 and 100 cards of one face value"));
+    }
+    let ids = c
+        .prepare(
+            "SELECT id FROM market_voucher_cards
+             WHERE holder=?1 AND state='held' AND face_minor=?2 AND frozen=0 ORDER BY id LIMIT ?3",
+        )
+        .storage()?
+        .query_map(params![user, face, quantity], |r| r.get::<_, String>(0))
+        .storage()?
+        .collect::<crate::db::Result<Vec<_>>>()
+        .storage()?;
+    if ids.len() as i64 != quantity {
+        return Err(conflict(
+            "Not enough unused cards of this face value; refresh and review",
+        ));
+    }
+    Ok(ids)
+}
+/// How buyers pay a seller: one setup per seller, copied onto each of their
+/// listings so orders can snapshot it.
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Terms {
+struct Payment {
     currency: String,
-    price_minor: i64,
     method: String,
     instructions: String,
     qr: Option<String>,
@@ -124,8 +153,14 @@ enum Action {
     RedeemCode {
         code: String,
     },
+    /// Redeems unused cards of one face value back into the wallet.
+    RedeemHeld {
+        face_minor: i64,
+        quantity: i64,
+    },
     PrepareExport {
-        card_ids: Vec<String>,
+        face_minor: i64,
+        quantity: i64,
     },
     ActivateExport {
         export_id: String,
@@ -134,14 +169,25 @@ enum Action {
     CancelExport {
         export_id: String,
     },
-    Publish {
-        card_ids: Vec<String>,
-        terms: Terms,
+    /// Creates or replaces the seller's payment setup (version 0 creates it)
+    /// and copies it onto their active listings.
+    SavePayment {
+        version: i64,
+        payment: Payment,
     },
-    EditListing {
+    /// Lists unused cards of one face value at a price, paid through the
+    /// seller's payment setup. A seller has at most one listing per face.
+    Publish {
+        face_minor: i64,
+        quantity: i64,
+        price_minor: i64,
+        /// The payment setup's currency the price was entered in.
+        currency: String,
+    },
+    Reprice {
         listing_id: String,
         version: i64,
-        terms: Terms,
+        price_minor: i64,
     },
     Delist {
         listing_id: String,
@@ -151,7 +197,7 @@ enum Action {
     Restock {
         listing_id: String,
         version: i64,
-        card_ids: Vec<String>,
+        quantity: i64,
     },
     /// Returns some unreserved cards from a listing to the seller's inventory.
     Withdraw {

@@ -1,10 +1,13 @@
 "use client";
 import * as React from "react";
+import { Check, Copy, Minus, Plus } from "lucide-react";
+import { toast } from "@heroui/react";
 import { notifyMarketBalanceChanged } from "@/lib/market-balance-events";
 import { ApiError } from "@/lib/api";
 import { walletErrorText } from "@/lib/wallet-errors";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import {
+  faceLabel,
   money,
   voucherRead,
   voucherWrite,
@@ -81,7 +84,80 @@ const errorZh: Record<string, string> = {
     "订单已有新记录，请刷新后重新核对证据。",
   "Draft expired or its activation token is unavailable":
     "草稿已到期或启用凭据失效，请核对导出批次。",
+  "Set up how buyers pay you before listing": "请先完成收款设置，再挂售。",
+  "This face value is already listed; add cards to that listing":
+    "该面额已在挂售，请向现有挂售补货。",
+  "Not enough unused cards of this face value; refresh and review":
+    "该面额的未使用卡密不足，请刷新后核对。",
+  "Choose USD or CNY": "请选择美元或人民币。",
+  "Choose a positive price": "请输入大于 0 的售价。",
+  "Your payment currency changed; refresh and review the price":
+    "收款币种已变更，请刷新后核对售价。",
 };
+const orderDone: Record<string, [string, string]> = {
+  paid: ["Payment declared", "已声明付款"],
+  cancel: ["Order cancelled", "订单已取消"],
+  deliver: ["Cards delivered", "卡密已交付"],
+  dispute: ["Dispute opened", "已发起争议"],
+  note: ["Evidence added", "已补充说明"],
+  late: ["Late payment reported", "已报告迟到付款"],
+};
+/** What a successful command tells the user; "" for commands whose result shows on screen. */
+function successText(
+  command: VoucherCommand,
+  receipt: Receipt,
+  t: (en: string, zh: string) => string,
+) {
+  if (receipt.creditedMinor !== undefined)
+    return t(
+      `Redeemed ${money(receipt.creditedMinor)} to your wallet`,
+      `已将 ${money(receipt.creditedMinor)} 兑入平台余额`,
+    );
+  switch (command.action) {
+    case "issue":
+      return t(
+        `Issued ${faceLabel(command.faceMinor)} × ${command.quantity}`,
+        `已制卡 ${faceLabel(command.faceMinor)} × ${command.quantity} 张`,
+      );
+    case "prepareExport":
+    case "buy":
+      return "";
+    case "activateExport":
+      return t("Codes activated", "卡密已启用");
+    case "cancelExport":
+      return t("Export draft voided", "已作废导出草稿");
+    case "savePayment":
+      return receipt.delisted
+        ? t(
+            `Payment setup saved; ${receipt.delisted} listing(s) in the old currency were delisted`,
+            `收款设置已保存，${receipt.delisted} 个旧币种挂售已下架`,
+          )
+        : t("Payment setup saved", "收款设置已保存");
+    case "publish":
+      return t(
+        `Listed ${faceLabel(command.faceMinor)} × ${command.quantity}`,
+        `已挂售 ${faceLabel(command.faceMinor)} × ${command.quantity} 张`,
+      );
+    case "reprice":
+      return t("Price updated", "售价已更新");
+    case "delist":
+      return t("Delisted", "已下架");
+    case "restock":
+      return t(
+        `Listed ${command.quantity} more`,
+        `已追加挂售 ${command.quantity} 张`,
+      );
+    case "withdraw":
+      return t(
+        `Took ${command.quantity} back to unused`,
+        `已撤回 ${command.quantity} 张到未使用`,
+      );
+    case "order":
+      return t(...orderDone[command.operation]);
+    default:
+      return t("Saved", "已保存");
+  }
+}
 const buyingErrors: Record<string, [string, string]> = {
   VOUCHER_ORDER_LIMIT: [
     "The face value or quantity exceeds your available purchase limit.",
@@ -102,7 +178,8 @@ export function useVoucherActions(actor: string, admin = false) {
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState("");
   const [revision, setRevision] = React.useState(0);
-  const [notice, setNotice] = React.useState("");
+  /** Open dialogs showing `error` themselves; the page line stays quiet. */
+  const [claims, setClaims] = React.useState(0);
   const t = useVText();
   const { locale, t: translate } = useLocaleText();
   React.useEffect(() => {
@@ -111,15 +188,17 @@ export function useVoucherActions(actor: string, admin = false) {
       alive.current = false;
     };
   }, []);
+  /** Resolves to the receipt, or undefined when the command failed (the error shows inline).
+   * `options.success` replaces the toast text; "" sends none. */
   const run = async (
     command: VoucherCommand,
     done?: (receipt: Receipt) => void,
-  ) => {
+    options?: { success?: string },
+  ): Promise<Receipt | undefined> => {
     if (lock.current) return;
     lock.current = true;
     setBusy(true);
     setError("");
-    setNotice("");
     try {
       const receipt = await voucherWrite(actor, command, admin);
       // Issuing, buying and redeeming move the wallet; refresh the navbar balance.
@@ -127,15 +206,10 @@ export function useVoucherActions(actor: string, admin = false) {
       if (alive.current) {
         done?.(receipt);
         setRevision((r) => r + 1);
-        setNotice(
-          receipt.creditedMinor !== undefined
-            ? t(
-                `Redeemed ${money(receipt.creditedMinor)} to your wallet.`,
-                `已将 ${money(receipt.creditedMinor)} 兑入你的平台余额。`,
-              )
-            : t("Saved", "已完成"),
-        );
+        const text = options?.success ?? successText(command, receipt, t);
+        if (text) toast.success(text);
       }
+      return receipt;
     } catch (e) {
       if (alive.current) {
         const message = e instanceof Error ? e.message : String(e);
@@ -159,34 +233,128 @@ export function useVoucherActions(actor: string, admin = false) {
       if (alive.current) setBusy(false);
     }
   };
+  /** Takes over showing the error until the returned cleanup, which clears it. */
+  const claim = React.useCallback(() => {
+    setClaims((c) => c + 1);
+    return () => {
+      setClaims((c) => c - 1);
+      setError("");
+    };
+  }, []);
   return {
     busy,
     error,
-    notice,
     revision,
+    claimed: claims > 0,
+    claim,
     run,
     refresh: () => setRevision((r) => r + 1),
     setError,
   };
 }
 export type Actions = ReturnType<typeof useVoucherActions>;
+/** A dialog that shows `work.error` itself calls this so it is not repeated on the page. */
+export function useClaimedError(work: Pick<Actions, "claim">) {
+  const { claim } = work;
+  React.useEffect(claim, [claim]);
+}
+/** The last failure, inline; successes are toasts. Quiet while a dialog shows it. */
 export function Feedback({ work }: { work: Actions }) {
+  return work.error && !work.claimed ? (
+    <p role="alert" className={cn(errorLine, "break-words")}>
+      {work.error}
+    </p>
+  ) : null;
+}
+/** A whole-number field with − / + buttons, clamped to 1…max. */
+export function QuantityStepper({
+  value,
+  max,
+  total = max,
+  onChange,
+  label,
+  disabled: off,
+}: {
+  value: number;
+  max: number;
+  /** All there are, when more than one batch (`max`) can take. */
+  total?: number;
+  onChange: (value: number) => void;
+  label: string;
+  disabled?: boolean;
+}) {
+  const t = useVText();
+  const top = Math.max(1, max);
+  const disabled = off || max < 1;
+  const set = (n: number) =>
+    onChange(Math.min(top, Math.max(1, Math.floor(n) || 1)));
+  // The field may be empty or out of range while typing; it settles on blur.
+  const [draft, setDraft] = React.useState(String(value));
+  React.useEffect(() => setDraft(String(value)), [value]);
+  const button =
+    "inline-flex h-9 w-9 shrink-0 items-center justify-center text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40";
   return (
-    <>
-      {work.error && (
-        <p role="alert" className={cn(errorLine, "break-words")}>
-          {work.error}
-        </p>
-      )}
-      {work.notice && !work.error && (
-        <p
-          role="status"
-          className="border-l-2 border-emerald-400 bg-emerald-50 px-3 py-2 text-sm text-emerald-800"
+    <div className="flex flex-wrap items-center gap-2">
+      <div className="inline-flex h-9 items-stretch overflow-hidden rounded-md border border-input bg-white shadow-sm">
+        <button
+          type="button"
+          className={cn(button, "border-r border-slate-200")}
+          aria-label={t("One fewer", "减一张")}
+          disabled={disabled || value <= 1}
+          onClick={() => set(value - 1)}
         >
-          {work.notice}
-        </p>
-      )}
-    </>
+          <Minus className="h-3.5 w-3.5" />
+        </button>
+        <input
+          type="number"
+          inputMode="numeric"
+          min={1}
+          max={top}
+          step={1}
+          aria-label={label}
+          disabled={disabled}
+          className="w-16 min-w-0 bg-transparent text-center text-sm tabular-nums text-foreground outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+          value={draft}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            const n = Number(e.target.value);
+            if (e.target.value && Number.isInteger(n) && n >= 1) {
+              onChange(Math.min(top, n));
+              // Typing past the limit shows the limit, even when the value
+              // was already there and the prop does not change.
+              if (n > top) setDraft(String(top));
+            }
+          }}
+          onBlur={() => {
+            const n = Math.min(
+              top,
+              Math.max(1, Math.floor(Number(draft)) || 1),
+            );
+            onChange(n);
+            setDraft(String(n));
+          }}
+        />
+        <button
+          type="button"
+          className={cn(button, "border-l border-slate-200")}
+          aria-label={t("One more", "加一张")}
+          disabled={disabled || value >= top}
+          onClick={() => set(value + 1)}
+        >
+          <Plus className="h-3.5 w-3.5" />
+        </button>
+      </div>
+      <button
+        type="button"
+        className={chip(value === top)}
+        disabled={disabled}
+        onClick={() => set(top)}
+      >
+        {total > top
+          ? t(`Max ${top}`, `最多 ${top}`)
+          : t(`All ${top}`, `全部 ${top}`)}
+      </button>
+    </div>
   );
 }
 export function useVoucherList<T>(
@@ -203,6 +371,8 @@ export function useVoucherList<T>(
   const [error, setError] = React.useState(""),
     [loading, setLoading] = React.useState(true);
   const generation = React.useRef(0);
+  /** The filters last loaded; a write alone refetches without blanking the list. */
+  const loaded = React.useRef<unknown>(null);
   const load = React.useCallback(
     async (before = "") => {
       const request = ++generation.current;
@@ -228,8 +398,11 @@ export function useVoucherList<T>(
     [view, admin, search, id, role],
   );
   React.useEffect(() => {
-    setItems([]);
-    setNext(null);
+    if (loaded.current !== load) {
+      loaded.current = load;
+      setItems([]);
+      setNext(null);
+    }
     void load();
     return () => {
       generation.current++;
@@ -281,7 +454,7 @@ export function PageEnd<T>({
   return null;
 }
 const statuses: Record<string, [string, string]> = {
-  held: ["In your inventory", "托管可用"],
+  held: ["Unused", "未使用"],
   listed: ["Listed", "已挂售"],
   locked: ["Reserved", "订单锁定"],
   draft: ["Awaiting export activation", "待启用导出"],
@@ -307,4 +480,72 @@ const statuses: Record<string, [string, string]> = {
 export function useStatus() {
   const t = useVText();
   return (value: string) => (statuses[value] ? t(...statuses[value]) : value);
+}
+
+/** One signed read (not a list), refetched after every write. */
+export function useVoucherView<T>(view: string, revision: number) {
+  const [data, setData] = React.useState<T | null>(null);
+  const [error, setError] = React.useState("");
+  const [loading, setLoading] = React.useState(true);
+  const [nonce, setNonce] = React.useState(0);
+  React.useEffect(() => {
+    let live = true;
+    setError("");
+    setLoading(true);
+    voucherRead<T>(view)
+      .then((value) => {
+        if (live) setData(value);
+      })
+      .catch((e) => {
+        if (live) setError(e instanceof Error ? e.message : String(e));
+      })
+      .finally(() => {
+        if (live) setLoading(false);
+      });
+    return () => {
+      live = false;
+    };
+  }, [view, revision, nonce]);
+  return { data, error, loading, retry: () => setNonce((n) => n + 1) };
+}
+
+/** The last 8 characters of a long id; a click copies all of it. */
+export function ShortId({
+  id,
+  label,
+}: {
+  id: string;
+  label: [string, string];
+}) {
+  const t = useVText();
+  const [copied, setCopied] = React.useState(false);
+  React.useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 2000);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+  const name = copied
+    ? t("Copied", "已复制")
+    : t(`Copy ${label[0]} ${id}`, `复制${label[1]} ${id}`);
+  return (
+    <button
+      type="button"
+      title={id}
+      aria-label={name}
+      className="inline-flex h-9 items-center gap-1 rounded-md px-1.5 font-mono text-xs text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      onClick={() =>
+        void navigator.clipboard.writeText(id).then(
+          () => setCopied(true),
+          () => setCopied(false),
+        )
+      }
+    >
+      {id.slice(-8)}
+      {copied ? (
+        <Check className="h-3 w-3 text-emerald-700" aria-hidden />
+      ) : (
+        <Copy className="h-3 w-3" aria-hidden />
+      )}
+    </button>
+  );
 }

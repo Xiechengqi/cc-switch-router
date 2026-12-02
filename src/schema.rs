@@ -511,6 +511,10 @@ const MIGRATIONS: &[(i64, &str)] = &[
         147,
         include_str!("../schema/0147_share_request_log_agent_key.sql"),
     ),
+    (
+        148,
+        include_str!("../schema/0148_voucher_seller_payment.sql"),
+    ),
 ];
 
 pub fn apply(conn: &Connection) -> Result<(), AppError> {
@@ -1066,6 +1070,86 @@ mod tests {
     }
 
     #[test]
+    fn migration_148_takes_each_sellers_payment_from_a_live_listing() {
+        let conn = memory_connection();
+        install_schema_through(&conn, 147);
+        let at = "2026-12-01T00:00:00Z";
+        for user in ["s1", "s2"] {
+            conn.execute(
+                "INSERT INTO users(id,email_normalized,created_at,last_login_at) VALUES(?1,?1,?2,?2)",
+                params![user, at],
+            )
+            .unwrap();
+        }
+        // s1: two live $1 listings (the older is a duplicate), a live $10
+        // listing, and a newer CNY listing already taken down. s2 has only a
+        // taken-down listing.
+        for (id, seller, face, currency, method, active) in [
+            ("L1", "s1", 100, "USD", "Old bank", 1),
+            ("L2", "s1", 1000, "USD", "Old bank", 1),
+            ("L3", "s1", 100, "USD", "Bank", 1),
+            ("L4", "s1", 1000, "CNY", "Alipay", 0),
+            ("L5", "s2", 100, "CNY", "WeChat", 0),
+        ] {
+            conn.execute(
+                "INSERT INTO market_voucher_listings(id,seller,face_minor,currency,price_minor,method,instructions,qr,active,version,created_at)
+                 VALUES(?1,?2,?3,?4,100,?5,'account',NULL,?6,1,?7)",
+                params![id, seller, face, currency, method, active, at],
+            )
+            .unwrap();
+        }
+        upgrade_schema_through(&conn, 148);
+        let setup = |seller: &str| {
+            conn.query_row(
+                "SELECT currency,method FROM market_voucher_seller_payment WHERE seller=?1",
+                params![seller],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+            )
+            .unwrap()
+        };
+        assert_eq!(setup("s1"), ("USD".into(), "Bank".into()));
+        assert_eq!(setup("s2"), ("CNY".into(), "WeChat".into()));
+        let listing = |id: &str| {
+            conn.query_row(
+                "SELECT active,method,version FROM market_voucher_listings WHERE id=?1",
+                params![id],
+                |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, i64>(2)?,
+                    ))
+                },
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            listing("L1"),
+            (0, "Old bank".into(), 2),
+            "older duplicate delisted"
+        );
+        assert_eq!(
+            listing("L2"),
+            (1, "Bank".into(), 2),
+            "live listing takes the setup"
+        );
+        assert_eq!(
+            listing("L3"),
+            (1, "Bank".into(), 1),
+            "the source listing is unchanged"
+        );
+        assert!(
+            conn.execute(
+                "INSERT INTO market_voucher_listings(id,seller,face_minor,currency,price_minor,method,instructions,qr,active,version,created_at)
+                 VALUES('L6','s1',100,'USD',100,'Bank','account',NULL,1,1,?1)",
+                params![at],
+            )
+            .is_err(),
+            "one live listing per seller and face"
+        );
+    }
+
+    #[test]
     fn migration_125_does_not_modify_rental_or_existing_monitor_identity() {
         let conn = memory_connection();
         install_schema_through(&conn, 124);
@@ -1177,11 +1261,12 @@ mod tests {
     // Migration 144 adds the Client restart/shutdown operation table.
     // Migration 145 rebuilds the subdomain takeover table and adds the
     // public host label history table.
-    const CURRENT_SCHEMA_TABLE_COUNT: i64 = 320;
+    // Migration 148 adds the voucher seller payment setup table.
+    const CURRENT_SCHEMA_TABLE_COUNT: i64 = 321;
     /// Voucher-owned trust tables migration 142 creates when it retires C2C.
     const C2C_RETIREMENT_TABLES: i64 = 3;
-    /// Tables later migrations add on top of the retirement (144 and 145).
-    const TABLES_ADDED_AFTER_C2C_RETIREMENT: i64 = 2;
+    /// Tables later migrations add on top of the retirement (144, 145 and 148).
+    const TABLES_ADDED_AFTER_C2C_RETIREMENT: i64 = 3;
 
     /// The C2C reservation evidence view still proves the order's hold.
     fn c2c_reservation_preserved(conn: &Connection, order_id: &str) -> bool {

@@ -322,10 +322,8 @@ function SignedInMarket({
         <RefreshButton busy={work.busy} onRefresh={work.refresh} />
       </div>
 
-      {/* A failed buy shows inside its dialog; the audit has its own feedback. */}
-      {view === "audit" || (view === "shop" && work.error) ? null : (
-        <Feedback work={work} />
-      )}
+      {/* Open dialogs show their own errors (useClaimedError); the audit has its own feedback. */}
+      {view === "audit" ? null : <Feedback work={work} />}
 
       {tab === "shop" ? (
         <VoucherShop
@@ -368,25 +366,26 @@ function SignedInMarket({
             onOtherRole={(role, id) => {
               if (role === "buyer") choose("mine", { order: id });
             }}
-          />
-          {access ? (
-            <VoucherInventory
-              access={access}
-              work={work}
-              orderFilter={view === "selling" ? linked.cardOrder : ""}
-            />
-          ) : accessError ? (
-            <p role="alert" className={errorLine}>
-              {accessError}
-            </p>
-          ) : (
-            <p
-              role="status"
-              className="py-6 text-center text-sm text-slate-500"
-            >
-              {t("Loading…", "加载中…")}
-            </p>
-          )}
+          >
+            {access ? (
+              <VoucherInventory
+                access={access}
+                work={work}
+                orderFilter={view === "selling" ? linked.cardOrder : ""}
+              />
+            ) : accessError ? (
+              <p role="alert" className={errorLine}>
+                {accessError}
+              </p>
+            ) : (
+              <p
+                role="status"
+                className="py-6 text-center text-sm text-slate-500"
+              >
+                {t("Loading…", "加载中…")}
+              </p>
+            )}
+          </VoucherOrders>
         </div>
       ) : null}
       {view === "audit" && canAudit ? (

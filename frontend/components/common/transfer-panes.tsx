@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
  * Two-pane transfer: a source pane and a destination pane, side by side once
  * the container is wide enough (stacked when narrow). Each row carries its own
  * arrow toward the other pane, so there is no separate selection step.
- * Used by the Model Hub route queue and the voucher selling flow; the layout
+ * Used by the Model Hub route queue; the layout
  * lives in globals.css (`.transfer-panes*`).
  */
 

@@ -191,26 +191,58 @@ async fn user_write(
                 cards::redeem(c, &a, cards::Credential::Held(card_id), t)
             }
             Action::RedeemCode { code } => cards::redeem(c, &a, cards::Credential::Bearer(code), t),
-            Action::PrepareExport { card_ids } => cards::prepare(c, &a, card_ids, t),
+            Action::RedeemHeld {
+                face_minor,
+                quantity,
+            } => cards::redeem_held(c, &a, &pick_held(c, &a.user_id, *face_minor, *quantity)?, t),
+            Action::PrepareExport {
+                face_minor,
+                quantity,
+            } => cards::prepare(c, &a, &pick_held(c, &a.user_id, *face_minor, *quantity)?, t),
             Action::ActivateExport { export_id, token } => {
                 cards::activate(c, &a, export_id, token, t)
             }
             Action::CancelExport { export_id } => cards::cancel(c, &a, export_id, t),
-            Action::Publish { card_ids, terms } => orders::publish(c, &a, card_ids, terms, t),
-            Action::EditListing {
+            Action::SavePayment { version, payment } => {
+                orders::save_payment(c, &a, *version, payment, t)
+            }
+            Action::Publish {
+                face_minor,
+                quantity,
+                price_minor,
+                currency,
+            } => orders::publish(
+                c,
+                &a,
+                &pick_held(c, &a.user_id, *face_minor, *quantity)?,
+                *price_minor,
+                currency,
+                t,
+            ),
+            Action::Reprice {
                 listing_id,
                 version,
-                terms,
-            } => orders::edit(c, &a, listing_id, *version, Some(terms), t),
+                price_minor,
+            } => orders::reprice(c, &a, listing_id, *version, *price_minor, t),
             Action::Delist {
                 listing_id,
                 version,
-            } => orders::edit(c, &a, listing_id, *version, None, t),
+            } => orders::delist(c, &a, listing_id, *version, t),
             Action::Restock {
                 listing_id,
                 version,
-                card_ids,
-            } => orders::restock(c, &a, listing_id, *version, card_ids, t),
+                quantity,
+            } => {
+                let face = orders::own_listing(c, &a, listing_id, *version)?;
+                orders::restock(
+                    c,
+                    &a,
+                    listing_id,
+                    *version,
+                    &pick_held(c, &a.user_id, face, *quantity)?,
+                    t,
+                )
+            }
             Action::Withdraw {
                 listing_id,
                 version,

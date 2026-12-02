@@ -5,6 +5,8 @@ import { ApiError, parseJson } from "@/lib/api";
 const USER = "/v1/market-wallet/vouchers";
 const ADMIN = "/v1/admin/market-finance/vouchers";
 export const voucherFaces = [100, 1000, 2000, 5000, 10000] as const;
+/** Cards one command may issue, list, move, redeem or buy (server MAX_BATCH). */
+export const voucherMaxBatch = 100;
 export type VoucherPolicy = {
   version: number;
   outstandingMinor: number;
@@ -29,18 +31,35 @@ export type Card = {
 };
 export type ExportBatch = {
   id: string;
-  state: string;
+  state: "draft" | "active" | "void";
   quantity: number;
   totalMinor: number;
   expiresAt: string;
+  createdAt: string;
+  activatedAt: string | null;
+  faces: { faceMinor: number; quantity: number }[];
 };
-export type Terms = {
-  priceMinor: number;
-  currency: string;
+/** How buyers pay a seller: one setup, copied onto every listing. */
+export type VoucherPayment = {
+  currency: "USD" | "CNY";
   method: string;
   instructions: string;
   qr: string | null;
 };
+export type VoucherPaymentProfile = VoucherPayment & {
+  version: number;
+  updatedAt: string;
+};
+/** What the caller holds of one face value, per state (`held` and `listed` exclude frozen cards). */
+export type VoucherInventoryRow = {
+  faceMinor: number;
+  held: number;
+  listed: number;
+  locked: number;
+  draft: number;
+  frozen: number;
+};
+export type Terms = VoucherPayment & { priceMinor: number };
 /** Why buyers cannot see a listing of yours; null when they can. */
 export type ListingHiddenReason = "empty" | "closed" | "unverified" | "suspended" | "overdue";
 export type Listing = Pick<Terms, "priceMinor" | "currency" | "method"> & {
@@ -89,6 +108,8 @@ export type Receipt = {
   id: string;
   replayed?: boolean;
   creditedMinor?: number;
+  /** `savePayment`: listings delisted because the currency changed. */
+  delisted?: number;
   codes?: { faceMinor: number; code: string }[];
   token?: string;
   expiresAt?: string;
@@ -103,14 +124,28 @@ export type Overview = {
 export type VoucherCommand =
   | { action: "issue"; faceMinor: number; quantity: number }
   | { action: "redeemCard"; cardId: string }
+  | { action: "redeemHeld"; faceMinor: number; quantity: number }
   | { action: "redeemCode"; code: string }
-  | { action: "prepareExport"; cardIds: string[] }
+  | { action: "prepareExport"; faceMinor: number; quantity: number }
   | { action: "activateExport"; exportId: string; token: string }
   | { action: "cancelExport"; exportId: string }
-  | { action: "publish"; cardIds: string[]; terms: Terms }
-  | { action: "editListing"; listingId: string; version: number; terms: Terms }
+  | { action: "savePayment"; version: number; payment: VoucherPayment }
+  | {
+      action: "publish";
+      faceMinor: number;
+      quantity: number;
+      priceMinor: number;
+      /** The payment setup's currency the price was entered in. */
+      currency: "USD" | "CNY";
+    }
+  | {
+      action: "reprice";
+      listingId: string;
+      version: number;
+      priceMinor: number;
+    }
   | { action: "delist"; listingId: string; version: number }
-  | { action: "restock"; listingId: string; version: number; cardIds: string[] }
+  | { action: "restock"; listingId: string; version: number; quantity: number }
   | { action: "withdraw"; listingId: string; version: number; quantity: number }
   | { action: "buy"; listingId: string; version: number; quantity: number }
   | {
@@ -157,7 +192,9 @@ export const voucherNow = () => clock.now();
 const voucherId = (v: unknown): v is string => typeof v === "string" && /^[a-f0-9]{48}$/.test(v);
 function validReceipt(value: Receipt, command?: VoucherCommand) {
   const accountReceipt =
-    (command?.action === "handler" || command?.action === "suspend") &&
+    (command?.action === "handler" ||
+      command?.action === "suspend" ||
+      command?.action === "savePayment") &&
     typeof value?.id === "string" &&
     /^[A-Za-z0-9_.@:-]{1,128}$/.test(value.id);
   if (
@@ -171,10 +208,16 @@ function validReceipt(value: Receipt, command?: VoucherCommand) {
   )
     throw new Error("Missing redemption amount. Retry to check the receipt.");
   if (
+    command?.action === "redeemHeld" &&
+    (!Number.isSafeInteger(value.creditedMinor) ||
+      value.creditedMinor !== command.faceMinor * command.quantity)
+  )
+    throw new Error("Missing redemption amount. Retry to check the receipt.");
+  if (
     command?.action === "prepareExport" &&
     !value.replayed &&
     (!Array.isArray(value.codes) ||
-      value.codes.length !== command.cardIds.length ||
+      value.codes.length !== command.quantity ||
       !Number.isFinite(Date.parse(value.expiresAt || "")) ||
       !value.codes.every(
         (v) => v && voucherFaces.some((f) => f === v.faceMinor) && /^VC-[A-F0-9]{48}$/.test(v.code),
@@ -215,6 +258,20 @@ export async function voucherRead<T>(
     (!Array.isArray(data.items) || (data.next !== null && typeof data.next !== "string"))
   )
     throw new Error("Invalid voucher page");
+  if (
+    view === "inventory" &&
+    (!Array.isArray(data.items) ||
+      !data.items.every((row: VoucherInventoryRow) =>
+        voucherFaces.some((face) => face === row?.faceMinor),
+      ))
+  )
+    throw new Error("Invalid voucher inventory");
+  if (
+    view === "paymentProfile" &&
+    (!("payment" in data) ||
+      (data.payment !== null && typeof data.payment !== "object"))
+  )
+    throw new Error("Invalid payment setup");
   if (
     (view === "order" || view === "listing") &&
     (!voucherId(data.id) || data.id !== query.id || !Number.isSafeInteger(data.version))
@@ -278,11 +335,21 @@ export async function voucherWrite(actor: string, command: VoucherCommand, admin
   sessionStorage.removeItem(slot);
   return result;
 }
+const currencySymbol: Record<string, string> = { USD: "$", CNY: "¥" };
+/** `$1,234.50` / `¥7.20`; an unknown currency keeps its code (`EUR 3.00`). */
 export function money(minor: number | bigint, currency = "USD") {
   if (typeof minor === "number" && !Number.isSafeInteger(minor)) return "—";
   const cents = BigInt(minor);
   if (cents < 0n) return "—";
-  return `${currency} ${(cents / 100n).toLocaleString("en-US")}.${(cents % 100n).toString().padStart(2, "0")}`;
+  const amount = `${(cents / 100n).toLocaleString("en-US")}.${(cents % 100n).toString().padStart(2, "0")}`;
+  const symbol = currencySymbol[currency];
+  return symbol ? symbol + amount : `${currency} ${amount}`;
+}
+/** A face value: whole dollars without cents (`$10`). */
+export function faceLabel(minor: number) {
+  return minor % 100 === 0
+    ? `$${(minor / 100).toLocaleString("en-US")}`
+    : money(minor);
 }
 export function downloadCodes(codes: string[], id: string) {
   const url = URL.createObjectURL(new Blob([codes.join("\n") + "\n"], { type: "text/plain;charset=utf-8" }));
