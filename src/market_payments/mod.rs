@@ -428,7 +428,7 @@ fn finance_readiness_tx(conn: &Connection) -> Result<FinanceReadinessView, AppEr
         .map_err(db_error("count verified top-ups"))?;
     let critical_cases = crate::market_reconcile::critical_case_count_tx(conn)?;
     let stale_topup_reviews = stale_topup_review_count_tx(conn)?;
-    let channel_checks: [(&'static str, &'static str); 6] = [
+    let channel_checks: [(&'static str, &'static str); 3] = [
         (
             "credited_topup_missing_evidence",
             "SELECT COUNT(*) FROM market_topup_orders topup
@@ -444,18 +444,6 @@ fn finance_readiness_tx(conn: &Connection) -> Result<FinanceReadinessView, AppEr
             "channel_api_unverified",
             "SELECT COUNT(*) FROM market_payment_channels c LEFT JOIN market_payment_channel_revisions r ON r.channel_id = c.id AND r.revision = c.current_revision WHERE c.enabled = 1 AND c.archived_at IS NULL AND (c.api_reverify_required = 1 OR r.verified_at IS NULL)",
         ),
-        (
-            "channel_not_signed",
-            "SELECT COUNT(*) FROM market_payment_channels c JOIN market_payment_channel_revisions r ON r.channel_id = c.id AND r.revision = c.current_revision WHERE c.enabled = 1 AND c.archived_at IS NULL AND r.webhook_mode != 'signed'",
-        ),
-        (
-            "channel_webhook_unverified",
-            "SELECT COUNT(*) FROM market_payment_channels c JOIN market_payment_channel_revisions r ON r.channel_id = c.id AND r.revision = c.current_revision WHERE c.enabled = 1 AND c.archived_at IS NULL AND r.webhook_mode = 'signed' AND (c.webhook_verified_at IS NULL OR c.webhook_verified_revision IS NOT c.current_revision)",
-        ),
-        (
-            "channel_none_live",
-            "SELECT CASE WHEN EXISTS (SELECT 1 FROM market_payment_channels c WHERE c.enabled = 1 AND c.rollout_state = 'live' AND c.archived_at IS NULL AND EXISTS (SELECT 1 FROM market_verified_topup_evidence t WHERE t.channel_id = c.id AND t.channel_revision = c.current_revision)) THEN 0 ELSE 1 END",
-        ),
     ];
     let mut payment_channel_blockers = Vec::new();
     for (code, sql) in channel_checks {
@@ -468,7 +456,6 @@ fn finance_readiness_tx(conn: &Connection) -> Result<FinanceReadinessView, AppEr
     }
     let can_enable = MARKET_WALLET_CUTOVER_IMPLEMENTED
         && critical_cases == 0
-        && verified_live_topups > 0
         && payment_channel_blockers.is_empty();
     Ok(FinanceReadinessView {
         mode,
@@ -571,22 +558,23 @@ fn set_finance_mode_tx(
     if !matches!(request.mode.as_str(), "disabled" | "shadow" | "enabled") {
         return Err(AppError::BadRequest("invalid market finance mode".into()));
     }
-    let current_mode: String = conn
-        .query_row(
-            "SELECT mode FROM market_finance_control WHERE id = 1",
-            [],
-            |row| row.get(0),
-        )
-        .map_err(db_error("read market finance mode"))?;
     if request.mode == "enabled" {
         let readiness = finance_readiness_tx(conn)?;
-        // Every reopening checks today's channel revisions and ledger safety.
-        // A previous approval must not authorize a rotated/unverified channel.
-        if current_mode == "disabled" || !readiness.can_enable {
+        // Opening needs a verified, enabled channel and no critical ledger
+        // case. A real test top-up is optional (Owner-only mode).
+        if !readiness.can_enable {
             return Err(AppError::Conflict(
-                "official top-up readiness gates have not passed; test in shadow first".into(),
+                "official top-up needs an enabled, verified channel and no critical finance case"
+                    .into(),
             ));
         }
+        // Channels left in canary by older builds go public with the switch.
+        conn.execute(
+            "UPDATE market_payment_channels SET rollout_state = 'live', updated_at = ?1
+             WHERE rollout_state = 'canary' AND archived_at IS NULL",
+            params![changed_at],
+        )
+        .map_err(db_error("promote payment channels"))?;
     }
     let changed = conn
         .execute(
@@ -1960,12 +1948,9 @@ struct SetEnabledRequest {
     expected_version: i64,
 }
 
-/// Enabling a channel puts its current revision into canary unless that
-/// revision already holds strictly verified live credit. A canary accepts
-/// orders only from the Router owner; the first verified credit (with a
-/// verified signed Webhook when the wallet is in production) promotes it.
-/// Disabling always returns it to `off`. This replaces the earlier rule that
-/// demanded live evidence *before* enabling, which no new revision could meet.
+/// Enabling a channel whose merchant API is verified makes it live at once;
+/// disabling returns it to `off`. No real top-up is required first: the
+/// Owner can still test privately with the optional Owner-only mode.
 fn set_channel_enabled_tx(
     conn: &Connection,
     id: &str,
@@ -1980,23 +1965,12 @@ fn set_channel_enabled_tx(
     let changed = conn
         .execute(
             "UPDATE market_payment_channels
-             SET rollout_state = CASE
-                     WHEN ?2 = 0 THEN 'off'
-                     WHEN rollout_state != 'off' THEN rollout_state
-                     WHEN EXISTS (SELECT 1 FROM market_verified_topup_evidence t
-                                  WHERE t.channel_id = ?1 AND t.channel_revision = current_revision)
-                          AND ((SELECT mode FROM market_finance_control WHERE id = 1) != 'enabled'
-                               OR (webhook_verified_at IS NOT NULL
-                                   AND webhook_verified_revision = current_revision))
-                     THEN 'live' ELSE 'canary' END,
+             SET rollout_state = CASE WHEN ?2 = 0 THEN 'off' ELSE 'live' END,
                  updated_at = ?3, version = version + 1
              WHERE id = ?1 AND version = ?4 AND archived_at IS NULL
                AND (?2 = 0 OR api_reverify_required = 0)
                AND (?2 = 0 OR (SELECT verified_at FROM market_payment_channel_revisions
-                    WHERE channel_id = ?1 AND revision = current_revision) IS NOT NULL)
-               AND (?2 = 0 OR (SELECT mode FROM market_finance_control WHERE id = 1) != 'enabled'
-                    OR (SELECT webhook_mode FROM market_payment_channel_revisions
-                        WHERE channel_id = ?1 AND revision = current_revision) = 'signed')",
+                    WHERE channel_id = ?1 AND revision = current_revision) IS NOT NULL)",
             params![id, i64::from(enabled), time, expected_version],
         )
         .map_err(db_error("toggle payment channel"))?;
@@ -9205,38 +9179,18 @@ mod tests {
     }
 
     #[test]
-    fn owner_can_close_topups_but_reopening_rechecks_current_channel_readiness() {
+    fn owner_can_open_topups_directly_and_reopening_rechecks_the_channel() {
         let conn = memory();
         let at = "2026-10-16T00:00:00Z";
         fixture_revision(&conn, 1);
-        fixture_topup(
-            &conn,
-            "credited-1",
-            &format!("router-{}", "a".repeat(32)),
-            "credited",
-            1,
-        );
-        conn.execute("UPDATE market_payment_channels SET webhook_verified_at=?1,webhook_verified_revision=1 WHERE id='channel'", params![at]).unwrap();
+        conn.execute(
+            "UPDATE market_payment_channels SET rollout_state = 'canary' WHERE id = 'channel'",
+            [],
+        )
+        .unwrap();
+        // No real test top-up and no verified Webhook are required.
         assert!(finance_readiness_tx(&conn).unwrap().can_enable);
-        assert!(
-            set_finance_mode_tx(
-                &conn,
-                &ModeRequest {
-                    mode: "enabled".into(),
-                    expected_version: 1
-                },
-                at
-            )
-            .is_err()
-        );
-        for (version, mode) in [
-            (1, "shadow"),
-            (2, "enabled"),
-            (3, "disabled"),
-            (4, "shadow"),
-            (5, "enabled"),
-            (6, "shadow"),
-        ] {
+        let mode = |mode: &str, version: i64| {
             set_finance_mode_tx(
                 &conn,
                 &ModeRequest {
@@ -9245,36 +9199,26 @@ mod tests {
                 },
                 at,
             )
+        };
+        mode("enabled", 1).unwrap();
+        let rollout: String = conn
+            .query_row(
+                "SELECT rollout_state FROM market_payment_channels WHERE id = 'channel'",
+                [],
+                |row| row.get(0),
+            )
             .unwrap();
-        }
+        assert_eq!(rollout, "live");
+        mode("disabled", 2).unwrap();
         conn.execute(
-            "UPDATE market_payment_channels SET webhook_verified_revision=NULL",
+            "UPDATE market_payment_channels SET api_reverify_required = 1",
             [],
         )
         .unwrap();
         assert!(!finance_readiness_tx(&conn).unwrap().can_enable);
-        assert!(
-            set_finance_mode_tx(
-                &conn,
-                &ModeRequest {
-                    mode: "enabled".into(),
-                    expected_version: 7
-                },
-                at
-            )
-            .is_err()
-        );
-        assert!(
-            set_finance_mode_tx(
-                &conn,
-                &ModeRequest {
-                    mode: "disabled".into(),
-                    expected_version: 6
-                },
-                at
-            )
-            .is_err()
-        );
+        assert!(mode("enabled", 3).is_err());
+        assert!(mode("shadow", 2).is_err());
+        mode("shadow", 3).unwrap();
         require_new_wallet_orders_open_tx(&conn).unwrap();
     }
 
@@ -9383,12 +9327,6 @@ mod tests {
         assert!(readiness.payment_channel_blockers.iter().any(|blocker| {
             blocker.code == "credited_topup_missing_evidence" && blocker.count == 1
         }));
-        assert!(
-            readiness
-                .payment_channel_blockers
-                .iter()
-                .any(|blocker| { blocker.code == "channel_none_live" && blocker.count == 1 })
-        );
     }
 
     #[test]
@@ -9903,7 +9841,7 @@ mod tests {
     }
 
     #[test]
-    fn channel_readiness_does_not_confuse_api_verification_with_callback_or_live_credit() {
+    fn channel_readiness_needs_only_a_verified_merchant_api() {
         let conn = memory();
         let runtime = MarketPaymentsRuntime::for_test();
         seed_live_revision(
@@ -9918,44 +9856,20 @@ mod tests {
         assert!(view.verified);
         assert!(!view.webhook_verified);
         assert_eq!(view.verified_live_topups_current_revision, 0);
+        // An unverified Webhook and no live credit do not block opening.
         let readiness = finance_readiness_tx(&conn).unwrap();
-        assert!(
-            readiness
-                .payment_channel_blockers
-                .iter()
-                .any(|blocker| blocker.code == "channel_webhook_unverified")
-        );
-        assert!(
-            readiness
-                .payment_channel_blockers
-                .iter()
-                .any(|blocker| blocker.code == "channel_none_live")
-        );
-        assert!(!readiness.can_enable);
+        assert!(readiness.payment_channel_blockers.is_empty());
+        assert!(readiness.can_enable);
 
-        conn.execute(
-            "UPDATE market_payment_channels SET webhook_verified_at = '2026-10-02',
-             webhook_verified_revision = NULL WHERE id = 'channel'",
-            [],
-        )
-        .unwrap();
-        assert!(!channel_view_tx(&conn, "channel").unwrap().webhook_verified);
-        assert!(
-            finance_readiness_tx(&conn)
-                .unwrap()
-                .payment_channel_blockers
-                .iter()
-                .any(|blocker| blocker.code == "channel_webhook_unverified")
-        );
         conn.execute(
             "UPDATE market_payment_channel_revisions SET verified_at = NULL
              WHERE channel_id = 'channel' AND revision = 1",
             [],
         )
         .unwrap();
-        let blockers = finance_readiness_tx(&conn)
-            .unwrap()
-            .payment_channel_blockers;
+        let readiness = finance_readiness_tx(&conn).unwrap();
+        assert!(!readiness.can_enable);
+        let blockers = readiness.payment_channel_blockers;
         assert!(
             blockers
                 .iter()
@@ -9969,7 +9883,7 @@ mod tests {
     }
 
     #[test]
-    fn production_channel_reenable_goes_through_canary_and_needs_a_signed_revision() {
+    fn enabling_a_verified_channel_makes_it_live_at_once() {
         let conn = memory();
         fixture_revision(&conn, 1);
         let rollout = |conn: &Connection| -> String {
@@ -9991,7 +9905,7 @@ mod tests {
         )
         .unwrap();
         set_channel_enabled_tx(&conn, "channel", true, 1, "2026-10-02").unwrap();
-        assert_eq!(rollout(&conn), "canary");
+        assert_eq!(rollout(&conn), "live");
         set_channel_enabled_tx(&conn, "channel", false, 2, "2026-10-03").unwrap();
         assert_eq!(rollout(&conn), "off");
         conn.execute(
@@ -9999,29 +9913,7 @@ mod tests {
             [],
         )
         .unwrap();
-        // A signed revision without evidence re-enters through canary.
-        set_channel_enabled_tx(&conn, "channel", true, 3, "2026-10-04").unwrap();
-        assert_eq!(rollout(&conn), "canary");
-        set_channel_enabled_tx(&conn, "channel", false, 4, "2026-10-04").unwrap();
-        // With verified live evidence and a verified Webhook it is live at once.
-        fixture_topup(
-            &conn,
-            "credited-1",
-            &format!("router-{}", "a".repeat(32)),
-            "credited",
-            1,
-        );
-        conn.execute(
-            "UPDATE market_payment_channels SET webhook_verified_at = '2026-10-04',
-             webhook_verified_revision = 1 WHERE id = 'channel'",
-            [],
-        )
-        .unwrap();
-        set_channel_enabled_tx(&conn, "channel", true, 5, "2026-10-04").unwrap();
-        assert_eq!(rollout(&conn), "live");
-        set_channel_enabled_tx(&conn, "channel", false, 6, "2026-10-05").unwrap();
-
-        // A poll-only revision cannot accept production orders at all.
+        // A poll-only revision is fine too: reconciliation polls the order.
         fixture_revision(&conn, 2);
         conn.execute(
             "UPDATE market_payment_channel_revisions SET webhook_mode = 'poll_only'
@@ -10030,12 +9922,20 @@ mod tests {
         )
         .unwrap();
         conn.execute(
-            "UPDATE market_payment_channels SET current_revision = 2,
-             webhook_verified_revision = 2 WHERE id = 'channel'",
+            "UPDATE market_payment_channels SET current_revision = 2 WHERE id = 'channel'",
             [],
         )
         .unwrap();
-        assert!(set_channel_enabled_tx(&conn, "channel", true, 7, "2026-10-06").is_err());
+        set_channel_enabled_tx(&conn, "channel", true, 3, "2026-10-04").unwrap();
+        assert_eq!(rollout(&conn), "live");
+        // A channel whose merchant API needs re-verifying cannot be enabled.
+        set_channel_enabled_tx(&conn, "channel", false, 4, "2026-10-05").unwrap();
+        conn.execute(
+            "UPDATE market_payment_channels SET api_reverify_required = 1",
+            [],
+        )
+        .unwrap();
+        assert!(set_channel_enabled_tx(&conn, "channel", true, 5, "2026-10-06").is_err());
     }
 
     #[test]
@@ -13110,7 +13010,7 @@ mod tests {
     }
 
     #[test]
-    fn a_rotated_production_channel_reenters_through_canary_and_promotes_itself() {
+    fn a_rotated_production_channel_goes_live_when_reenabled() {
         let conn = memory();
         fixture_revision(&conn, 1);
         conn.execute(
@@ -13139,34 +13039,11 @@ mod tests {
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(rollout, "canary");
-        assert!(topup_channel_tx(&conn, "channel", false).is_err());
+        assert_eq!(rollout, "live");
         assert_eq!(
-            topup_channel_tx(&conn, "channel", true).unwrap().revision,
+            topup_channel_tx(&conn, "channel", false).unwrap().revision,
             2
         );
-        assert!(channel_views(&conn, true).unwrap().is_empty());
-        assert_eq!(buyer_channel_views(&conn, true).unwrap().len(), 1);
-        // A credit alone is not enough in production without a verified
-        // signed Webhook for this revision.
-        fixture_topup(
-            &conn,
-            "credited-2",
-            &format!("router-{}", "e".repeat(32)),
-            "credited",
-            2,
-        );
-        assert!(!promote_channel_if_proven_tx(&conn, "channel", "2026-10-05").unwrap());
-        assert!(mark_channel_webhook_verified_tx(&conn, "channel", 2, "2026-10-05").unwrap());
-        let (rollout, promoted): (String, Option<String>) = conn
-            .query_row(
-                "SELECT rollout_state, promoted_at FROM market_payment_channels",
-                [],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .unwrap();
-        assert_eq!(rollout, "live");
-        assert!(promoted.is_some());
         assert_eq!(channel_views(&conn, true).unwrap().len(), 1);
     }
 
