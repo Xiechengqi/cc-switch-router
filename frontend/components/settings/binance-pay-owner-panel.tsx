@@ -349,10 +349,10 @@ export function BinancePayOwnerPanel({ canEdit, active }: { canEdit: boolean; ac
                     <OwnerField label={t("binancePay.owner.field.apiKey")} value={draft.apiKey} maxLength={128} invalid={!!draft.apiKey && errors.apiKey}
                       help={dialog.kind === "credentials" ? t("binancePay.owner.field.keepBlank") : undefined}
                       onChange={(event) => setDraft({ ...draft, apiKey: event.target.value })} autoFocus={dialog.kind === "credentials"} />
-                    <OwnerField label={t("binancePay.owner.field.apiSecret")} type="password" autoComplete="new-password" value={draft.apiSecret} maxLength={128}
+                    <OwnerField label={t("binancePay.owner.field.apiSecret")} type="text" autoCapitalize="none" autoCorrect="off" value={draft.apiSecret} maxLength={128}
                       invalid={!!draft.apiSecret && errors.apiSecret} help={t("binancePay.owner.field.keyHelp")}
                       onChange={(event) => setDraft({ ...draft, apiSecret: event.target.value })} />
-                    <OwnerField label={t("binancePay.owner.field.proxy")} type="password" autoComplete="new-password" value={draft.proxyUrl} maxLength={512}
+                    <OwnerField label={t("binancePay.owner.field.proxy")} type="text" autoCapitalize="none" autoCorrect="off" value={draft.proxyUrl} maxLength={512}
                       placeholder="socks5h://user:pass@host:1080" invalid={!!draft.proxyUrl && errors.proxyUrl}
                       help={dialog.kind === "credentials" ? `${t("binancePay.owner.field.proxyHelp")} ${t("binancePay.owner.field.keepBlank")}` : t("binancePay.owner.field.proxyHelp")}
                       onChange={(event) => setDraft({ ...draft, proxyUrl: event.target.value })} />

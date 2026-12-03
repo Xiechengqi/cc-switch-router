@@ -552,7 +552,12 @@ try {
     "mobile password dialog fits the viewport",
   );
   assert.equal(await dialog().getByLabel("当前密码", { exact: true }).count(), 0);
-  assert.equal(await dialog().locator('input[type="password"]').count(), 2);
+  assert.deepEqual(
+    await dialog().locator('input[autocomplete="new-password"]').evaluateAll(
+      (inputs) => inputs.map((input) => input.type),
+    ),
+    ["text", "text"],
+  );
   await dialog().getByText("使用 6–128 个字符", { exact: false }).waitFor();
   await dialog()
     .getByText("通知邮件（不含密码）", { exact: false })

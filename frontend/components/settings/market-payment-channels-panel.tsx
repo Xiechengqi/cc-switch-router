@@ -397,14 +397,16 @@ function ChannelFields({ kind, form, setForm, channel }: {
       </> : null}
       {kind === "create" || kind === "api" ? <>
         <Field label={t("settings.marketFinance.keyId")} value={form.apiKeyId} onChange={(value) => set({ apiKeyId: value })} maxLength={200} required />
-        <Field label={t("settings.marketFinance.apiSecret")} value={form.apiSecret} onChange={(value) => set({ apiSecret: value })} type="password" minLength={16} maxLength={4096} required />
+        <Field label={t("settings.marketFinance.apiSecret")} value={form.apiSecret} onChange={(value) => set({ apiSecret: value })}
+          autoCapitalize="none" autoCorrect="off" spellCheck={false} minLength={16} maxLength={4096} required />
       </> : null}
       {kind === "create" || kind === "webhook" ? <>
         <div className="grid min-w-0 gap-1 text-sm font-medium"><span>{t("settings.marketFinance.webhookMode")}</span>
           <CompactSelect ariaLabel={t("settings.marketFinance.webhookMode")} className="w-full" triggerClassName="h-9" value={form.webhookMode} onChange={value => set({ webhookMode: value as FormState["webhookMode"], webhookSecret: "" })}
             options={[{ value: "signed", label: t("settings.marketFinance.webhookMode.signed") }, { value: "poll_only", label: t("settings.marketFinance.webhookMode.poll_only") }]} />
         </div>
-        {form.webhookMode === "signed" ? <Field label={t("settings.marketFinance.webhookSecret")} value={form.webhookSecret} onChange={(value) => set({ webhookSecret: value })} type="password" minLength={16} maxLength={4096} required /> : null}
+        {form.webhookMode === "signed" ? <Field label={t("settings.marketFinance.webhookSecret")} value={form.webhookSecret} onChange={(value) => set({ webhookSecret: value })}
+          autoCapitalize="none" autoCorrect="off" spellCheck={false} minLength={16} maxLength={4096} required /> : null}
         <p className="text-xs text-muted-foreground sm:col-span-full">{t(form.webhookMode === "signed" ? "settings.marketFinance.signedNote" : "settings.marketFinance.pollOnlyNote")}</p>
         {kind === "webhook" && channel?.webhookMode === "signed" && form.webhookMode === "signed" ? <label className="flex items-start gap-2 text-xs"><input type="checkbox" checked={form.emergencyRevokePrevious} onChange={(event) => set({ emergencyRevokePrevious: event.target.checked })} />{t("settings.marketFinance.emergencyRevoke")}</label> : null}
       </> : null}
@@ -412,15 +414,12 @@ function ChannelFields({ kind, form, setForm, channel }: {
   );
 }
 
-function Field({ label, value, onChange, type = "text", minLength, maxLength, required }: {
+function Field({ label, value, onChange, type = "text", ...input }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
-  type?: "text" | "password" | "number";
-  minLength?: number;
-  maxLength?: number;
-  required?: boolean;
-}) {
+  type?: "text" | "number";
+} & Pick<React.InputHTMLAttributes<HTMLInputElement>, "minLength" | "maxLength" | "required" | "autoCapitalize" | "autoCorrect" | "spellCheck">) {
   return (
     <label className="grid min-w-0 gap-1 text-sm font-medium">
       <span>{label}</span>
@@ -429,10 +428,8 @@ function Field({ label, value, onChange, type = "text", minLength, maxLength, re
         value={value}
         onChange={(event) => onChange(event.target.value)}
         type={type}
-        minLength={minLength}
-        maxLength={maxLength}
-        required={required}
         autoComplete="off"
+        {...input}
       />
     </label>
   );

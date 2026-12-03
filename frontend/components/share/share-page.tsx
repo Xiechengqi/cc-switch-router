@@ -110,7 +110,11 @@ function AuthPanel({
           onChange={(event) => setEmail(event.target.value)}
         />
         <Input
-          type="password"
+          type="text"
+          autoComplete="off"
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
           value={token}
           placeholder="Router API token"
           onChange={(event) => setToken(event.target.value)}
