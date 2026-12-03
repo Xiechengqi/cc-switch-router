@@ -30,6 +30,7 @@ import type {
 } from "@/lib/types";
 import { replaceCurrentSearch } from "@/lib/url-search";
 import { useLoginContextKey } from "@/lib/use-login-context";
+import { useMarketTabPreference } from "@/lib/use-market-tab-preference";
 
 // "audit" is the Router owner's rental audit; it reads its own data, so the
 // market loads and polls nothing while it is open.
@@ -82,6 +83,8 @@ export function ShareMarketWorkspace() {
   const { t } = useLocaleText();
   const { session, loading: authLoading } = useAuth();
   const searchParams = useSearchParams();
+  const query = searchParams.toString();
+  const { remembered: rememberedTab, remember: rememberTab } = useMarketTabPreference("share");
   const loginContext = useLoginContextKey();
   const authed = !!session?.authenticated;
   const userKey = authed
@@ -98,9 +101,21 @@ export function ShareMarketWorkspace() {
   const [subscriptionHistoryTotal, setSubscriptionHistoryTotal] = React.useState(remembered?.subscriptionHistoryTotal ?? 0);
   const [loadingMoreSubscriptions, setLoadingMoreSubscriptions] = React.useState(false);
   const [pausePolling, setPausePolling] = React.useState(false);
-  const [workspace, setWorkspaceState] = React.useState<Workspace>(() =>
-    workspaceFromQuery(searchParams.get("view") || searchParams.get("tab")),
-  );
+  const [selection, setSelection] = React.useState<{
+    query: string;
+    workspace: Workspace;
+  } | null>(null);
+  const requestedWorkspace = query
+    ? workspaceFromQuery(searchParams.get("view") || searchParams.get("tab"))
+    : rememberedTab ?? "catalog";
+  const workspace = !authed ? "catalog"
+    : selection?.query === query ? selection.workspace : requestedWorkspace;
+  const setWorkspaceState = React.useCallback((next: Workspace) => {
+    setSelection({ query, workspace: next });
+  }, [query]);
+  React.useEffect(() => {
+    setSelection((current) => current?.query === query ? current : null);
+  }, [query]);
   const [loading, setLoading] = React.useState(!remembered);
   const [error, setError] = React.useState("");
   const [loadedActorKey, setLoadedActorKey] = React.useState(actorKey);
@@ -277,12 +292,6 @@ export function ShareMarketWorkspace() {
     loadMoreRequestRef.current = null;
     setLoadingMoreSubscriptions(false);
     expandedSubscriptionHistoryRef.current = false;
-    if (!authed) {
-      setWorkspaceState((current) => {
-        if (current !== "catalog") replaceWorkspaceQuery("catalog");
-        return "catalog";
-      });
-    }
     // A remembered view is already on screen; refresh it without a spinner.
     void load({ scope: "all", silent: takeSeed() });
     return () => {
@@ -333,7 +342,7 @@ export function ShareMarketWorkspace() {
   const visibleSubscriptionCursor = actorDataCurrent ? subscriptionCursor : null;
   const visibleSubscriptionHistoryTotal = actorDataCurrent ? subscriptionHistoryTotal : 0;
   const hasOwnedShares = (visibleOwnedShareCount ?? 0) > 0;
-  const showSellingTab = authed && hasOwnedShares;
+  const showSellingTab = authed && (hasOwnedShares || (visibleOwnedShareCount === null && workspace === "selling"));
   // Only the Router owner (router_owner_email, not isAdmin); the server re-checks.
   const showAuditTab = authed && session?.canAuditClientMarket === true;
   const [auditRevision, setAuditRevision] = React.useState(0);
@@ -343,13 +352,13 @@ export function ShareMarketWorkspace() {
     setWorkspaceState("catalog");
     replaceWorkspaceQuery("catalog");
     void load({ scope: "catalog" });
-  }, [authLoading, load, showAuditTab, workspace]);
+  }, [authLoading, load, setWorkspaceState, showAuditTab, workspace]);
 
   React.useEffect(() => {
     if (workspace !== "selling" || visibleOwnedShareCount == null || hasOwnedShares) return;
     setWorkspaceState("catalog");
     replaceWorkspaceQuery("catalog");
-  }, [hasOwnedShares, visibleOwnedShareCount, workspace]);
+  }, [hasOwnedShares, setWorkspaceState, visibleOwnedShareCount, workspace]);
 
   const workspaceItems = [
     { id: "catalog" as const, label: t("market.tab.catalog") },
@@ -368,7 +377,10 @@ export function ShareMarketWorkspace() {
         {authed ? (
           <SegmentedControl
             value={workspaceValue}
-            onChange={setWorkspace}
+            onChange={(next) => {
+              rememberTab(next);
+              setWorkspace(next);
+            }}
             ariaLabel={t("shareMarket.workspace.label")}
             size="sm"
             items={workspaceItems}

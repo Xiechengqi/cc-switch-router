@@ -1399,7 +1399,7 @@ export function ClientBoard({
               <span>{sortedClients.length ? t("dashboard.noFilterResults") : t("dashboard.noClients")}</span>
               {sortedClients.length ? null : (
                 <span className="flex flex-wrap justify-center gap-x-3 gap-y-1">
-                  <a href="/client-market/" className="text-xs font-medium text-primary hover:underline">
+                  <a href="/client-market/?view=catalog" className="text-xs font-medium text-primary hover:underline">
                     {t("dashboard.emptyClients.rent")}
                   </a>
                   <a href="/account/wallet/" className="text-xs font-medium text-primary hover:underline">

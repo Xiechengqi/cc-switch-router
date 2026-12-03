@@ -28,7 +28,8 @@ import {
   type OnlineListing,
   type OnlineSellerItem,
 } from "@/lib/online-client-market";
-import { currentPageHref } from "@/lib/url-search";
+import { currentPageHref, replaceCurrentSearch } from "@/lib/url-search";
+import { useMarketTabPreference } from "@/lib/use-market-tab-preference";
 import { usePersistentState } from "@/lib/use-persistent-state";
 import { useClientCheckout } from "./client-checkout";
 import { clientMarketWorkspaceFromQuery, SHOP_MINE_KEY, type ClientMarketWorkspace } from "./host-utils";
@@ -83,12 +84,15 @@ type MarketProps = {
 
 export function OnlineClientMarket(props: MarketProps) {
   const { session, loading } = useAuth();
-  if (loading) return null;
+  const { remembered, remember, hydrated } = useMarketTabPreference("client");
+  if (loading || !hydrated) return null;
   return (
     <OnlineMarketView
       key={session?.user?.id || "guest"}
       authenticated={!!session?.authenticated}
       canAudit={!!session?.authenticated && session.canAuditClientMarket === true}
+      rememberedWorkspace={remembered}
+      rememberWorkspace={remember}
       {...props}
     />
   );
@@ -103,16 +107,34 @@ function OnlineMarketView({
   onTerminationOpen,
   auditRevision = 0,
   providerNotice,
-}: MarketProps & { authenticated: boolean; canAudit: boolean }) {
+  rememberedWorkspace,
+  rememberWorkspace,
+}: MarketProps & {
+  authenticated: boolean;
+  canAudit: boolean;
+  rememberedWorkspace: ClientMarketWorkspace | null;
+  rememberWorkspace: (next: ClientMarketWorkspace) => void;
+}) {
   const searchParams = useSearchParams();
+  const query = searchParams.toString();
   const { t } = useLocaleText();
   const [list, setList] = React.useState<OnlineListing[]>([]);
   const [sellerItems, setSellerItems] = React.useState<OnlineSellerItem[]>([]);
   const [sellerSummary, setSellerSummary] = React.useState<ClientSellerSummary | null>(null);
-  const [workspace, setWorkspace] = React.useState<ClientMarketWorkspace>(() =>
-    clientMarketWorkspaceFromQuery(searchParams.get("view"), searchParams.get("tab")),
-  );
-  const [addListingOpen, setAddListingOpen] = React.useState(searchParams.get("add") === "1");
+  const [selection, setSelection] = React.useState<{
+    query: string;
+    workspace: ClientMarketWorkspace;
+  } | null>(null);
+  const requestedWorkspace = authenticated && !query && rememberedWorkspace
+    ? rememberedWorkspace
+    : clientMarketWorkspaceFromQuery(searchParams.get("view"), searchParams.get("tab"));
+  const workspace = selection?.query === query ? selection.workspace : requestedWorkspace;
+  React.useEffect(() => {
+    setSelection((current) => current?.query === query ? current : null);
+  }, [query]);
+  const addRequested = searchParams.get("add") === "1";
+  const [addListingOpen, setAddListingOpen] = React.useState(addRequested);
+  React.useEffect(() => setAddListingOpen(addRequested), [addRequested]);
   const [version, setVersion] = React.useState(0);
   const [loaded, setLoaded] = React.useState(false);
   // The seller inventory has its own first load, so Selling never flashes empty.
@@ -139,9 +161,9 @@ function OnlineMarketView({
   React.useEffect(() => {
     const control = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
-    const selling = authenticated && workspace === "selling";
+    const selling = authenticated && view === "selling";
     // The audit tab has its own reads; the shop and inventory pause meanwhile.
-    const shopping = workspace !== "audit";
+    const shopping = view !== "audit";
     if (!selling) setSellerLoaded(false);
     const read = async () => {
       // Each source fails on its own: an inventory error never freezes the shop.
@@ -172,7 +194,7 @@ function OnlineMarketView({
       control.abort();
       clearTimeout(timer);
     };
-  }, [authenticated, version, providerId, workspace]);
+  }, [authenticated, version, providerId, view]);
 
   const focused = React.useRef<string | null>(null);
   React.useEffect(() => {
@@ -199,13 +221,13 @@ function OnlineMarketView({
   const checkout = useClientCheckout({ listings: list, authenticated, onReceipt: showReceipt });
 
   const selectWorkspace = React.useCallback((next: ClientMarketWorkspace) => {
-    setWorkspace(next);
-    updateMarketSearch((params) => {
+    setSelection({ query, workspace: next });
+    replaceCurrentSearch((params) => {
       params.delete("tab");
       if (next === "catalog") params.delete("view");
       else params.set("view", next);
     });
-  }, []);
+  }, [query]);
   // A tab the viewer may not see falls back to the catalog, in state and URL.
   // A deep link to add a listing is dropped with it.
   React.useEffect(() => {
@@ -218,7 +240,7 @@ function OnlineMarketView({
         params.delete("installation");
       });
     }
-  }, [view, workspace, selectWorkspace]);
+  }, [selectWorkspace, view, workspace]);
 
   const workspaceItems: Array<{ id: ClientMarketWorkspace; label: string }> = [
     { id: "catalog", label: t("market.tab.catalog") },
@@ -232,7 +254,10 @@ function OnlineMarketView({
         {authenticated ? (
           <SegmentedControl
             value={view}
-            onChange={selectWorkspace}
+            onChange={(next) => {
+              rememberWorkspace(next);
+              selectWorkspace(next);
+            }}
             ariaLabel={t("clientMarket.shop.workspaceLabel")}
             size="sm"
             items={workspaceItems}

@@ -293,7 +293,7 @@ export function voucherMarketView(value: string | null | undefined): VoucherMark
 /** Deep-link into the voucher market: a view, and the order it opens or filters cards by. */
 export function voucherMarketHref(options?: { view?: VoucherMarketView; order?: string; cardOrder?: string }) {
   const params = new URLSearchParams();
-  if (options?.view && options.view !== "shop") params.set("view", options.view);
+  if (options?.view) params.set("view", options.view);
   if (options?.order) params.set("order", options.order);
   if (options?.cardOrder) params.set("cardOrder", options.cardOrder);
   return buildDashboardHref(DASHBOARD_VOUCHERS_PATH, params);
@@ -308,7 +308,7 @@ export function shareMarketHref(options?: {
   providerId?: string;
 }) {
   const params = new URLSearchParams();
-  if (options?.workspace && options.workspace !== "catalog") {
+  if (options?.workspace) {
     params.set("view", options.workspace);
   }
   if (options?.shareId) params.set("focus", options.shareId);

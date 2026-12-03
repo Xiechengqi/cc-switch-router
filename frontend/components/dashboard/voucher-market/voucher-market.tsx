@@ -29,6 +29,7 @@ import {
   type VoucherPage,
 } from "@/lib/market-vouchers";
 import { replaceCurrentSearch } from "@/lib/url-search";
+import { useMarketTabPreference } from "@/lib/use-market-tab-preference";
 import { cn } from "@/lib/utils";
 import {
   Feedback,
@@ -52,9 +53,9 @@ type Choose = (
 ) => void;
 type Tab = "shop" | "selling" | "audit";
 
-function linkedFrom(params: URLSearchParams): Linked {
+function linkedFrom(params: URLSearchParams, fallback: Tab): Linked {
   return {
-    view: voucherMarketView(params.get("view")),
+    view: voucherMarketView(params.get("view") ?? fallback),
     order: params.get("order") || "",
     cardOrder: params.get("cardOrder") || "",
   };
@@ -64,17 +65,20 @@ export function VoucherMarketPage() {
   const t = useVText();
   const { session, loading: authLoading } = useAuth();
   const searchParams = useSearchParams();
+  const query = searchParams.toString();
+  const { remembered, remember, hydrated } = useMarketTabPreference("voucher");
   const actor = session?.authenticated ? session.user?.id || "" : "";
-  const [linked, setLinked] = React.useState<Linked>(() =>
-    linkedFrom(searchParams),
-  );
+  const [selection, setSelection] = React.useState<{ query: string; linked: Linked } | null>(null);
+  const fallback = actor && !query && (remembered === "selling" || remembered === "audit")
+    ? remembered : "shop";
+  const linked = selection?.query === query ? selection.linked : linkedFrom(searchParams, fallback);
   const choose = React.useCallback<Choose>((view, link = {}) => {
     const next: Linked = {
       view,
       order: link.order || "",
       cardOrder: link.cardOrder || "",
     };
-    setLinked(next);
+    setSelection({ query, linked: next });
     replaceCurrentSearch((params) => {
       if (view === "shop") params.delete("view");
       else params.set("view", view);
@@ -83,17 +87,16 @@ export function VoucherMarketPage() {
       if (next.cardOrder) params.set("cardOrder", next.cardOrder);
       else params.delete("cardOrder");
     });
-  }, []);
-  // Links to this page with another query (notifications, the navbar tab, the
-  // wallet's redeem link) arrive as router navigations; follow them.
-  // Writes from `choose` use replaceCurrentSearch, which this hook never sees.
-  const query = searchParams.toString();
-  const lastQuery = React.useRef(query);
-  React.useEffect(() => {
-    if (query === lastQuery.current) return;
-    lastQuery.current = query;
-    setLinked(linkedFrom(new URLSearchParams(query)));
   }, [query]);
+  // Links to this page with another query (notifications, the navbar tab, the
+  // wallet's redeem link) override the page's own query edits.
+  React.useEffect(() => {
+    setSelection((current) => current?.query === query ? current : null);
+  }, [query]);
+  const chooseTab = (tab: Tab) => {
+    remember(tab === "shop" ? "catalog" : tab);
+    choose(tab);
+  };
 
   const intro = t(
     "Prepaid Router balance sold by other users. Pay the seller directly; once they confirm, the cards redeem into your balance at once. Selling turns spare balance or Provider earnings into cash.",
@@ -103,7 +106,7 @@ export function VoucherMarketPage() {
   return (
     <main className="mx-auto grid w-full max-w-7xl gap-5 px-1 pb-10">
       <h1 className="sr-only">{t("Voucher market", "卡密市场")}</h1>
-      {authLoading ? (
+      {authLoading || (actor && !hydrated) ? (
         <div className="flex min-h-48 items-center justify-center gap-2 text-sm text-slate-500">
           <Loader2
             className="size-4 animate-spin motion-reduce:animate-none"
@@ -119,6 +122,7 @@ export function VoucherMarketPage() {
           isAdmin={session?.isAdmin === true}
           linked={linked}
           choose={choose}
+          chooseTab={chooseTab}
           intro={intro}
         />
       ) : (
@@ -224,9 +228,7 @@ function useWaitingOrders({ revision, pulse }: Actions) {
  * once the cases read shows they handle voucher disputes. null while unknown.
  */
 function useCanAudit(owner: boolean, admin: boolean) {
-  const [handler, setHandler] = React.useState<boolean | null>(
-    owner ? true : admin ? null : false,
-  );
+  const [handler, setHandler] = React.useState<boolean | null>(null);
   React.useEffect(() => {
     if (owner || !admin) return;
     let live = true;
@@ -237,7 +239,7 @@ function useCanAudit(owner: boolean, admin: boolean) {
       live = false;
     };
   }, [owner, admin]);
-  return owner || handler;
+  return owner ? true : admin ? handler : false;
 }
 
 function SignedInMarket({
@@ -246,6 +248,7 @@ function SignedInMarket({
   isAdmin,
   linked,
   choose,
+  chooseTab,
   intro,
 }: {
   actor: string;
@@ -253,6 +256,7 @@ function SignedInMarket({
   isAdmin: boolean;
   linked: Linked;
   choose: Choose;
+  chooseTab: (tab: Tab) => void;
   intro: string;
 }) {
   const t = useVText();
@@ -342,7 +346,7 @@ function SignedInMarket({
             value={tab}
             onChange={(next) => {
               work.setError("");
-              choose(next);
+              chooseTab(next);
             }}
             ariaLabel={t("Voucher market", "卡密市场")}
             size="sm"
@@ -361,7 +365,7 @@ function SignedInMarket({
           authed
           work={work}
           onOrdered={(id) => choose("mine", { order: id })}
-          onSell={() => choose("selling")}
+          onSell={() => chooseTab("selling")}
           mine={{
             selected: view === "mine",
             count: waiting.buying,

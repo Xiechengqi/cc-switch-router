@@ -45,7 +45,7 @@ import {
   topupBounds,
   walletTopupCheckoutHref,
 } from "@/lib/market-wallet-money";
-import { DASHBOARD_VOUCHERS_PATH } from "@/lib/dashboard-nav";
+import { voucherMarketHref } from "@/lib/dashboard-nav";
 import { topupMethodOptions } from "@/lib/topup-methods";
 import { quoteWalletTopup, type TopupQuote } from "@/lib/wallet-policy-api";
 import { walletErrorText } from "@/lib/wallet-errors";
@@ -127,7 +127,7 @@ export function VoucherBuyPanel({ onNavigate }: { onNavigate?: () => void }) {
         {t("walletVoucher.ctaTitle")}
       </p>
       <p className="text-sm leading-6 text-slate-600">{t("walletVoucher.ctaBody")}</p>
-      <Link href={DASHBOARD_VOUCHERS_PATH} onClick={onNavigate} className={`${WALLET_PRIMARY_BUTTON} w-full focus-visible:outline-offset-[-2px] sm:w-auto`}>
+      <Link href={voucherMarketHref({ view: "shop" })} onClick={onNavigate} className={`${WALLET_PRIMARY_BUTTON} w-full focus-visible:outline-offset-[-2px] sm:w-auto`}>
         {t("walletVoucher.cta")}
         <ArrowRight className="size-4 transition-transform duration-200 group-hover:translate-x-1 motion-reduce:transition-none" aria-hidden />
       </Link>
@@ -656,7 +656,7 @@ export function WalletTopupForm({
       </p> : null}
       {!methodOptions.length ? <p className="text-xs text-muted-foreground">{t("marketWallet.noChannelHelp")}</p> : null}
       {!busy && !externalBusy ? (
-        <Link href={DASHBOARD_VOUCHERS_PATH} onClick={onNavigate} className="group inline-flex min-h-11 items-center gap-1 justify-self-start text-sm font-medium text-accent underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring">
+        <Link href={voucherMarketHref({ view: "shop" })} onClick={onNavigate} className="group inline-flex min-h-11 items-center gap-1 justify-self-start text-sm font-medium text-accent underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring">
           <Ticket className="size-4" aria-hidden />{t("walletVoucher.alt")}
           <ArrowRight className="size-4 transition-transform duration-200 group-hover:translate-x-1 motion-reduce:transition-none" aria-hidden />
         </Link>
