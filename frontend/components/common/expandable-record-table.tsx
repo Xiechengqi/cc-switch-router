@@ -42,6 +42,7 @@ export function ExpandableRecordTable<T>({
   ariaLabel,
   empty,
   focusKey,
+  expandedRow,
   onExpandedChange,
 }: {
   rows: readonly T[];
@@ -53,8 +54,10 @@ export function ExpandableRecordTable<T>({
   rowTone?: (row: T) => RecordTone | undefined;
   ariaLabel: string;
   empty?: React.ReactNode;
-  /** Opens and scrolls to this row once it appears, for deep links. */
+  /** Focuses a row when it appears, and opens it in an uncontrolled table. */
   focusKey?: string | null;
+  /** The caller can control a single expanded row, for example from the URL. */
+  expandedRow?: { key: string | null; onChange: (key: string | null) => void };
   onExpandedChange?: (expanded: boolean) => void;
 }) {
   const { t } = useLocaleText();
@@ -62,30 +65,37 @@ export function ExpandableRecordTable<T>({
   const focusedRef = React.useRef<string | null>(null);
   const rootRef = React.useRef<HTMLDivElement>(null);
   const tableId = React.useId();
-  const hasExpandedRows = rows.some(row => expanded.has(rowKey(row)));
+  const controlled = expandedRow !== undefined;
+  const isExpanded = (key: string) => expandedRow ? expandedRow.key === key : expanded.has(key);
+  const hasExpandedRows = rows.some(row => isExpanded(rowKey(row)));
+  const focusRow = focusKey && rows.some(row => rowKey(row) === focusKey) ? focusKey : null;
   React.useEffect(() => {
     onExpandedChange?.(hasExpandedRows);
     return () => onExpandedChange?.(false);
   }, [hasExpandedRows, onExpandedChange]);
 
   const toggle = React.useCallback((key: string) => {
+    if (expandedRow) {
+      expandedRow.onChange(expandedRow.key === key ? null : key);
+      return;
+    }
     setExpanded((current) => {
       const next = new Set(current);
       if (next.has(key)) next.delete(key);
       else next.add(key);
       return next;
     });
-  }, []);
+  }, [expandedRow]);
 
   React.useEffect(() => {
-    if (!focusKey || focusedRef.current === focusKey) return;
-    if (!rows.some((row) => rowKey(row) === focusKey)) return;
-    focusedRef.current = focusKey;
-    setExpanded((current) => current.has(focusKey) ? current : new Set(current).add(focusKey));
-    const target = rootRef.current?.querySelector<HTMLElement>(`[data-record-key="${CSS.escape(focusKey)}"]`);
-    target?.scrollIntoView({ block: "center" });
+    if (focusedRef.current === focusRow) return;
+    focusedRef.current = focusRow;
+    if (!focusRow) return;
+    if (!controlled) setExpanded((current) => current.has(focusRow) ? current : new Set(current).add(focusRow));
+    const target = rootRef.current?.querySelector<HTMLElement>(`[data-record-key="${CSS.escape(focusRow)}"]`);
+    target?.scrollIntoView({ block: controlled ? "nearest" : "center" });
     target?.querySelector<HTMLButtonElement>("[data-record-expand]")?.focus({ preventScroll: true });
-  }, [focusKey, rowKey, rows]);
+  }, [controlled, focusRow]);
 
   if (!rows.length) return <>{empty}</>;
 
@@ -105,7 +115,7 @@ export function ExpandableRecordTable<T>({
         <tbody>
           {rows.map((row, index) => {
             const key = rowKey(row);
-            const open = expanded.has(key);
+            const open = isExpanded(key);
             const tone = rowTone?.(row);
             const detailId = `${tableId}-detail-${index}`;
             const label = rowLabel(row);
@@ -140,7 +150,7 @@ export function ExpandableRecordTable<T>({
                       size="sm" variant="ghost" isIconOnly className="min-h-11 min-w-11"
                       data-record-expand
                       aria-label={t(open ? "recordTable.collapse" : "recordTable.expand", { name: label })}
-                      aria-expanded={open} aria-controls={detailId}
+                      aria-expanded={open} aria-controls={open ? detailId : undefined}
                       onPress={() => toggle(key)}
                     >
                       <ChevronDown aria-hidden className={cn("h-4 w-4 transition-transform motion-reduce:transition-none", open && "rotate-180")} />

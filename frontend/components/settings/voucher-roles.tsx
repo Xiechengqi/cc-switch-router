@@ -7,6 +7,11 @@
 import * as React from "react";
 import { Search, X } from "lucide-react";
 import {
+  ExpandableRecordTable,
+  RecordDetailList,
+  type RecordTableColumn,
+} from "@/components/common/expandable-record-table";
+import {
   action,
   field,
   panel,
@@ -114,30 +119,102 @@ export function VoucherSellersDesk({ actor, refreshKey }: { actor: string; refre
   const list = useVoucherList<VoucherSeller>("sellers", work.revision + refreshKey, search, true);
   const suspended = list.items.filter((s) => s.suspended);
   const active = list.items.filter((s) => !s.suspended);
-  const row = (s: VoucherSeller) => (
-    <li key={s.userId} className="flex min-w-0 flex-wrap items-center justify-between gap-2 py-3 text-sm">
-      <div className="min-w-0">
-        <span className="break-all font-medium text-slate-900">{s.email}</span>
-        <small className="block text-slate-500 tabular-nums">
-          {t(
-            `${s.activeListings} active listings · ${s.openOrders} open orders`,
-            `挂售中 ${s.activeListings} · 进行中订单 ${s.openOrders}`,
+  const select = (id: string | null) => {
+    setSelected(list.items.find((seller) => seller.userId === id) ?? null);
+    setReason("");
+  };
+  const listingsLabel = t("Active listings", "在售挂售");
+  const ordersLabel = t("Open orders", "进行中订单");
+  const columns: RecordTableColumn<VoucherSeller>[] = [
+    {
+      id: "seller",
+      header: t("Seller email", "卖家邮箱"),
+      cell: (seller) => (
+        <span title={seller.email} className="block truncate font-medium">
+          {seller.email}
+        </span>
+      ),
+    },
+    {
+      id: "listings",
+      header: listingsLabel,
+      minWidth: "sm",
+      className: "w-28 text-right",
+      cell: (seller) => <span className="tabular-nums">{seller.activeListings}</span>,
+    },
+    {
+      id: "orders",
+      header: ordersLabel,
+      className: "w-20 text-right sm:w-28",
+      cell: (seller) => <span className="tabular-nums">{seller.openOrders}</span>,
+    },
+  ];
+  const table = (rows: VoucherSeller[], label: string) => (
+    <ExpandableRecordTable
+      rows={rows}
+      rowKey={(seller) => seller.userId}
+      rowLabel={(seller) => seller.email}
+      columns={columns}
+      ariaLabel={label}
+      expandedRow={{ key: selected?.userId ?? null, onChange: select }}
+      renderDetail={(seller) => (
+        <div className="grid min-w-0 gap-3">
+          <RecordDetailList items={[
+            {
+              label: t("Seller email", "卖家邮箱"),
+              value: <span className="break-all">{seller.email}</span>,
+            },
+            { label: listingsLabel, value: seller.activeListings },
+            { label: ordersLabel, value: seller.openOrders },
+            ...(seller.suspended && seller.reason ? [{
+              label: t("Suspension reason", "暂停原因"),
+              value: <span className="whitespace-pre-wrap">{seller.reason}</span>,
+            }] : []),
+          ]} />
+          {selected && (
+            <form
+              className="grid min-w-0 gap-2 border-t border-border pt-3"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const text = reason.trim();
+                if (!text || work.busy) return;
+                void work.run(
+                  {
+                    action: "suspend",
+                    userId: selected.userId,
+                    version: selected.version,
+                    suspended: !selected.suspended,
+                    reason: text,
+                  },
+                  () => setSelected((current) => current?.userId === selected.userId ? null : current),
+                );
+              }}
+            >
+              <label className="grid min-w-0 gap-1 text-sm">
+                {t("Reason (recorded in the audit log)", "原因（写入审计记录）")}
+                <textarea
+                  required
+                  rows={3}
+                  maxLength={500}
+                  className={field}
+                  value={reason}
+                  disabled={work.busy}
+                  onChange={(e) => setReason(e.target.value)}
+                />
+              </label>
+              <div className="flex flex-wrap gap-2">
+                <button className={primary} disabled={work.busy || !reason.trim()}>
+                  {selected.suspended ? t("Confirm restore", "确认恢复出售") : t("Confirm suspension", "确认暂停出售")}
+                </button>
+                <button type="button" className={action} disabled={work.busy} onClick={() => select(null)}>
+                  {t("Cancel", "取消")}
+                </button>
+              </div>
+            </form>
           )}
-        </small>
-        {s.suspended && s.reason && <small className="block break-words text-amber-700">{s.reason}</small>}
-      </div>
-      <button
-        type="button"
-        className={action}
-        disabled={work.busy}
-        onClick={() => {
-          setSelected(s);
-          setReason("");
-        }}
-      >
-        {s.suspended ? t("Restore selling", "恢复出售") : t("Suspend selling", "暂停出售")}
-      </button>
-    </li>
+        </div>
+      )}
+    />
   );
   return (
     <section className="grid min-w-0 gap-4" aria-labelledby="voucher-sellers-title">
@@ -175,61 +252,13 @@ export function VoucherSellersDesk({ actor, refreshKey }: { actor: string; refre
         )}
       </p>
       <Feedback work={work} />
-      {selected && (
-        <form
-          className={panel}
-          onSubmit={(e) => {
-            e.preventDefault();
-            const text = reason.trim();
-            if (!text || work.busy) return;
-            void work.run(
-              {
-                action: "suspend",
-                userId: selected.userId,
-                version: selected.version,
-                suspended: !selected.suspended,
-                reason: text,
-              },
-              () => {
-                setSelected(null);
-                setReason("");
-              },
-            );
-          }}
-        >
-          <p className="break-all text-sm font-medium">
-            {selected.suspended ? t("Restore selling for", "恢复出售：") : t("Suspend selling for", "暂停出售：")}{" "}
-            {selected.email}
-          </p>
-          <label className="grid gap-1 text-sm">
-            {t("Reason (recorded in the audit log)", "原因（写入审计记录）")}
-            <textarea
-              required
-              rows={3}
-              maxLength={500}
-              className={field}
-              value={reason}
-              disabled={work.busy}
-              onChange={(e) => setReason(e.target.value)}
-            />
-          </label>
-          <div className="flex flex-wrap gap-2">
-            <button className={primary} disabled={work.busy || !reason.trim()}>
-              {selected.suspended ? t("Confirm restore", "确认恢复") : t("Confirm suspension", "确认暂停")}
-            </button>
-            <button type="button" className={action} disabled={work.busy} onClick={() => setSelected(null)}>
-              {t("Cancel", "取消")}
-            </button>
-          </div>
-        </form>
-      )}
       {!!suspended.length && (
         <section className="grid gap-2" aria-labelledby="voucher-sellers-suspended">
           <h4 id="voucher-sellers-suspended" className={HEADING.replace("text-slate-500", "text-amber-700")}>
             {t("Suspended", "已暂停")}
             <span className="ml-1.5 tabular-nums text-amber-600">{suspended.length}</span>
           </h4>
-          <ul className="divide-y divide-border">{suspended.map(row)}</ul>
+          {table(suspended, t("Suspended voucher sellers", "已暂停的卡密卖家"))}
         </section>
       )}
       {!!active.length && (
@@ -241,7 +270,7 @@ export function VoucherSellersDesk({ actor, refreshKey }: { actor: string; refre
             {t("Selling", "可出售")}
             <span className="ml-1.5 tabular-nums text-slate-400">{active.length}</span>
           </h4>
-          <ul className="divide-y divide-border">{active.map(row)}</ul>
+          {table(active, t("Active voucher sellers", "可出售的卡密卖家"))}
         </section>
       )}
       {!list.items.length && !list.loading && !list.error && (

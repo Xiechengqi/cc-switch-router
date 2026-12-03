@@ -424,8 +424,8 @@ function SignedInMarket({
         <VoucherOperations
           actor={actor}
           owner={canManageFinance}
-          initialId=""
-          onSelect={() => {}}
+          initialId={linked.order}
+          onSelect={(id) => choose("audit", { order: id })}
           refreshKey={work.revision}
         />
       ) : null}

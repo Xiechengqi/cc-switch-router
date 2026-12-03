@@ -1,7 +1,12 @@
 "use client";
 import * as React from "react";
+import {
+  ExpandableRecordTable,
+  type RecordTableColumn,
+} from "@/components/common/expandable-record-table";
 import { ApiError } from "@/lib/api";
 import {
+  faceLabel,
   money,
   multiplierText,
   rateText,
@@ -21,7 +26,6 @@ import {
   errorLine,
   field,
   heading,
-  panel,
   primary,
   PageEnd,
   useStatus,
@@ -47,7 +51,7 @@ export function VoucherOrders({
   casesOnly?: boolean;
   /** The caller's side to list: "buyer" in the shop's Mine, "seller" in Selling. */
   role?: "buyer" | "seller";
-  /** Render nothing (but an opened order) while the list is empty and unfiltered. */
+  /** Render nothing while the list is empty and no order or filter is open. */
   hideEmpty?: boolean;
   initialId?: string;
   onSelect?: (id: string) => void;
@@ -72,21 +76,42 @@ export function VoucherOrders({
     "",
     admin ? "" : role,
   );
-  const select = (value: string) => {
+  const select = (key: string | null) => {
+    const value = key ?? "";
     setId(value);
     onSelect?.(value);
   };
   React.useEffect(() => {
     setId(initialId);
   }, [initialId]);
+  const { order = null, error = "" } =
+    useOrderDetail(id, admin, work.revision) ?? {};
+  const otherRole =
+    !admin && role && order && order.role !== role && order.role !== "handler"
+      ? order.role
+      : null;
+  const otherRoleRef = React.useRef(onOtherRole);
+  otherRoleRef.current = onOtherRole;
+  React.useEffect(() => {
+    if (otherRole) otherRoleRef.current?.(otherRole, id);
+  }, [id, otherRole]);
+
+  // A linked order can be outside the loaded pages, search, or case list.
+  const inList = list.items.some((item) => item.id === id);
+  const opened = otherRole ? null : order;
+  const rows = opened
+    ? inList
+      ? list.items.map((item) => item.id === id && item.version <= opened.version ? opened : item)
+      : [opened, ...list.items]
+    : list.items;
   // Orders waiting on this user come first: a buyer who still has to pay, a
   // seller who has to check a payment. Handlers see every case as theirs.
   const needsMe = (o: Order) =>
     !admin &&
     ((o.role === "buyer" && o.state === "awaiting_payment") ||
       (o.role === "seller" && ["paid", "disputed"].includes(o.state)));
-  const attention = list.items.filter(needsMe);
-  const rest = admin ? list.items : list.items.filter((o) => !needsMe(o));
+  const attention = rows.filter(needsMe);
+  const rest = admin ? rows : rows.filter((o) => !needsMe(o));
   const title = casesOnly
     ? t("Cases", "争议案件")
     : role === "buyer"
@@ -94,62 +119,110 @@ export function VoucherOrders({
       : role === "seller"
         ? t("Sales orders", "卖出订单")
         : t("Orders", "交易订单");
-  const empty = !list.loading && !list.items.length && !list.error;
-  const opened = id ? (
-    <OrderView
-      key={id}
-      id={id}
-      work={work}
-      admin={admin}
-      onClose={() => select("")}
-      onInventory={onInventory}
-      onLoaded={(order) => {
-        if (!admin && role && order.role !== role && order.role !== "handler")
-          onOtherRole?.(order.role, order.id);
-      }}
-    />
-  ) : null;
+  const attentionTitle =
+    role === "buyer"
+      ? t("Waiting for your payment", "待你付款")
+      : role === "seller"
+        ? t("Check the payment", "待你确认收款")
+        : t("Needs you", "待你处理");
+  const restTitle = t("Other orders", "其他订单");
+  const empty = !list.loading && !rows.length && !list.error && !id;
   const hidden = hideEmpty && empty && !search;
-  if (hidden && !children) return opened;
-  const row = (o: Order) => (
-    <li key={o.id}>
-      <button
-        type="button"
-        aria-current={o.id === id ? "true" : undefined}
-        className="grid w-full min-w-0 gap-1 px-4 py-3 text-left transition-colors hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-[current=true]:bg-sky-50"
-        onClick={() => select(o.id)}
-      >
-        <span className="flex min-w-0 flex-wrap items-baseline justify-between gap-2">
+  if (hidden && children === undefined) return null;
+
+  const columns: RecordTableColumn<Order>[] = [
+    {
+      id: "order",
+      header: t("Order", "订单"),
+      cell: (o) => (
+        <div className="grid min-w-0 gap-0.5">
           <span className="font-semibold tabular-nums text-slate-900">
-            {money(o.faceMinor)} × {o.quantity}
+            {faceLabel(o.faceMinor)} × {o.quantity}
             {!admin && !role ? (
-              <span className="ml-2 text-xs font-normal text-slate-500">
+              <span className="ml-1.5 text-xs font-normal text-slate-500">
                 {o.role === "buyer"
                   ? t("Buying", "买入")
                   : t("Selling", "卖出")}
               </span>
             ) : null}
           </span>
-          <span
-            className={
-              needsMe(o)
-                ? "text-sm font-medium text-amber-700"
-                : "text-sm text-slate-600"
-            }
-          >
-            {status(o.state)}
+          <span title={o.id} className="truncate font-mono text-xs text-slate-500">
+            {o.id.slice(-8)}
           </span>
+        </div>
+      ),
+    },
+    {
+      id: "state",
+      header: t("Status", "状态"),
+      className: "w-20 sm:w-32",
+      cell: (o) => (
+        <span className={cn(
+          "block break-words text-xs sm:text-sm",
+          needsMe(o) ? "font-medium text-amber-700" : "text-slate-600",
+        )}>
+          {status(o.state)}
         </span>
-        <span className="text-xs text-slate-500">
-          {t("Offline price", "线下总价")}{" "}
-          {money(o.priceMinor * o.quantity, o.currency)} ·{" "}
+      ),
+    },
+    {
+      id: "price",
+      header: t("Offline total", "线下总价"),
+      className: "w-[4.75rem] text-right sm:w-28",
+      cell: (o) => (
+        <span className="block break-words tabular-nums">
+          {money(o.priceMinor * o.quantity, o.currency)}
+        </span>
+      ),
+    },
+    {
+      id: "created",
+      header: t("Ordered at", "下单时间"),
+      minWidth: "md",
+      className: "w-40",
+      cell: (o) => (
+        <time dateTime={o.createdAt} className="text-xs text-slate-600">
           {new Date(o.createdAt).toLocaleString()}
-        </span>
-      </button>
-    </li>
+        </time>
+      ),
+    },
+  ];
+  const table = (items: Order[], label: string) => (
+    <ExpandableRecordTable
+      rows={items}
+      rowKey={(item) => item.id}
+      rowLabel={(item) => t(`order ${item.id.slice(-8)}`, `订单 ${item.id.slice(-8)}`)}
+      ariaLabel={label}
+      columns={columns}
+      expandedRow={{ key: id || null, onChange: select }}
+      focusKey={id}
+      renderDetail={(item) => (
+        <OrderView
+          key={item.id}
+          id={item.id}
+          order={opened && opened.version >= item.version ? opened : null}
+          error={error}
+          work={work}
+          admin={admin}
+          onInventory={onInventory}
+        />
+      )}
+    />
   );
-  const listClass =
-    "divide-y divide-slate-200 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm";
+  const linkStatus = id && !inList && !order && (
+    error ? (
+      <div role="alert" className={cn(errorLine, "flex flex-wrap items-center justify-between gap-2")}>
+        <span className="min-w-0 break-words">{error}</span>
+        <button type="button" className={action} onClick={() => select(null)}>
+          {t("Close", "关闭")}
+        </button>
+      </div>
+    ) : !list.loading && (
+      <p role="status" className="text-sm text-slate-500">
+        {t("Loading order…", "正在加载订单…")}
+      </p>
+    )
+  );
   const toolbar = (
     <div className="flex min-w-0 flex-wrap items-center gap-2">
       <h2 id="voucher-orders-all" className={heading}>
@@ -187,19 +260,13 @@ export function VoucherOrders({
         id="voucher-orders-attention"
         className={cn(heading, "text-amber-700")}
       >
-        {role === "buyer"
-          ? t("Waiting for your payment", "待你付款")
-          : role === "seller"
-            ? t("Check the payment", "待你确认收款")
-            : t("Needs you", "待你处理")}
+        {attentionTitle}
         <Count
           value={list.next ? 0 : attention.length}
           className="text-amber-600"
         />
       </h3>
-      <ul className={cn(listClass, "border-amber-200")}>
-        {attention.map(row)}
-      </ul>
+      {table(attention, attentionTitle)}
     </section>
   ) : null;
   const emptyNote = empty && (
@@ -219,7 +286,6 @@ export function VoucherOrders({
   if (children !== undefined)
     return (
       <div className="grid min-w-0 gap-5">
-        {opened}
         {attentionLane}
         {children}
         {hidden ? null : (
@@ -228,9 +294,8 @@ export function VoucherOrders({
             className="grid gap-2 pt-5"
           >
             {toolbar}
-            {rest.length ? (
-              <ul className={listClass}>{rest.map(row)}</ul>
-            ) : null}
+            {linkStatus}
+            {table(rest, title)}
             {emptyNote}
             {!rest.length && attention.length && !list.loading ? (
               <p className="text-sm text-slate-500">
@@ -247,89 +312,99 @@ export function VoucherOrders({
     );
   return (
     <div className="grid min-w-0 gap-4">
-      {opened}
       {toolbar}
+      {linkStatus}
       {attentionLane}
       {rest.length ? (
-        attention.length ? (
-          <section
-            aria-labelledby="voucher-orders-rest"
-            className="grid gap-2 pt-5"
-          >
+        <section
+          aria-labelledby={attention.length ? "voucher-orders-rest" : "voucher-orders-all"}
+          className={cn("grid min-w-0 gap-2", attention.length > 0 && "pt-5")}
+        >
+          {attention.length ? (
             <h3 id="voucher-orders-rest" className={heading}>
-              {t("Other orders", "其他订单")}
+              {restTitle}
               <Count value={list.next ? 0 : rest.length} />
             </h3>
-            <ul className={listClass}>{rest.map(row)}</ul>
-          </section>
-        ) : (
-          <ul className={listClass}>{rest.map(row)}</ul>
-        )
+          ) : null}
+          {table(rest, attention.length ? restTitle : title)}
+        </section>
       ) : null}
       {emptyNote}
       <PageEnd list={list} />
     </div>
   );
 }
-function OrderView({
-  id,
-  work,
-  admin,
-  onClose,
-  onInventory,
-  onLoaded,
-}: {
-  id: string;
-  work: Actions;
-  admin: boolean;
-  onClose: () => void;
-  onInventory?: (orderId: string) => void;
-  onLoaded?: (order: OrderDetail) => void;
-}) {
-  const loaded = React.useRef(onLoaded);
-  loaded.current = onLoaded;
-  const t = useVText(),
-    status = useStatus();
-  const [order, setOrder] = React.useState<OrderDetail | null>(null),
-    [error, setError] = React.useState("");
-  const [showHistory, setShowHistory] = React.useState(false);
-  const [note, setNote] = React.useState(""),
-    [checked, setChecked] = React.useState(false),
-    [clock, setClock] = React.useState(voucherNow);
+
+/** Keep one authorized detail read alive as the selected row moves between tables. */
+function useOrderDetail(id: string, admin: boolean, revision: number) {
+  const [read, setRead] = React.useState<{
+    id: string;
+    admin: boolean;
+    order: OrderDetail | null;
+    error: string;
+  } | null>(null);
   React.useEffect(() => {
-    let live = true,
-      seq = 0;
+    setRead((current) =>
+      current?.id === id && current.admin === admin ? current : null,
+    );
+    if (!id) return;
+    let live = true;
+    let sequence = 0;
     const load = async () => {
-      const request = ++seq;
+      const request = ++sequence;
       try {
-        const v = await voucherRead<OrderDetail>("order", { id }, admin);
-        if (live && seq === request) {
-          setOrder(v);
-          setError("");
-          loaded.current?.(v);
-        }
+        const order = await voucherRead<OrderDetail>("order", { id }, admin);
+        if (live && request === sequence)
+          setRead({ id, admin, order, error: "" });
       } catch (e) {
-        if (live && seq === request) {
-          setError(e instanceof Error ? e.message : String(e));
-          if (e instanceof ApiError && [401, 403, 404].includes(e.status))
-            setOrder(null);
-        }
+        if (!live || request !== sequence) return;
+        const denied = e instanceof ApiError && [401, 403, 404].includes(e.status);
+        setRead((current) => ({
+          id,
+          admin,
+          order: !denied && current?.id === id && current.admin === admin
+            ? current.order
+            : null,
+          error: e instanceof Error ? e.message : String(e),
+        }));
       }
     };
     void load();
     const timer = setInterval(() => {
       if (document.visibilityState === "visible") void load();
     }, 12000);
-    const tick = setInterval(() => setClock(voucherNow()), 1000);
     return () => {
       live = false;
       clearInterval(timer);
-      clearInterval(tick);
     };
-  }, [id, admin, work.revision]);
+  }, [id, admin, revision]);
+  return read?.id === id && read.admin === admin ? read : null;
+}
+
+function OrderView({
+  id,
+  order,
+  error,
+  work,
+  admin,
+  onInventory,
+}: {
+  id: string;
+  order: OrderDetail | null;
+  error: string;
+  work: Actions;
+  admin: boolean;
+  onInventory?: (orderId: string) => void;
+}) {
+  const t = useVText();
+  const [showHistory, setShowHistory] = React.useState(false);
+  const [note, setNote] = React.useState(""),
+    [checkedVersion, setCheckedVersion] = React.useState<number | null>(null),
+    [clock, setClock] = React.useState(voucherNow);
   React.useEffect(() => {
-    setChecked(false);
-  }, [order?.version]);
+    const tick = setInterval(() => setClock(voucherNow()), 1000);
+    return () => clearInterval(tick);
+  }, []);
   const handle = (
     operation: Extract<VoucherCommand, { action: "order" }>["operation"],
   ) => {
@@ -344,7 +419,7 @@ function OrderView({
         },
         () => {
           setNote("");
-          setChecked(false);
+          setCheckedVersion(null);
         },
       );
   };
@@ -362,27 +437,15 @@ function OrderView({
         },
         () => {
           setNote("");
-          setChecked(false);
+          setCheckedVersion(null);
         },
       );
   };
   if (!order)
     return (
-      <section className={panel}>
-        <p
-          role="status"
-          className={error ? errorLine : "text-sm text-slate-500"}
-        >
-          {error || t("Loading order…", "正在加载订单…")}
-        </p>
-        <button
-          type="button"
-          className={cn(action, "justify-self-start")}
-          onClick={onClose}
-        >
-          {t("Close", "关闭")}
-        </button>
-      </section>
+      <p role={error ? "alert" : "status"} className={error ? errorLine : "text-sm text-slate-500"}>
+        {error || t("Loading order…", "正在加载订单…")}
+      </p>
     );
   const buyer = order.role === "buyer",
     seller = order.role === "seller",
@@ -393,23 +456,16 @@ function OrderView({
   const lateReport =
     buyer && ["expired", "cancelled"].includes(order.state) && !order.lateState;
   const independent = admin && order.role === "handler";
+  const checked = checkedVersion === order.version;
   const confirmed = checked && !work.busy && !error;
   return (
-    <article className={panel}>
-      <header className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-base font-semibold tracking-tight text-slate-900">
-          {status(order.state)}
-        </h2>
-        <button type="button" className={action} onClick={onClose}>
-          {t("Close details", "关闭详情")}
-        </button>
-      </header>
+    <article className="grid min-w-0 gap-3">
       {error && (
         <p role="alert" className={errorLine}>
           {error}
         </p>
       )}
-      <dl className="grid grid-cols-2 gap-3">
+      <dl className="grid min-w-0 grid-cols-2 gap-3 sm:grid-cols-3">
         <div>
           <dt className="text-xs text-slate-500">
             {t("Wallet value", "可兑余额")}
@@ -438,6 +494,12 @@ function OrderView({
                   )}
             </dd>
           ) : null}
+        </div>
+        <div>
+          <dt className="text-xs text-slate-500">{t("Ordered at", "下单时间")}</dt>
+          <dd className="text-sm text-slate-900">
+            <time dateTime={order.createdAt}>{new Date(order.createdAt).toLocaleString()}</time>
+          </dd>
         </div>
       </dl>
       <p className="break-all text-xs text-slate-500">
@@ -553,7 +615,7 @@ function OrderView({
             type="checkbox"
             className="mt-0.5 size-4 shrink-0"
             checked={checked}
-            onChange={(e) => setChecked(e.target.checked)}
+            onChange={(e) => setCheckedVersion(e.target.checked ? order.version : null)}
           />
           {admin
             ? t(
@@ -657,7 +719,7 @@ function OrderView({
               onClick={() => resolve("falsePayment")}
             >
               {t(
-                "Verified false payment · return cards",
+                "False payment · return cards",
                 "核实虚假付款并归还卡密",
               )}
             </button>

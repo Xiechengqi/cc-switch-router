@@ -3,6 +3,11 @@
 import * as React from "react";
 import Link from "next/link";
 import { useAuth } from "@/components/auth/auth-provider";
+import {
+  ExpandableRecordTable,
+  RecordDetailList,
+  type RecordTableColumn,
+} from "@/components/common/expandable-record-table";
 import { UnderlineTabs } from "@/components/common/underline-tabs";
 import {
   action,
@@ -11,6 +16,7 @@ import {
   primary,
   Feedback,
   PageEnd,
+  ShortId,
   useStatus,
   useVoucherActions,
   useVoucherList,
@@ -295,6 +301,38 @@ function OwnerInventory({ work, revision }: { work: Actions; revision: number })
   const [selected, setSelected] = React.useState<Card | null>(null),
     [reason, setReason] = React.useState("");
   const list = useVoucherList<Card>("cards", revision, search, true);
+  const select = (id: string | null) => {
+    setSelected(list.items.find((card) => card.id === id) ?? null);
+    setReason("");
+  };
+  const columns: RecordTableColumn<Card>[] = [
+    {
+      id: "card",
+      header: t("Card number", "卡号"),
+      cell: (card) => (
+        <span title={card.id} className="block truncate font-mono text-xs">
+          {card.id.slice(-8)}
+        </span>
+      ),
+    },
+    {
+      id: "face",
+      header: t("Face value", "面额"),
+      className: "w-20 text-right sm:w-28",
+      cell: (card) => <span className="tabular-nums">{money(card.faceMinor)}</span>,
+    },
+    {
+      id: "state",
+      header: t("Status", "状态"),
+      className: "w-24 sm:w-36",
+      cell: (card) => (
+        <span className="block break-words text-xs sm:text-sm">
+          {status(card.state)}
+          {card.frozen && <span className="block text-amber-700">{t("Frozen", "已冻结")}</span>}
+        </span>
+      ),
+    },
+  ];
   React.useEffect(() => {
     let live = true;
     voucherRead<Overview>("overview", {}, true)
@@ -348,7 +386,7 @@ function OwnerInventory({ work, revision }: { work: Actions; revision: number })
           className="flex flex-wrap items-end gap-2"
           onSubmit={(e) => {
             e.preventDefault();
-            setSelected(null);
+            select(null);
             setSearch(query.trim());
           }}
         >
@@ -358,77 +396,81 @@ function OwnerInventory({ work, revision }: { work: Actions; revision: number })
           </label>
           <button className={action}>{t("Find", "查询")}</button>
         </form>
-        <ul className="divide-y divide-border">
-          {list.items.map((c) => (
-            <li key={c.id} className="flex min-w-0 flex-wrap items-center justify-between gap-2 py-3">
-              <div className="min-w-0">
-                <strong>{money(c.faceMinor)}</strong> · {status(c.state)}{" "}
-                {c.frozen ? t("· Frozen", "· 已冻结") : ""}
-                <small className="block break-all text-muted-foreground">{c.id}</small>
-              </div>
-              {c.state !== "redeemed" && (
-                <button
-                  className={action}
-                  disabled={work.busy}
-                  onClick={() => {
-                    setSelected(c);
-                    setReason("");
+        <ExpandableRecordTable
+          rows={list.items}
+          rowKey={(card) => card.id}
+          rowLabel={(card) => t(`card ${card.id.slice(-8)}`, `卡号尾号 ${card.id.slice(-8)}`)}
+          columns={columns}
+          ariaLabel={t("Card inventory", "卡密库存")}
+          expandedRow={{ key: selected?.id ?? null, onChange: select }}
+          renderDetail={(card) => (
+            <div className="grid min-w-0 gap-3">
+              <RecordDetailList items={[
+                {
+                  label: t("Card number", "卡号"),
+                  value: <span className="break-all font-mono">{card.id}</span>,
+                },
+                ...(card.batchId ? [{
+                  label: t("Issue batch", "制卡批次"),
+                  value: <ShortId id={card.batchId} label={["batch number", "批次号"]} />,
+                }] : []),
+                ...(card.orderId ? [{
+                  label: t("Order", "订单"),
+                  value: <ShortId id={card.orderId} label={["order number", "订单号"]} />,
+                }] : []),
+                ...(card.exportId ? [{
+                  label: t("Legacy export batch", "旧导出批次"),
+                  value: <ShortId id={card.exportId} label={["export batch number", "导出批次号"]} />,
+                }] : []),
+              ]} />
+              {selected && card.state !== "redeemed" && (
+                <form
+                  className="grid min-w-0 gap-2 border-t border-border pt-3"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const text = reason.trim();
+                    if (!text || work.busy) return;
+                    void work.run(
+                      {
+                        action: "freeze",
+                        cardId: selected.id,
+                        version: selected.version,
+                        frozen: !selected.frozen,
+                        reason: text,
+                      },
+                      () => setSelected((current) => current?.id === selected.id ? null : current),
+                    );
                   }}
                 >
-                  {c.frozen ? t("Unfreeze", "解冻") : t("Freeze", "冻结")}
-                </button>
+                  <label className="grid min-w-0 gap-1 text-sm">
+                    {t("Reason for the change", "变更原因")}
+                    <textarea
+                      required
+                      rows={3}
+                      maxLength={800}
+                      className={field}
+                      value={reason}
+                      disabled={work.busy}
+                      onChange={(e) => setReason(e.target.value)}
+                    />
+                  </label>
+                  <div className="flex flex-wrap gap-2">
+                    <button disabled={work.busy || !reason.trim()} className={primary}>
+                      {selected.frozen ? t("Confirm unfreeze", "确认解冻") : t("Confirm freeze", "确认冻结")}
+                    </button>
+                    <button type="button" className={action} disabled={work.busy} onClick={() => select(null)}>
+                      {t("Cancel", "取消")}
+                    </button>
+                  </div>
+                </form>
               )}
-            </li>
-          ))}
-        </ul>
+            </div>
+          )}
+        />
         {!list.items.length && !list.loading && !list.error && (
           <p>{t("No matching cards.", "没有符合条件的卡密。")}</p>
         )}
         <PageEnd list={list} />
-        {selected && (
-          <form
-            className="grid gap-2 border-t border-border pt-4"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (reason.trim())
-                void work.run(
-                  {
-                    action: "freeze",
-                    cardId: selected.id,
-                    version: selected.version,
-                    frozen: !selected.frozen,
-                    reason: reason.trim(),
-                  },
-                  () => {
-                    setSelected(null);
-                    setReason("");
-                  },
-                );
-            }}
-          >
-            <p className="break-all text-sm">
-              {money(selected.faceMinor)} · {selected.id}
-            </p>
-            <label>
-              {t("Reason for the change", "变更原因")}
-              <textarea
-                required
-                maxLength={800}
-                className={field}
-                value={reason}
-                onChange={(e) => setReason(e.target.value)}
-              />
-            </label>
-            <div className="flex gap-2">
-              <button disabled={work.busy || !reason.trim()} className={primary}>
-                {selected.frozen ? t("Confirm unfreeze", "确认解冻") : t("Confirm freeze", "确认冻结")}
-              </button>
-              <button type="button" className={action} disabled={work.busy} onClick={() => setSelected(null)}>
-                {t("Cancel", "取消")}
-              </button>
-            </div>
-          </form>
-        )}
       </section>
     </>
   );

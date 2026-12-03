@@ -1,11 +1,13 @@
 "use client";
 import * as React from "react";
+import { Button } from "@heroui/react";
 import { Check, Copy, Lock, RefreshCw, RotateCw } from "lucide-react";
 import {
   faceLabel,
   money,
   multiplierText,
   type Card,
+  type Listing,
 } from "@/lib/market-vouchers";
 import { cn } from "@/lib/utils";
 import { useStatus, useVText } from "./voucher-controls";
@@ -73,65 +75,51 @@ function Surface({
   );
 }
 
-/** The big face value and its caption. */
-function Numeral({ faceMinor }: { faceMinor: number }) {
-  const t = useVText();
-  const tier = voucherTier(faceMinor);
+function Numeral({
+  faceMinor,
+  className,
+}: {
+  faceMinor: number;
+  className?: string;
+}) {
   return (
-    <div className="grid gap-0.5">
-      <span
-        className={cn(
-          "font-semibold leading-none tracking-[-0.02em] tabular-nums",
-          numeral[tier],
-        )}
-      >
-        {faceLabel(faceMinor)}
-      </span>
-      <span className="voucher-muted text-xs font-medium">
-        {t("Balance card", "余额卡")}
-      </span>
-    </div>
+    <span
+      className={cn(
+        "font-semibold leading-none tracking-[-0.02em] tabular-nums",
+        numeral[voucherTier(faceMinor)],
+        className,
+      )}
+    >
+      {faceLabel(faceMinor)}
+    </span>
   );
 }
 
-/**
- * The static front of a face value: the shop's offers. `count` above one
- * stacks up to two more cards behind it.
- */
-export function VoucherCardArt({
-  faceMinor,
-  count = 1,
-  corner,
-  footer,
+export function VoucherListingCard({
+  listing,
+  authed,
+  busy,
+  onBuy,
 }: {
-  faceMinor: number;
-  count?: number;
-  /** Top right: badges such as the multiplier. */
-  corner?: React.ReactNode;
-  /** Bottom row, beside nothing: stock or the seller's tag. */
-  footer?: React.ReactNode;
+  listing: Listing;
+  authed: boolean;
+  busy: boolean;
+  onBuy: () => void;
 }) {
+  const t = useVText();
+  const termsId = React.useId();
+  const { faceMinor, priceMinor, currency, method, stock, mine, sellerTag } =
+    listing;
   const tier = voucherTier(faceMinor);
-  const layers = Math.min(2, Math.max(0, count - 1));
-  const card = (
-    <div className={cn("voucher-card", shell)}>
-      <Surface
-        tier={tier}
-        className="voucher-card__face flex flex-col justify-between p-4"
-      >
-        <div className="flex min-h-6 flex-wrap items-start justify-end gap-1">
-          {corner}
-        </div>
-        <Numeral faceMinor={faceMinor} />
-        <div className="flex min-h-5 items-center justify-between gap-2 text-xs">
-          {footer}
-        </div>
-      </Surface>
-    </div>
-  );
-  if (!layers) return card;
+  const layers = Math.min(2, Math.max(0, stock - 1));
+  const price = priceMinor === null ? "—" : money(priceMinor, currency);
+  const perDollar =
+    priceMinor === null
+      ? "—"
+      : money(Math.round((priceMinor * 100) / faceMinor), currency);
+
   return (
-    <div className="voucher-stack">
+    <li className={cn("flex min-w-0 flex-col", layers > 0 && "voucher-stack")}>
       {Array.from({ length: layers }, (_, i) => (
         <Surface
           key={i}
@@ -140,13 +128,71 @@ export function VoucherCardArt({
           className="voucher-stack__layer"
         />
       ))}
-      {card}
-    </div>
+      <div className="voucher-card flex min-w-0 flex-1 flex-col">
+        <Surface
+          tier={tier}
+          className="flex min-w-0 flex-1 flex-col gap-3 overflow-hidden rounded-[inherit] p-3.5 shadow-sm"
+        >
+          <div id={termsId} className="flex flex-wrap items-start gap-x-3 gap-y-1">
+            <div className="shrink-0">
+              <span className="sr-only">{t("Face value", "面额")}{" "}</span>
+              <Numeral faceMinor={faceMinor} className="text-3xl" />
+            </div>
+            <div className="min-w-0 grow basis-28 text-right">
+              <p className="text-sm leading-snug">
+                <span className="font-semibold whitespace-nowrap tabular-nums">
+                  <span className="sr-only">
+                    {t("Price per card", "单张售价")}{" "}
+                  </span>
+                  {price}
+                </span>
+                <span aria-hidden="true">{" · "}</span>
+                <span className="text-xs [overflow-wrap:anywhere]">
+                  <span className="sr-only">{t("Pay by", "付款方式")}{" "}</span>
+                  {method}
+                </span>
+              </p>
+              <p className="mt-0.5 text-xs">
+                {t("Per $1 of balance", "每 $1 余额")}{" "}
+                <span className="whitespace-nowrap tabular-nums">{perDollar}</span>
+              </p>
+            </div>
+          </div>
+          <div className="mt-auto flex flex-wrap items-center gap-x-3 gap-y-2">
+            <div className="flex min-w-0 grow basis-28 flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs">
+              <span className="font-medium whitespace-nowrap tabular-nums">
+                {t(`${stock} in stock`, `${stock} 张在售`)}
+              </span>
+              {mine ? (
+                <span>{t("Mine", "我的")}</span>
+              ) : sellerTag ? (
+                <span className="font-mono [overflow-wrap:anywhere]">
+                  <span className="sr-only">{t("Seller", "卖家")}{" "}</span>
+                  #{sellerTag}
+                </span>
+              ) : null}
+            </div>
+            {mine ? null : (
+              <Button
+                size="sm"
+                variant="outline"
+                className="ml-auto h-9 shrink-0 outline-offset-[-2px]! outline-ring!"
+                aria-describedby={termsId}
+                isDisabled={busy}
+                onPress={onBuy}
+              >
+                {authed ? t("Buy", "购买") : t("Sign in to buy", "登录后购买")}
+              </Button>
+            )}
+          </div>
+        </Surface>
+      </div>
+    </li>
   );
 }
 
 /** A badge on a card face: white glass over any tier. */
-export function CardBadge({
+function CardBadge({
   children,
   className,
 }: {
@@ -259,10 +305,16 @@ export function VoucherCard({
         />
         {stateText}
       </div>
-      <Numeral faceMinor={card.faceMinor} />
+      <div className="grid gap-0.5">
+        <Numeral faceMinor={card.faceMinor} />
+        <span className="voucher-muted text-xs font-medium">
+          {t("Balance card", "余额卡")}
+        </span>
+      </div>
       <div className="flex min-h-6 flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs">
-        <span className="voucher-muted font-mono" title={card.id}>
-          № {tail(card.id)}
+        <span className="voucher-muted" title={card.id}>
+          {t("Card ending", "尾号")}{" "}
+          <span className="font-mono">{card.id.slice(-8)}</span>
         </span>
         {priced ? (
           <CardBadge>

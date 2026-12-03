@@ -66,17 +66,6 @@ export type VoucherCardSummary = {
 };
 /** The `cards` view; the first page adds `summary`. */
 export type VoucherCardPage = VoucherPage<Card> & { summary?: VoucherCardSummary[] };
-/** A code exports before on-site codes existed made; read-only history now. */
-export type ExportBatch = {
-  id: string;
-  state: "draft" | "active" | "void";
-  quantity: number;
-  totalMinor: number;
-  expiresAt: string;
-  createdAt: string;
-  activatedAt: string | null;
-  faces: { faceMinor: number; quantity: number }[];
-};
 /** How buyers pay a seller: one setup, copied onto every listing. */
 export type VoucherPayment = {
   currency: "USD" | "CNY";

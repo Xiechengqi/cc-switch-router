@@ -1,12 +1,11 @@
 "use client";
 import * as React from "react";
 import { Button } from "@heroui/react";
-import { ChevronRight, Plus, Wallet } from "lucide-react";
+import { Plus, Wallet } from "lucide-react";
 import {
   faceLabel,
   money,
   multiplierText,
-  type ExportBatch,
   type Listing,
   type ListingHiddenReason,
   type VoucherAccess,
@@ -15,11 +14,8 @@ import {
 import { cn } from "@/lib/utils";
 import {
   action,
-  Count,
   errorLine,
   heading,
-  PageEnd,
-  ShortId,
   useVoucherList,
   useVoucherView,
   useVText,
@@ -71,7 +67,6 @@ export function VoucherInventory({
     work,
   );
   const own = useVoucherList<Listing>("myListings", work);
-  const exports = useVoucherList<ExportBatch>("exports", work);
   const profile = payment.data?.payment ?? null;
   const [dialog, setDialog] = React.useState<Dialog | null>(null);
   const capacity = issueCapacity(access);
@@ -203,8 +198,6 @@ export function VoucherInventory({
         onNeedPayment={() => open({ kind: "payment" })}
       />
 
-      <ExportHistory exports={exports} />
-
       {dialog?.kind === "issue" ? (
         <IssueDialog
           access={access}
@@ -229,97 +222,6 @@ export function VoucherInventory({
           onDone={() => setDialog(dialog.then ?? null)}
         />
       ) : null}
-    </section>
-  );
-}
-
-/**
- * Codes exported before cards had on-site codes: read-only now. Those codes
- * stay redeemable; they can no longer be shown.
- */
-function ExportHistory({
-  exports,
-}: {
-  exports: ReturnType<typeof useVoucherList<ExportBatch>>;
-}) {
-  const t = useVText();
-  if (!exports.items.length && !exports.error) return null;
-  const states = {
-    draft: ["bg-slate-300", "text-slate-400", t("Not finished", "未完成")],
-    active: ["bg-emerald-500", "text-emerald-700", t("Exported", "已导出")],
-    void: ["bg-slate-300", "text-slate-400", t("Voided", "已作废")],
-  } as const;
-  return (
-    <section
-      aria-labelledby="voucher-exports"
-      className="grid min-w-0 gap-2 border-t border-slate-200 pt-5"
-    >
-      <details className="group min-w-0">
-        <summary className="flex h-9 w-fit cursor-pointer list-none items-center gap-1 rounded-md px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
-          <ChevronRight
-            className="h-3.5 w-3.5 text-slate-400 transition-transform duration-200 group-open:rotate-90 motion-reduce:transition-none"
-            aria-hidden
-          />
-          <h3 id="voucher-exports" className={heading}>
-            {t("Earlier exports", "历史导出")}
-            <Count value={exports.next ? 0 : exports.items.length} />
-          </h3>
-        </summary>
-        <div className="mt-2 grid gap-2">
-          <p className="text-xs text-slate-500">
-            {t(
-              "Codes from these exports still redeem, but they cannot be shown again.",
-              "这些批次导出的旧格式卡密仍可兑换，但无法再次查看。",
-            )}
-          </p>
-          <ul className="divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white shadow-sm">
-            {exports.items.map((x) => {
-              const [dot, ink, label] = states[x.state];
-              const voided = x.state !== "active";
-              return (
-                <li
-                  key={x.id}
-                  className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 py-1.5 pl-4 pr-2 text-sm"
-                >
-                  <span
-                    className={cn(
-                      "min-w-0 font-medium tabular-nums",
-                      voided ? "text-slate-400" : "text-slate-900",
-                    )}
-                  >
-                    {x.faces.length
-                      ? x.faces
-                          .map(
-                            (f) => `${faceLabel(f.faceMinor)} × ${f.quantity}`,
-                          )
-                          .join(" · ")
-                      : money(x.totalMinor)}
-                  </span>
-                  <span
-                    className={cn(
-                      "inline-flex items-center gap-1.5 text-xs",
-                      ink,
-                    )}
-                  >
-                    <span
-                      aria-hidden
-                      className={cn("size-1.5 rounded-full", dot)}
-                    />
-                    {label}
-                  </span>
-                  <span className="text-xs tabular-nums text-slate-400">
-                    {new Date(x.activatedAt ?? x.createdAt).toLocaleString()}
-                  </span>
-                  <span className="ml-auto">
-                    <ShortId id={x.id} label={["batch number", "批次号"]} />
-                  </span>
-                </li>
-              );
-            })}
-          </ul>
-          <PageEnd list={exports} />
-        </div>
-      </details>
     </section>
   );
 }

@@ -5,7 +5,6 @@
  * buyer has reserved cards. */
 import * as React from "react";
 import { Button, Modal } from "@heroui/react";
-import { Ticket } from "lucide-react";
 import { ROUTER_OPEN_LOGIN_EVENT } from "@/components/dashboard/client-market/host-utils";
 import {
   faceLabel,
@@ -29,20 +28,10 @@ import {
   useVText,
   type Actions,
 } from "./voucher-controls";
-import { CardBadge, VoucherCardArt } from "./voucher-card";
+import { VoucherListingCard } from "./voucher-card";
 
 export const VOUCHER_CARD_GRID =
   "grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4";
-
-/** What one dollar of balance costs on this listing, to compare sellers. */
-function unitPrice(listing: Listing) {
-  return listing.priceMinor === null
-    ? "—"
-    : money(
-        Math.round((listing.priceMinor * 100) / listing.faceMinor),
-        listing.currency,
-      );
-}
 
 /**
  * The listing as it is now; null when it is sold out or taken down, "rate"
@@ -296,104 +285,13 @@ export function VoucherShop({
       {!showMine && items.length ? (
         <ul className={VOUCHER_CARD_GRID}>
           {items.map((listing) => (
-            <li
+            <VoucherListingCard
               key={listing.id}
-              className="flex min-w-0 flex-col gap-3 rounded-xl border border-slate-200 bg-white p-3 shadow-sm transition-shadow duration-200 hover:border-slate-300 hover:shadow-md"
-            >
-              <VoucherCardArt
-                faceMinor={listing.faceMinor}
-                count={listing.stock}
-                corner={
-                  <>
-                    {listing.mine ? (
-                      <CardBadge className="text-sky-800">
-                        {t("Mine", "我的")}
-                      </CardBadge>
-                    ) : null}
-                    <CardBadge>
-                      {multiplierText(listing.effectiveBps)}
-                    </CardBadge>
-                  </>
-                }
-                footer={
-                  <>
-                    <span className="voucher-muted">
-                      {t("Balance per card", "每张到账余额")}
-                    </span>
-                    <CardBadge>
-                      × {listing.stock}
-                      <span className="sr-only">
-                        {t(" in stock", " 张在售")}
-                      </span>
-                    </CardBadge>
-                  </>
-                }
-              />
-              <dl className="grid gap-1 px-1 text-sm">
-                <div className="flex min-w-0 items-baseline justify-between gap-2">
-                  <dt className="text-slate-500">{t("Price", "售价")}</dt>
-                  <dd className="font-semibold tabular-nums text-slate-900">
-                    {listing.priceMinor !== null
-                      ? money(listing.priceMinor, listing.currency)
-                      : "—"}
-                  </dd>
-                </div>
-                <div className="flex min-w-0 items-baseline justify-between gap-2 text-xs">
-                  <dt className="text-slate-500">
-                    {t("Per $1 of balance", "每 $1 余额")}
-                  </dt>
-                  <dd className="tabular-nums text-slate-600">
-                    {unitPrice(listing)}
-                  </dd>
-                </div>
-                <div className="flex min-w-0 items-baseline justify-between gap-2 text-xs">
-                  <dt className="shrink-0 text-slate-500">
-                    {t("Pay by", "付款方式")}
-                  </dt>
-                  <dd
-                    className="min-w-0 truncate text-slate-600"
-                    title={listing.method}
-                  >
-                    {listing.method}
-                  </dd>
-                </div>
-                {listing.sellerTag && !listing.mine ? (
-                  <div className="flex min-w-0 items-baseline justify-between gap-2 text-xs">
-                    <dt className="shrink-0 text-slate-500">
-                      {t("Seller", "卖家")}
-                    </dt>
-                    <dd className="truncate tabular-nums text-slate-600">
-                      #{listing.sellerTag}
-                    </dd>
-                  </div>
-                ) : null}
-              </dl>
-              {listing.mine ? (
-                // Buyers see this card as it is; the seller manages it under Selling.
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="mt-auto h-9 w-full"
-                  isDisabled={!onSell}
-                  onPress={onSell}
-                >
-                  {t("Your listing · manage", "你的挂售 · 去管理")}
-                </Button>
-              ) : (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="mt-auto h-9 w-full"
-                  isDisabled={work.busy}
-                  onPress={() => buy(listing)}
-                >
-                  <Ticket className="size-4" aria-hidden />
-                  {authed
-                    ? t("Buy", "购买")
-                    : t("Sign in to buy", "登录后购买")}
-                </Button>
-              )}
-            </li>
+              listing={listing}
+              authed={authed}
+              busy={work.busy}
+              onBuy={() => buy(listing)}
+            />
           ))}
         </ul>
       ) : null}
