@@ -9251,14 +9251,17 @@ mod tests {
         let dynamic = Arc::new(RwLock::new(
             crate::dynamic_settings::DynamicSettings::from_config(config),
         ));
+        let federation = crate::federation::Federation::for_tests(config);
         let alerting = crate::alerting::AlertingService::new(
             config.metrics.db_path.clone(),
             dynamic.clone(),
             config,
+            federation.clone(),
         )
         .unwrap();
         let (share_edit_events, _) = tokio::sync::broadcast::channel(16);
         ServerState {
+            federation,
             config: config.clone(),
             server_geo: crate::ServerGeo {
                 lat: None,

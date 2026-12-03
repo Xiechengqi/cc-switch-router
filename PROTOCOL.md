@@ -1186,3 +1186,38 @@ v14 由 `shareGrantCapabilitiesV1` 协商。Server 对具名授权保存批准�
 管理者在请求详情按需读取 `POST /v1/shares/:share_id/request-metering` 或独立域名下 `POST /share-api/share/request-metering`，输入 `{requestId}`。结果绑定 Share、安装实例及尝试，并使用 private/no-store。授权预览不读取请求记录。
 
 发布先提供 v14 Router reader，再升级 Server 的权威 SQLite schema 10。旧具名有效操作只迁移已有证据的入口，公开权限不会继承。先在副本核对权限差集、旧合同、已用额度和在途回执，再恢复真实流量。
+
+## 14. Router 节点发现
+
+首次初始化节点发现时，具有规范公网 HTTPS 域名的 Router 默认「公开加入」。后台确认本站域名解析出的地址均为公网地址后，自动联系种子 `https://sgptokenswitch.cc` 和 `https://ustokenswitch.cc`。localhost 模式或没有规范公网 HTTPS 域名的部署默认「关闭发现」。已有发现配置的 Router 启动时读取已保存的参与方式。Owner 可在「设置 → 站点访问 → Router 节点发现」切换为「仅浏览」或「关闭发现」，也可重新公开加入、设置公开名称、补充种子或屏蔽域名。
+
+| 路径 | 用途 |
+| --- | --- |
+| `GET /v1/federation/directory` | 供页脚和官网读取的本地快照。顶层含 `version`、`generatedAt` 和 `regions`。每项含 `peerId`、`origin`、`name`、`official`、`isSelf`、`listed`、`validUntil`。时间为 Unix 秒。本站始终有一行供页脚定位，公开消费者只使用 `listed` 且未到期的记录。 |
+| `GET /v1/healthz` | 新版始终返回 `federationVersion: 1`，包括关闭参与和数据库降级时。浏览器读不到旧版跨域 404 时，可用原有健康响应结构识别旧版默认种子。 |
+| `GET /v1/federation/self.json?challenge=…` | 公开加入的 Router 对 32 个十六进制字符的随机挑战签名。`ready` 使用本机数据库健康快照。返回 410 表示本站未公开参与，503 表示本机公网地址尚未通过检查。 |
+| `GET /v1/federation/peers.json` | 返回 `origins` 和 `withdrawals`，两者各最多 16 项。地址来自最近直接验证的公开邻居，混合新节点和随机样本。 |
+| `POST /v1/federation/announce` | `{"kind":"join","origin":"https://example.org"}` 只进入有界候选队列。`{"kind":"leave","withdrawal":{…}}` 携带本人签名的退出声明。返回 202 表示已接收。 |
+| `GET /v1/regions` | 为旧消费者返回 `{name,url}` 数组，包含本站和动态目录中已验证可用的官方站点。官方项保留原有的简称、域名格式和相对顺序。社区站点的完整目录使用 `/v1/federation/directory`。 |
+| `GET /v1/admin/federation` | 管理员可查看本站策略、种子、身份指纹和各节点的来源、状态、错误及探测时间。 |
+| `PUT /v1/admin/federation`、`POST /v1/admin/federation/identity` | Owner 可用 `expectedRevision` 更新策略，或执行 `rotate`、`accept`。确认冲突还需指定域名和当前冲突指纹。 |
+
+**身份。** 发现使用独立 Ed25519 密钥。公钥和签名采用小写十六进制，`peerId` 为 32 字节原始公钥的 SHA-256 小写十六进制摘要。规范地址为无路径的 HTTPS origin，使用 443 端口。签名输入是依次列出下列字段的紧凑 UTF-8 JSON 数组。接收方校验签名、规范地址、版本、回访挑战和时间。在签名时间上允许 90 秒时差。
+
+| 消息 | 依序签名的数据项 |
+| --- | --- |
+| 身份回访 | `"tokenswitch/federation/probe/v1", version, origin, publicKey, name, revision, ready, challenge, issuedAt` |
+| 密钥轮换 | `"tokenswitch/federation/rotate/v1", origin, old, new, revision`。新旧密钥各签一次，保留最近八次轮换证明。 |
+| 退出 | `"tokenswitch/federation/leave/v1", origin, publicKey, revision, issuedAt`。只接受已固定公钥的更新序号，声明可转发十分钟。再次公开需更高序号及新的直接回访。 |
+
+**发现和摘除。** 初始候选来自两个默认种子和 Owner 配置的额外种子，后续候选来自加入公告或已验证邻居的推荐。各站直接回访并验证随机挑战。新旧版本混用期间，默认种子的身份端点返回 404 且本机从未固定其公钥时，可用旧版 `/v1/healthz` 确认可用性，供导航使用。交换邻居地址需要签名身份。官方域名标记用于命名和排序。
+
+后台约每分钟验证活跃节点并交换少量地址。单次失败会复查，连续三次失败或最近一次成功满五分钟即从可选列表隐藏。返回有效签名且服务降级时立即隐藏。失败探测逐步退避到约一小时。普通失联节点（包括官方域名）七天后清理。默认种子和 Owner 当前配置的额外种子持续重试。最近 1024 个退役身份保留域名绑定和序号供再次入网校验，身份冲突保留到复核。第三方推荐不延长有效期。各 Router 根据自己的观测判定离线。新环境在全部种子失效时可填写一个已知成员地址入网。
+
+**访问范围。** 发现端点由 Router 主域名提供。出站客户端只连接当前 DNS 解析中已验证的公网地址，保留原域名的 TLS 校验，禁用代理和重定向。后台限制并行数、请求时间和应答大小，公告按来源及全局限流。目录最多保留 128 项，为默认种子和 Owner 配置的额外种子预留容量。社区目录提供导航，安装脚本来源由官网自行维护。官网只汇总可用官方站点的用量和地图数据。
+
+**持久化与恢复。** 设置、私钥和单调序号保存在数据目录的 `federation-v1/<origin的SHA-256>/identity.json`，已固定的对端身份和探测结果保存在同目录的 `peers-<revision>.json`，均使用 0600。整目录一起备份。探测只更新对应代的对端文件。策略变更先写新一代对端状态，再原子替换身份文件。文件损坏时停止发现并保留原件，Router 其余服务继续启动。域名变化使用该域名自己的身份。发现和缓存操作均在业务数据库之外执行。
+
+**从旧静态清单升级。** 旧版官网从 Router 的公开分支读取 `regions` 文件。先发布改读两个种子目录的官网，再将删除该文件的改动合入 Router 的公开分支。两个种子都运行旧版时，新官网只列出通过旧版健康检查的种子。优先升级种子，其他公开参与的 Router 被种子发现并验证后即可出现在官网。
+
+Router 首次载入旧缓存时，仅由原清单引入的非种子地址退出探测队列。已固定的身份和签名退出序号归档，待复核的密钥冲突留在管理页。对端再次公告、被邻居推荐或被 Owner 指定后，本站重新回访并校验身份。

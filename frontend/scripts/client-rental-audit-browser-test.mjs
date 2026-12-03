@@ -51,7 +51,7 @@ try {
     if (path === "/v1/client-market/online/listings") return json(route, {listings:[]});
     if (path === "/v1/client-market/online/leases") return json(route, {leases:[]});
     if (isRetiredClientMarketPath(path)) { errors.push(path); return json(route, {}, 410); }
-    if (path === "/v1/regions") return json(route, []);
+    if (path === "/v1/federation/directory") return json(route, { version: 1, generatedAt: Date.now() / 1000, regions: [] });
     if (path === "/v1/client-market/me/rentals") return json(route, emptyClientRentalsPage(url));
     if (path === "/v1/client-market/termination-workspace") return json(route, { hosts: [], actionRequiredCount: 0, canAdjudicate: actor === "owner", serverNow: at });
     if (path.startsWith("/v1/admin/client-market/rental-audit")) {

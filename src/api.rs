@@ -98,7 +98,7 @@ use crate::scheduling_signals::{
 use crate::store::{ShareForTest, image_result_path};
 use tower_http::cors::{Any, CorsLayer};
 
-fn public_cors_layer() -> CorsLayer {
+pub(crate) fn public_cors_layer() -> CorsLayer {
     CorsLayer::new()
         .allow_origin(Any)
         .allow_methods([Method::GET, Method::OPTIONS])
@@ -125,7 +125,6 @@ async fn apply_share_route_availability(state: &ServerState, shares: &mut [Gatew
     }
 }
 
-const REGIONS: &str = include_str!("../regions");
 const SHARE_EDIT_WAKE_RETRY_INTERVAL_SECS: u64 = 20;
 const SHARE_EDIT_WAKE_RETRY_ATTEMPTS: usize = 3;
 const DASHBOARD_REQUEST_TICKER_LIMIT: usize = 100;
@@ -164,13 +163,6 @@ where
 }
 
 mod ui_assets;
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct RegionOption {
-    name: String,
-    url: String,
-}
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -294,7 +286,7 @@ pub fn router(state: ServerState) -> Router {
         .route("/v1/public/usage/global", get(public_usage_global))
         .route("/v1/public/embed/global.svg", get(embed_global_usage_svg))
         .route("/v1/public/embed/usage/:user_id", get(embed_user_usage_svg))
-        .route("/v1/regions", get(regions))
+        .route("/v1/regions", get(crate::federation::legacy_regions))
         .route("/v1/announcement", get(announcement_get))
         .route(
             "/v1/chat/clients/:installation_id/room",
@@ -313,6 +305,7 @@ pub fn router(state: ServerState) -> Router {
 
     Router::new()
         .merge(public_api)
+        .merge(crate::federation::router())
         .merge(crate::store::client_web_sessions::router())
         .merge(crate::online_client_market::router())
         .merge(crate::online_client_seller_summary::router())
@@ -798,7 +791,8 @@ async fn ip_blacklist_middleware(
 ) -> Response {
     // Registered Axum routes otherwise also match user-controlled Share hosts.
     // Keep private control-plane APIs outside those origins, before routing.
-    if private_control_plane_path(req.uri().path())
+    if (private_control_plane_path(req.uri().path())
+        || req.uri().path().starts_with("/v1/federation/"))
         && !control_plane_host_allowed(&state.config, &request_host(&req))
     {
         return (StatusCode::NOT_FOUND, "not-found").into_response();
@@ -1027,6 +1021,7 @@ fn database_health_response(
         status,
         HealthResponse {
             ok: snapshot.available,
+            federation_version: crate::federation::VERSION,
             ui_build_id: ui_assets::UI_BUILD_ID,
             database: crate::models::DatabaseHealthResponse {
                 mode: snapshot.mode.as_str().to_string(),
@@ -2279,6 +2274,7 @@ fn dashboard_machine_write_path(path: &str) -> bool {
     const EXACT: &[&str] = &[
         "/v1/auth/session/refresh",
         "/v1/dashboard/presence",
+        "/v1/federation/announce",
         "/v1/gateways/register",
         "/v1/gateway/shares/headroom",
         "/v1/gateway/shares/feedback",
@@ -3823,29 +3819,6 @@ async fn my_usage_provider(
     Ok(Json(state.store.usage_provider(&email, period).await?))
 }
 
-async fn regions() -> Result<Json<Vec<RegionOption>>, AppError> {
-    let regions = REGIONS
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .map(|line| {
-            let (name, url) = line
-                .split_once(':')
-                .ok_or_else(|| AppError::Internal(format!("invalid region entry: {line}")))?;
-            let name = name.trim();
-            let url = url.trim();
-            if name.is_empty() || url.is_empty() {
-                return Err(AppError::Internal(format!("invalid region entry: {line}")));
-            }
-            Ok(RegionOption {
-                name: name.to_string(),
-                url: url.to_string(),
-            })
-        })
-        .collect::<Result<Vec<_>, AppError>>()?;
-    Ok(Json(regions))
-}
-
 async fn dashboard_presence(
     State(state): State<ServerState>,
     Json(input): Json<DashboardPresenceRequest>,
@@ -4814,6 +4787,10 @@ mod tests {
         assert!(!dashboard_cache_invalidating_write(&get, "/v1/dashboard"));
         assert!(!dashboard_cache_invalidating_write(
             &post,
+            "/v1/federation/announce"
+        ));
+        assert!(!dashboard_cache_invalidating_write(
+            &post,
             "/v1/installations/heartbeat"
         ));
         assert!(!dashboard_cache_invalidating_write(
@@ -5260,22 +5237,6 @@ mod tests {
         assert!(decode_notification_history_cursor("not-a-cursor").is_err());
     }
 
-    #[tokio::test]
-    async fn regions_endpoint_preserves_file_order_with_free_first() {
-        let Json(regions) = regions().await.expect("embedded regions should be valid");
-
-        let first = regions.first().expect("at least one region");
-        assert_eq!(first.name, "free");
-        assert_eq!(first.url, "freetokenswitch.cc");
-        assert_eq!(
-            regions
-                .iter()
-                .map(|region| region.name.as_str())
-                .collect::<Vec<_>>(),
-            ["free", "japan", "singapore", "hongkong", "usa"]
-        );
-    }
-
     #[test]
     fn install_client_script_renders_release_and_changes_entity_tag() {
         let latest = render_install_client_script("latest").unwrap();
@@ -5307,6 +5268,7 @@ mod tests {
         assert!(!response.ok);
         assert_eq!(response.database.mode, "turso");
         let payload = serde_json::to_value(response).expect("serialize health response");
+        assert_eq!(payload["federationVersion"], crate::federation::VERSION);
         assert_eq!(payload["database"]["consecutiveFailures"], 2);
         assert!(payload["database"].get("lastError").is_none());
         assert!(!payload.to_string().contains("secret remote detail"));

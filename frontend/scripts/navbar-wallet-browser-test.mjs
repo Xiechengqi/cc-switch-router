@@ -75,7 +75,7 @@ try {
       committedUnits: "0", dailyRemainingUnits: "43200000000", enabled: true, verified: true, blockers: [],
     });
     if (path === "/v1/market-wallet/service-disputes") return json(route, []);
-    if (path === "/v1/regions") return json(route, [{ name: "Long Router region name", url: baseUrl }]);
+    if (path === "/v1/federation/directory") return json(route, { version: 1, generatedAt: Date.now() / 1000, regions: [{ peerId: "local", isSelf: true, name: "Long Router region name", origin: baseUrl, validUntil: Date.now() / 1000 + 300 }] });
     if (path === "/v1/market/config") return json(route, { usdCnyRateMicros: 7_000_000, fxRateFresh: true });
     if (path === "/v1/announcement") return json(route, { enabled: false, revision: "1", contentEn: "", contentZhCn: "" });
     if (path.endsWith("inbox-summary")) return json(route, { pendingRequests: 0 });

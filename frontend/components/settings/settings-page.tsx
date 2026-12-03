@@ -31,6 +31,7 @@ import { useLocaleText } from "@/components/i18n/locale-provider";
 import { AlertChannelsPanel } from "@/components/settings/alert-channels-panel";
 import { EmailChannelPanel } from "@/components/settings/email-channel-panel";
 import { AnnouncementPanel } from "@/components/settings/announcement-panel";
+import { FederationPanel } from "@/components/settings/federation-panel";
 import { MapDisplayPanel } from "@/components/settings/map-display-panel";
 import { ModelPricesPanel } from "@/components/settings/model-prices-panel";
 import { OfficialTopupSettings, useFinanceReadiness } from "./official-topup-settings";
@@ -584,6 +585,8 @@ function SettingsWorkspace() {
 
   function renderPanel(panel: SettingsPanelId) {
     switch (panel) {
+      case "federation":
+        return <FederationPanel canEdit={canManageFinance} />;
       case "map_display":
         return (
           <>

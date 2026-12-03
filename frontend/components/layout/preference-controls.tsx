@@ -12,61 +12,74 @@ import { cn } from "@/lib/utils";
  * signed-in users, and the top bar keeps a language toggle for visitors.
  */
 
-export type RegionOption = {
-  name: string;
-  url: string;
-};
+type Region = { peerId: string; name: string; origin: string; official: boolean; isSelf: boolean; listed: boolean; validUntil: number };
+type Directory = { version: number; generatedAt: number; regions: Region[] };
+let cachedRegions: Region[] = [];
 
-type RegionsCache = {
-  regions: RegionOption[];
-  selected: string;
-};
-
-/** Survives remounts during soft and hard navigations. */
-let regionsMemoryCache: RegionsCache | null = null;
-
-export function normalizeRegionUrl(url: string) {
-  const trimmed = url.trim();
-  if (!trimmed) return "";
-  return /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
-}
-
-function currentRegionName(regions: RegionOption[]) {
-  if (typeof window === "undefined") return "";
-  const hostname = window.location.hostname || "";
-  const matched = regions.find((region) => {
-    try {
-      return new URL(normalizeRegionUrl(region.url)).hostname === hostname;
-    } catch {
-      return false;
-    }
-  });
-  return matched?.name || "";
+function safeRegionOrigin(value: string, self: boolean) {
+  try {
+    const url = new URL(value);
+    return (url.protocol === "https:" || (self && url.protocol === "http:"))
+      && url.origin === value && !url.username && !url.password;
+  } catch { return false; }
 }
 
 function useRegions() {
-  const [regions, setRegions] = React.useState<RegionOption[]>(() => regionsMemoryCache?.regions || []);
-  const [selected, setSelected] = React.useState(() => regionsMemoryCache?.selected || "");
-
-  React.useEffect(() => {
-    let cancelled = false;
-    async function load() {
-      const response = await fetch("/v1/regions", { cache: "no-store" });
-      if (!response.ok || cancelled) return;
-      const nextRegions = (await response.json()) as RegionOption[];
-      const nextSelected = currentRegionName(nextRegions) || nextRegions[0]?.name || "";
-      regionsMemoryCache = { regions: nextRegions, selected: nextSelected };
-      if (cancelled) return;
-      setRegions(nextRegions);
-      setSelected(nextSelected);
+  const [regions, setRegions] = React.useState<Region[]>([]);
+  const inFlight = React.useRef<AbortController | null>(null);
+  const refresh = React.useCallback(async () => {
+    if (document.hidden || inFlight.current) return;
+    const controller = new AbortController();
+    inFlight.current = controller;
+    const timeout = window.setTimeout(() => controller.abort(), 6000);
+    try {
+      const response = await fetch("/v1/federation/directory", { cache: "no-store", signal: controller.signal });
+      if (!response.ok) return;
+      const data: Directory = await response.json();
+      if (data.version !== 1 || !Number.isFinite(data.generatedAt) || !Array.isArray(data.regions) ||
+          data.regions.length > 129 || controller.signal.aborted) return;
+      const receivedAt = Date.now();
+      const fresh: Region[] = [];
+      for (const r of data.regions) {
+        if (!r || typeof r.peerId !== "string" || typeof r.name !== "string" ||
+            typeof r.isSelf !== "boolean" || !Number.isFinite(r.validUntil) || !safeRegionOrigin(r.origin, r.isSelf)) continue;
+        // An old HTTP response must never start a new five-minute validity period.
+        const lifetime = Math.min(300, r.validUntil - data.generatedAt) * 1000;
+        const validUntil = Math.min(r.validUntil * 1000, receivedAt + lifetime);
+        if (r.isSelf || (r.listed === true && validUntil > receivedAt)) {
+          fresh.push({ ...r, validUntil });
+        }
+      }
+      cachedRegions = fresh;
+      setRegions(cachedRegions);
+    } catch { /* Unexpired observations remain usable until their deadline. */ }
+    finally {
+      clearTimeout(timeout);
+      if (inFlight.current === controller) inFlight.current = null;
     }
-    load().catch(console.error);
-    return () => {
-      cancelled = true;
-    };
   }, []);
-
-  return { regions, selected, setSelected };
+  React.useEffect(() => {
+    setRegions(cachedRegions);
+    void refresh();
+    const interval = window.setInterval(refresh, 45_000);
+    document.addEventListener("visibilitychange", refresh);
+    window.addEventListener("focus", refresh);
+    return () => {
+      inFlight.current?.abort(); inFlight.current = null;
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [refresh]);
+  React.useEffect(() => {
+    const deadlines = regions.filter(r => !r.isSelf).map(r => r.validUntil);
+    if (!deadlines.length) return;
+    const timer = window.setTimeout(() => {
+      setRegions(current => current.filter(r => r.isSelf || r.validUntil > Date.now()));
+    }, Math.max(0, Math.min(...deadlines) - Date.now()) + 1);
+    return () => clearTimeout(timer);
+  }, [regions]);
+  return { regions: regions.filter(r => r.isSelf || r.validUntil > Date.now()), refresh };
 }
 
 /** Toolbar-sized control classes from the dashboard design rules. */
@@ -76,26 +89,22 @@ const CHIP_IDLE = "bg-slate-100 font-medium text-slate-600 hover:bg-slate-200 ho
 /** Each region is its own Router; picking one opens that Router's site. */
 export function RegionSwitcher() {
   const { t } = useLocaleText();
-  const { regions, selected, setSelected } = useRegions();
-  if (regions.length === 0) return null;
-
-  const openRegion = (name: string) => {
-    if (!name || name === selected) return;
-    const region = regions.find((item) => item.name === name);
-    const href = region ? normalizeRegionUrl(region.url) : "";
-    if (!href) return;
-    setSelected(name);
-    window.location.href = href;
+  const { regions, refresh } = useRegions();
+  const current = regions.find(r => r.isSelf);
+  if (!current) return null;
+  const openRegion = (peerId: string) => {
+    const region = regions.find(r => r.peerId === peerId);
+    if (region && !region.isSelf && region.validUntil > Date.now()) window.location.assign(region.origin);
   };
 
   return (
-    <Dropdown>
+    <Dropdown onOpenChange={open => { if (open) void refresh(); }}>
       <Dropdown.Trigger
-        aria-label={selected ? `${t("nav.region")}: ${selected}` : t("nav.region")}
+        aria-label={`${t("nav.region")}: ${current.name}`}
         className={cn(CHIP, CHIP_IDLE, "max-w-[12rem] outline-none")}
       >
         <Globe className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />
-        <span className="min-w-0 truncate">{selected || t("nav.region")}</span>
+        <span className="min-w-0 truncate">{current.name}</span>
         <ChevronUp className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />
       </Dropdown.Trigger>
       <Dropdown.Popover placement="top start" className="min-w-[10rem]">
@@ -103,7 +112,7 @@ export function RegionSwitcher() {
           aria-label={t("nav.regions")}
           selectionMode="single"
           disallowEmptySelection
-          selectedKeys={selected ? [selected] : []}
+          selectedKeys={[current.peerId]}
           onSelectionChange={(keys) => {
             if (keys === "all") return;
             const [key] = keys;
@@ -111,8 +120,11 @@ export function RegionSwitcher() {
           }}
         >
           {regions.map((region) => (
-            <Dropdown.Item key={region.name} id={region.name} textValue={region.name} className="text-sm">
-              {region.name}
+            <Dropdown.Item key={region.peerId} id={region.peerId} textValue={region.name} className="text-sm">
+              <div className="grid">
+                <span>{region.name}</span>
+                <span className="text-xs text-slate-600">{t(region.isSelf ? "federation.self" : region.official ? "federation.official" : "federation.community")} · {new URL(region.origin).host}</span>
+              </div>
               <Dropdown.ItemIndicator />
             </Dropdown.Item>
           ))}

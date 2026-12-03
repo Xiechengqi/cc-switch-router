@@ -1676,6 +1676,7 @@ export type SettingsCategoryId =
 export type SettingsTier = "essential" | "advanced" | "bootstrap" | "managed";
 
 export type SettingsPanelId =
+  | "federation"
   | "map_display"
   | "announcement"
   | "provision_key"

@@ -22,6 +22,7 @@ mod dynamic_settings;
 mod embed_usage;
 mod error;
 mod fd;
+mod federation;
 mod gemini_ingress;
 mod geo;
 mod http_listener;
@@ -265,10 +266,12 @@ async fn main() -> Result<()> {
         crate::client_server_release::ClientServerReleaseValidator::new()
             .context("build tokenswitch-client release validator HTTP client failed")?,
     );
+    let federation = federation::Federation::open(&config);
     let alerting = crate::alerting::AlertingService::new(
         config.metrics.db_path.clone(),
         dynamic.clone(),
         &config,
+        federation.clone(),
     )?;
     let store = AppStore::new(&config)?;
     // A missing master key may be generated only for a database that has never
@@ -302,6 +305,7 @@ async fn main() -> Result<()> {
     let proxy = Arc::new(ProxyRegistry::default());
     proxy.configure_request_body_budget(&config.proxy_stream);
     let state = ServerState {
+        federation,
         config: config.clone(),
         server_geo: server_geo.clone(),
         store,
@@ -442,6 +446,11 @@ async fn main() -> Result<()> {
 
     let (background_shutdown_tx, background_shutdown_rx) = watch::channel(false);
 
+    let federation_task = spawn_background_task(
+        "Router federation",
+        background_shutdown_rx.clone(),
+        federation::run(state.clone()),
+    );
     let password_notice_store = state.store.clone();
     let password_notice_config = config.clone();
     let password_notice_task = spawn_background_task(
@@ -1037,6 +1046,7 @@ async fn main() -> Result<()> {
     };
 
     let mut background_tasks = vec![
+        ("Router federation", federation_task),
         ("Router upgrade recovery", upgrade_recovery_task),
         ("password security notifications", password_notice_task),
         ("cleanup", cleanup_task),

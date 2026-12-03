@@ -65,7 +65,7 @@ tokenswitch-router 是 TokenSwitch 的**公共汇聚层**。它为 `tokenswitch-
 
 **客户端**:`tokenswitch-client` 是唯一客户端。`install-client.sh` 负责在远程主机上部署它；Router 按动态 Settings 把 `latest` 或已验证的 7 位 Commit Release 写入每次返回的脚本，脚本在安装前校验对应架构的 checksum，Commit 模式还核对 staged binary 的构建 Commit。
 
-**多区域**:仓库根部 `regions` 文件声明区域到域名的映射,当前为 `free` / `japan` / `singapore` / `hongkong` / `usa` 五个区域,经 `GET /v1/regions` 按文件顺序暴露(`src/api.rs` 的 `REGIONS` 与 `regions()`)。
+**多区域发现**。公网 Router 默认公开加入，通过新加坡和美国两个 HTTPS 种子加入网络。各站从加入公告、邻居推荐和 Owner 配置的额外种子获取候选地址。直接验证通过后，本站将对端列入页脚，对已知官方域名使用稳定的名称和排列顺序。Owner 在「设置 → 站点访问 → Router 节点发现」管理参与方式。[发现协议与生命周期](PROTOCOL.md#14-router-节点发现)
 
 ---
 

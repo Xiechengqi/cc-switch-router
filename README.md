@@ -4,6 +4,8 @@
 
 TokenSwitch 的公共汇聚层。为 `tokenswitch-client` 实例提供公网子域名与反向隧道，并在 Client + Router 边界内承载 Share Market、Client Market 与多区域 Router 联邦。旧独立 Token Market 不再是运行时依赖；未来外部容量平台只能通过中性的、签名的 Gateway 入口接入。
 
+公网 Router 首次初始化节点发现时默认「公开加入」，验证本站公网 DNS 后自动联系种子 `https://sgptokenswitch.cc` 和 `https://ustokenswitch.cc`。其他节点通过加入公告、邻居推荐或 Owner 配置的额外种子进入候选队列。Owner 可在「设置 → 站点访问 → Router 节点发现」改为「仅浏览」或「关闭发现」。页脚从本站 `/v1/federation/directory` 读取已验证的可用区域。下表列出项目维护的官方站点。[发现协议](PROTOCOL.md#14-router-节点发现)
+
 | Region | 24h usage |
 | --- | --- |
 | [free](https://freetokenswitch.cc) | ![free 24h](https://freetokenswitch.cc/v1/public/embed/global.svg?period=24h&theme=light) |
@@ -104,9 +106,10 @@ API 路由按域分组概览如下,协议细节见 [PROTOCOL.md](PROTOCOL.md)。
 | /v1/account/provider-contacts | 1 | Session | GET/PUT 业务联系方式，不含收款方式或凭据 |
 | /v1/account/market-provider* | 2 | Session | 自己的 Provider 排名条目与门槛（GET），修改公开名称（PUT `display-name`） |
 | `/v1/public/*` | 5 | 公开 | `map-points`、`network-stats`、`usage/global`、`embed/global.svg`、`embed/usage/:user_id` |
+| `/v1/federation/*` | 4 | 公开目录，身份回访和退出声明使用 Ed25519 签名 | `directory`、`self.json`、`peers.json`、`announce` |
 | `/share-api/*` | 4 | 子域名上下文,Session 可选 | `context`、`share`、`auth/me`、`share/settings` |
 | `/v1/dashboard/*`、`/v1/me/*` | 15 | Session | `dashboard`、`presence`、`me/api-token`、`me/model-routing`、`me/shares`、`me/usage-card`、`me/usage/consumer`、`me/usage/provider`、`me/notifications`、`me/notifications/telegram/bind-link`、`me/notifications/bark` |
-| 其余单例 | 约 16 | 混合 | `healthz`、`regions`、`announcement`、`map-display`、`client-tunnel/subdomain-availability`、`integrations/telegram/webhook`、`_gateway/proxy/*`、`*path`(前端与反代 catch-all) |
+| 其余单例 | 约 16 | 混合 | `healthz`、`regions`（区域目录的旧版兼容接口）、`announcement`、`map-display`、`client-tunnel/subdomain-availability`、`integrations/telegram/webhook`、`_gateway/proxy/*`、`*path`(前端与反代 catch-all) |
 
 ## 管理设置与运维
 

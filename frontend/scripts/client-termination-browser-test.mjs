@@ -123,7 +123,7 @@ try {
     }
     if (path === "/v1/notifications") return json(route, { items: [], nextCursor: null, unread: 0, readThrough: null });
     if (path === "/v1/market-wallet") return json(route, { assetCode: "USD", postedUnits: "8640000", availableUnits: "8640000", heldUnits: "0", version: 1 });
-    if (path === "/v1/regions") return json(route, []);
+    if (path === "/v1/federation/directory") return json(route, { version: 1, generatedAt: Date.now() / 1000, regions: [] });
     if (path === "/v1/market/config") return json(route, {});
     if (path.endsWith("/rooms")) return json(route, { rooms: [], totalUnread: 0 });
     if (path.includes("inbox-summary")) return json(route, { pendingRequests: 0 });

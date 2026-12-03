@@ -65,7 +65,7 @@ try {
       if (url.searchParams.get("cursor")) return json(route, result([row("second-page", "bounced")]));
       return json(route, result([row("first-page", "delayed"), row("delivered", "delivered")], "page-2"));
     }
-    if (path === "/v1/regions") return json(route, []);
+    if (path === "/v1/federation/directory") return json(route, { version: 1, generatedAt: Date.now() / 1000, regions: [] });
     if (path === "/v1/market-wallet") return json(route, { assetCode: "USD", availableUnits: "0", postedUnits: "0", heldUnits: "0", mode: "shadow", version: 0 });
     if (path === "/v1/market/config") return json(route, { usdCnyRateMicros: 7_000_000, fxRateFresh: true });
     if (path === "/v1/announcement") return json(route, { enabled: false, revision: "1", contentEn: "", contentZhCn: "" });
@@ -165,7 +165,7 @@ try {
       for (const row of rows) if (id === "all" || row.id === id) row.readAt = at;
       return json(route, { unread: rows.filter(n => !n.readAt).length, readAt: at });
     }
-    if (path === "/v1/regions") return json(route, []);
+    if (path === "/v1/federation/directory") return json(route, { version: 1, generatedAt: Date.now() / 1000, regions: [] });
     if (path === "/v1/market-wallet") return json(route, { assetCode: "USD", availableUnits: "0", postedUnits: "0", heldUnits: "0", version: 0 });
     if (path === "/v1/market/config") return json(route, { usdCnyRateMicros: 7_000_000, fxRateFresh: true });
     if (path === "/v1/announcement") return json(route, { enabled: false, revision: "1", contentEn: "", contentZhCn: "" });

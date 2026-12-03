@@ -682,32 +682,6 @@ pub fn flap_suppress_secs_for(kind: &str) -> i64 {
         .unwrap_or(NO_FLAP)
 }
 
-/// The region whose domain matches this Router's tunnel domain; empty when
-/// the deployment uses a custom domain outside the built-in region list.
-pub fn region_for_domain(regions_file: &str, tunnel_domain: &str) -> String {
-    let domain = tunnel_domain
-        .trim()
-        .trim_start_matches("*.")
-        .to_ascii_lowercase();
-    regions_file
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .filter_map(|line| line.split_once(':'))
-        .find(|(_, url)| {
-            let host = url
-                .trim()
-                .trim_start_matches("https://")
-                .trim_start_matches("http://")
-                .trim_start_matches("*.")
-                .trim_end_matches('/')
-                .to_ascii_lowercase();
-            !host.is_empty() && (domain == host || domain.ends_with(&format!(".{host}")))
-        })
-        .map(|(name, _)| name.trim().to_string())
-        .unwrap_or_default()
-}
-
 /// Replace `{field}` placeholders in a template from a fact bag. Unknown
 /// fields render empty so a template never leaks raw braces to a phone.
 pub fn fill(template: &str, facts: &serde_json::Value) -> String {

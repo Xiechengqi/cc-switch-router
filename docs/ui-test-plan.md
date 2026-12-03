@@ -129,7 +129,10 @@ location.reload();
 | A-11 | 承 A-10 | 点「重置并显示」 | 生成新 token 并明文展示 |
 | A-12 | 已登录 | 菜单 → 退出 | 回到未登录态,localStorage 认证键清空 |
 | A-13 | 任意 | 切换 EN / 中文 | 全站文案即时切换,刷新后保持 |
-| A-14 | 配置了多区域 | 点区域下拉 | 列出 `/v1/regions` 的区域;选择后跳转到该区域域名 |
+| A-14 | 本站发现多个 Router | 打开页脚区域菜单 | 读取本站 `/v1/federation/directory`，以身份区分同名节点，显示真实域名和来源。手动选择才跳转 |
+| A-14a | 新公网社区节点首次启动，只能联系到一个种子 | 查看本站默认参与方式，并在另一节点获取邻居地址、直接验证后打开菜单 | 本站预选「公开加入」，对端验证成功后显示本站。签名退出、连续三次探测失败或观测过期后隐藏，重新加入且验证成功后出现 |
+| A-14b | 自定义域名或站点暂无邻居 | 打开页脚并恢复标签页焦点 | 本站由目录标识，显示配置名称或本站域名。缓存到期会重新读取并移除过期选项 |
+| A-14c | Owner 和普通管理员 | 打开「站点访问 → Router 节点发现」 | 两者可看诊断，只有 Owner 能保存、轮换密钥、确认身份冲突。并发保存遇到旧版本会提示重新加载 |
 | A-15 | 窄屏 < 640px / ≥ 1280px | 观察顶栏与页脚 | 窄屏：顶栏第一行只有 Logo、通知、余额、头像(访客为语言切换和登录)，导航 tab 落到第二行、可横向滚动、无页面横向溢出；≥ 1280px：导航 tab 在整行正中。地区、语言、货币在页脚「站点偏好」，访客同样可用 |
 | A-15a | 已登录 | 打开头像菜单 | 依次为邮箱、平台余额 / 我的租用 / 供应商设置(待处理数徽标)/ 用量 / 账户与安全 / 通知设置、登录密码；「偏好」下语言、货币二级菜单(汇率不可用时 CNY 禁用)；管理员另有「管理」三项(新标签页打开)；最后退出。有待处理访问申请时头像右上角出现红点，读屏名称含待处理数 |
 | A-16 | 公告已启用且未忽略 | 打开首页 | 弹出公告 |
@@ -797,7 +800,7 @@ Clients 页的控制台和 Web Terminal 使用同一个窗口管理器和停靠�
 | 用户模型路由 | `getUserModelRouting`、`replaceUserModelRouting` | MH-01~MH-20 |
 | 用户通知渠道 | `getMyNotificationSettings`、`updateMyNotificationSettings`、`bindMyBark`、`unbindMyBark` | X-40~X-43 |
 | Share Market | `getShareMarket*`、`*ShareMarket*`、`getShareListingPricing` | SM-01~SM-23, SM-E2E-01~SM-E2E-10, S-54~S-57 |
-| 其他(regions / 公告读取) | `getRegions`、`getAnnouncement` | A-14, A-16 |
+| 其他(节点目录 / 公告读取) | `/v1/federation/directory`、`getAnnouncement` | A-14, A-16 |
 
 认证相关在 `lib/auth.ts`(非 `api.ts`):`requestEmailCode` / `verifyEmailCode` / `refreshAccessToken` / `sessionStatus` / `logoutSession` / `ensureAuthDeviceIdentity` → 用例 A-02~A-06, A-12。
 

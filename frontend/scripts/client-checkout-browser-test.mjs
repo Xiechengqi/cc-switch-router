@@ -198,7 +198,8 @@ if (captureScreenshots) await mkdir(artifacts, { recursive: true });
           canTopup: true,
         };
       else if (path === "/v1/market-wallet/topups") body = { items: [], nextCursor: null };
-      else if (path === "/v1/market-wallet/channels" || path === "/v1/regions") body = [];
+      else if (path === "/v1/market-wallet/channels") body = [];
+      else if (path === "/v1/federation/directory") body = { version: 1, generatedAt: Date.now() / 1000, regions: [] };
       else if (path.includes("inbox-summary")) body = { pendingRequests: 0 };
       else if (path.includes("rooms")) body = { rooms: [], totalUnread: 0 };
       else if (path === "/v1/announcement")

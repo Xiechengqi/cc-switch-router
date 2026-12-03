@@ -26,6 +26,7 @@ use crate::store::AppStore;
 
 #[derive(Clone)]
 pub struct ServerState {
+    pub federation: Arc<crate::federation::Federation>,
     pub config: Config,
     pub server_geo: ServerGeo,
     pub store: AppStore,

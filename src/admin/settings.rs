@@ -123,6 +123,7 @@ pub enum SettingsTier {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SettingsPanel {
+    Federation,
     MapDisplay,
     Announcement,
     ModelPrices,
@@ -174,6 +175,13 @@ pub const SETTINGS_SECTIONS: &[SettingsSection] = &[
         "Public address",
         &["Public address"],
         &[],
+    ),
+    section(
+        "federation",
+        SettingsCategory::SiteAccess,
+        "Router discovery",
+        &[],
+        &[SettingsPanel::Federation],
     ),
     section(
         "administrators",

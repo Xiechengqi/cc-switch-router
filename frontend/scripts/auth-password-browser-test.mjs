@@ -239,8 +239,8 @@ try {
       return json(route, { usdCnyRateMicros: 7_000_000, fxRateFresh: true });
     if (path === "/v1/market-wallet")
       return json(route, { availableUnits: "0", hasWalletActivity: false });
-    if (path === "/v1/regions")
-      return json(route, [{ name: "test", url: base }]);
+    if (path === "/v1/federation/directory")
+      return json(route, { version: 1, generatedAt: Date.now() / 1000, regions: [{ peerId: "local", isSelf: true, name: "test", origin: base, validUntil: Date.now() / 1000 + 300 }] });
     if (path === "/v1/announcement")
       return json(route, {
         enabled: false,

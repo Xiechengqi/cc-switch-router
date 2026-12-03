@@ -36,7 +36,7 @@ pub struct AlertingService {
     telegram_http: reqwest::Client,
     bark_http: reqwest::Client,
     dashboard_url: String,
-    region: String,
+    federation: Arc<crate::federation::Federation>,
 }
 
 impl AlertingService {
@@ -44,6 +44,7 @@ impl AlertingService {
         metrics_db_path: PathBuf,
         dynamic: Arc<RwLock<DynamicSettings>>,
         config: &Config,
+        federation: Arc<crate::federation::Federation>,
     ) -> Result<Arc<Self>, AppError> {
         let scheme = if config.use_localhost {
             "http"
@@ -63,15 +64,8 @@ impl AlertingService {
             telegram_http,
             bark_http,
             dashboard_url,
-            region: crate::notification_kinds::region_for_domain(
-                include_str!("../../regions"),
-                &config.tunnel_domain,
-            ),
+            federation,
         }))
-    }
-
-    pub fn region(&self) -> &str {
-        &self.region
     }
 
     pub fn store(&self) -> &AlertStore {
@@ -174,11 +168,7 @@ impl AlertingService {
                     .to_string()
             })
             .unwrap_or_else(|| tested_at.to_string());
-        let region = if self.region.is_empty() {
-            "default"
-        } else {
-            self.region.as_str()
-        };
+        let region = self.federation.local_name();
         let text = format!(
             "✅ 通知渠道测试通过\nChannel: {channel}\nTokenSwitch Router · {region} · {when} (UTC+8)\n{}/settings/",
             self.dashboard_url.trim_end_matches('/')
@@ -280,7 +270,7 @@ impl AlertingService {
         AlertDeliveryPolicy {
             enabled: settings.enabled,
             dashboard_url: self.dashboard_url.clone(),
-            region: self.region.clone(),
+            region: self.federation.local_name(),
             channels: delivery_channels,
         }
     }
