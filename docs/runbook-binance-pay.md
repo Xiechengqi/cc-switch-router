@@ -15,13 +15,13 @@
 
 1. 在币安「API 管理」中创建系统生成的 API Key，只勾选「允许读取」。如果代理的出口 IP 固定，建议绑定 IP 白名单。
 2. 准备该账号专用的代理：`socks5://user:pass@host:port` 或 `socks5h://…`。
-   - Router 一律按 `socks5h` 使用，由代理端解析 DNS。
+   - 测试命令沿用所填协议。`socks5://` 由运行命令的主机解析 DNS，`socks5h://` 由代理解析。Router 验证账号和轮询时均使用 `socks5h://`。
    - 用户名或密码中的特殊字符要做百分号编码，例如 `@` 写作 `%40`。
 3. 打开 设置 → 支付渠道 → Binance Pay → 添加账号，填写名称、Key、Secret 和代理。可选填写：
    - 预期 UID，用来防止填错账号；
    - 收款邮箱；
    - 收款链接（币安 App「收款」生成的 `https://app.binance.com/…` 链接），收银台会据此显示二维码和「打开 App」。
-4. 保存时，Router 经该代理调用 `/api/v3/time`、`/sapi/v1/account/apiRestrictions` 和 `/api/v3/account` 做验证。验证通过才会入库。
+4. 保存前可展开「Linux curl 测试命令」，复制到装有 curl 和 OpenSSL 的 Bash 终端执行。命令按执行时的时间签名，经填写的代理读取 `/sapi/v1/account/apiRestrictions`，显示币安返回的内容和 HTTP 状态码。保存时，Router 经该代理调用 `/api/v3/time`、`/sapi/v1/account/apiRestrictions` 和 `/api/v3/account` 做验证。验证通过才会入库。
 5. 添加第一个账号时会自动建出「Binance Pay」渠道，默认关闭。在上方的渠道卡片上：
    - 先开启渠道并设为 canary，自测一笔 1 USD 充值；
    - 确认入账后再切到 live。

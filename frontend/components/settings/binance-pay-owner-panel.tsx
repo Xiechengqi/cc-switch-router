@@ -9,6 +9,7 @@ import * as React from "react";
 import { Alert, Button, Modal } from "@heroui/react";
 import { ChevronRight, KeyRound, Loader2, Pause, Pencil, Play, Plus, RefreshCw, ShieldCheck } from "lucide-react";
 import { ConfirmAlertDialog } from "@/components/common/confirm-alert-dialog";
+import { CopyableCodeField } from "@/components/common/copyable-code-field";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import { WalletBadge } from "@/components/market/wallet-primitives";
 import {
@@ -35,6 +36,7 @@ import {
   type BinancePayTransfer,
 } from "@/lib/binance-pay-api";
 import { formatMinorUsd } from "@/lib/market-wallet-money";
+import { shellQuote } from "@/lib/share-model-probe";
 import { cn } from "@/lib/utils";
 
 type Translate = ReturnType<typeof useLocaleText>["t"];
@@ -94,6 +96,25 @@ function draftErrors(kind: AccountDialog["kind"], draft: Draft) {
     // Replacing needs a new key pair, a new proxy, or both.
     nothing: kind === "credentials" && !key && !secret && !proxy,
   };
+}
+
+/** Build the signed permissions request using the proxy entered in the form. */
+function buildBinanceTestCurl({ apiKey, apiSecret, proxyUrl }: Draft) {
+  return [
+    "(",
+    "  set -e",
+    `  proxy=${shellQuote(proxyUrl.trim())}`,
+    `  api_key=${shellQuote(apiKey.trim())}`,
+    `  api_secret=${shellQuote(apiSecret.trim())}`,
+    '  timestamp="$(date +%s)000"',
+    '  query="recvWindow=10000&timestamp=$timestamp"',
+    '  digest=$(printf \'%s\' "$query" | openssl dgst -sha256 -hmac "$api_secret")',
+    '  signature=${digest##* }',
+    '  curl -q -sS -x "$proxy" --noproxy \'\' --connect-timeout 8 --max-time 15 \\',
+    '    -H "X-MBX-APIKEY: $api_key" --write-out \'\\nHTTP %{http_code}\\n\' \\',
+    '    "https://api.binance.com/sapi/v1/account/apiRestrictions?$query&signature=$signature"',
+    ")",
+  ].join("\n");
 }
 
 export function BinancePayOwnerPanel({ canEdit, active }: { canEdit: boolean; active: boolean }) {
@@ -173,6 +194,9 @@ export function BinancePayOwnerPanel({ canEdit, active }: { canEdit: boolean; ac
 
   const errors = dialog ? draftErrors(dialog.kind, draft) : null;
   const dialogValid = !!errors && !Object.values(errors).some(Boolean);
+  const testCurl = dialog?.kind === "add" && errors && !errors.apiKey && !errors.apiSecret && !errors.proxyUrl
+    ? buildBinanceTestCurl(draft)
+    : "";
 
   const submitDialog = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -358,8 +382,23 @@ export function BinancePayOwnerPanel({ canEdit, active }: { canEdit: boolean; ac
                       onChange={(event) => setDraft({ ...draft, proxyUrl: event.target.value })} />
                   </> : null}
                   {dialog.kind === "add" ? (
-                    <OwnerField label={t("binancePay.owner.field.expectedUid")} help={t("binancePay.owner.field.expectedUidHelp")} inputMode="numeric" value={draft.expectedUid}
-                      maxLength={20} invalid={errors.expectedUid} onChange={(event) => setDraft({ ...draft, expectedUid: event.target.value })} />
+                    <>
+                      <details className="min-w-0">
+                        <summary className="w-fit cursor-pointer rounded px-1 font-medium focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring">
+                          {t("binancePay.owner.curlTest")}
+                        </summary>
+                        <div className="mt-2 grid min-w-0 gap-2">
+                          <p className="text-xs text-muted-foreground">
+                            {t(testCurl ? "binancePay.owner.curlTestReady" : "binancePay.owner.curlTestIncomplete")}
+                          </p>
+                          {testCurl ? (
+                            <CopyableCodeField label="Bash" value={testCurl} copyLabel={t("common.copy")} copiedLabel={t("clientMarket.copied")} />
+                          ) : null}
+                        </div>
+                      </details>
+                      <OwnerField label={t("binancePay.owner.field.expectedUid")} help={t("binancePay.owner.field.expectedUidHelp")} inputMode="numeric" value={draft.expectedUid}
+                        maxLength={20} invalid={errors.expectedUid} onChange={(event) => setDraft({ ...draft, expectedUid: event.target.value })} />
+                    </>
                   ) : null}
                   {dialog.kind !== "credentials" ? <>
                     <OwnerField label={t("binancePay.owner.field.link")} help={t("binancePay.owner.field.linkHelp")} type="url" value={draft.receiveLink} maxLength={512}
