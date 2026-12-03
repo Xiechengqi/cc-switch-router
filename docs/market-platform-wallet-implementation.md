@@ -538,3 +538,92 @@ Provider 仍有独立的收益应付账，不能将沉淀中的金额直接显�
 2026-10-22 本地验收结果：完整 Market 回归 406 项、迁移回归 47 项通过；review 补强后重跑收益转入 20 项、提现 6 项、对账 3 项、通知 7 项均通过（各组有重叠，不相加）。前端钱包金额／恢复单测 25 项、Share 60 项、Client 19 项、Provider／导航 8 项通过；类型、设置与账务契约、来源审计、webpack 构建及钱包／Client 无截图浏览器交互通过。测试构建沿用本机 Google Fonts 的临时替身，不改字体配置，不将该产物用于发布。
 
 整体 review 修正了展开历史不刷新、HTTP 超时误清除重试凭据、已清理的过期预览无法恢复、高批次重复核验和极小收益无法减额分批等问题。浏览器覆盖未勾选同意不可提交、四种宽度／计算样式对比度／键盘焦点、提交成功但回复丢失后的查询恢复、明确分批预览及租用弹窗保留草稿且不自动下单。
+
+## 18. Binance Pay 充值渠道（0151）
+
+### 18.1 定位与金额规则
+
+Binance Pay 是平台钱包的第二种充值渠道，与 DujiaoPay 并列，只用于钱包充值。它不经过任何网关或托管收银台：买家用币安 App 的 Pay（C2C 转账）把币直接转到 Owner 自己的个人币安账号，Router 用该账号的**只读** API Key 轮询 `/sapi/v1/pay/transactions`，按流水入账。
+
+- 充值 N USD，买家就付整数 N USDT 或 N USDC。1 USDT / 1 USDC 记 1 USD，不换汇，也不加小数识别尾数。
+- 只接受整数金额（`MARKET_BINANCE_PAY_WHOLE_AMOUNT`），报价须 `pay_minor == amount_minor`，且不带 `token_id`。
+- 按 1:1 入账，手续费照常由钱包政策（`fee_rate_bps`／`fixed_fee_minor`）扣除。
+- 订单写入 `market_topup_orders`：
+  - `gateway_chain = 'binance_pay'`；
+  - `payment_token_id` 为 `binance-usdt` 或 `binance-usdc`。这两个 token 不在链上 `TOKEN_RAILS` 中，所以 DujiaoPay 的方法校验、链上核验和归集都不会处理它们。
+
+### 18.2 数据模型
+
+迁移 `0151_binance_pay.sql`：
+
+- 原地重建 `market_payment_channels`，只为让 CHECK 接受 `gateway_kind = 'binance_pay'`。
+  - 不用 RENAME，id 不变，外键在提交时检查。
+  - 修订、设置、归集和订单对它的引用都不变。
+- 新增五张表：
+  - `market_binance_pay_accounts`：收款账号。保存 UID、加密的 API Key／Secret／代理（同一个 `credential_revision`）、可选收款邮箱或链接、启停状态、健康度、轮询游标 `covered_through_ms` 和租约。
+  - `market_binance_pay_orders`：充值单与账号、币种的绑定，以及买家提交的转账号。
+  - `market_binance_pay_slots`：槽位 `(account, currency, amount_minor)`。每个槽位同时只属于一张未结订单，`hold_until` 覆盖付款期、宽限期和冷却期。
+  - `market_binance_pay_transfers`：观察到的每条 Pay 流水，状态为 `unmatched`／`matched`／`review`／`ignored`。`matched` 的流水按 `(account, binance_order_id)` 全局唯一。
+  - `market_binance_pay_payers`：付款人指纹（以 `binance-pay-payer:v1` 为域的查找标签）与用户的对应，只用于交叉校验。
+
+渠道本身沿用通用的渠道、设置和灰度机制：
+
+- 添加第一个账号时，`ensure_channel_tx` 建出 `gateway_kind = 'binance_pay'` 的渠道。它默认关闭，模式为 cashier，方法列表为空。
+- 同时建出一条占位修订：`webhook_mode = 'poll_only'`，`verified_at` 已设，API secret 位用 `KEY_ID` 加 `aad(...,"api")` 加密。这样密钥轮换（rewrap）和启动自检都能照常处理它。
+- 渠道上所有 DujiaoPay 专用操作都返回 `MARKET_BINANCE_PAY_CHANNEL_MANAGED`：编辑、验证、轮换 API／Webhook、归档。DujiaoPay 客户端在 `key_id == binance_pay` 时也会拒绝请求。
+- 订单级的通用操作返回 `MARKET_BINANCE_PAY_ORDER_MANAGED`：取消、人工认领入账、对账轮询。
+
+### 18.3 下单、槽位与匹配
+
+1. 下单前，买家先查 `availability`，按 USDT 和 USDC 分别返回是否还有空闲槽位。
+2. 下单时，在 `enabled` 且健康的账号中，按最久未用（LRU）挑一个该币种、该金额槽位空闲的账号。
+   - 没有可用账号时返回 `MARKET_BINANCE_PAY_SLOT_BUSY`，`details` 中附 `availableCurrencies`。
+   - 多个账号可以让多人同时支付同币种、同金额。
+3. 付款窗口 15 分钟，之后宽限 10 分钟，宽限期内付款仍自动匹配。订单 30 分钟时强制过期。
+   - 槽位在宽限期结束后再冷却 5 分钟才释放，确保迟到的转账不会落到新订单上。
+4. 轮询器（`run_poller`）独立运行，不阻塞 DujiaoPay 对账。
+   - 每个账号有一份租约，节奏为：有未结订单时 5 秒，空闲时 60 秒，失败时 300 秒。下单、认领或买家重查会立即唤醒它。
+   - 查询窗口最长 1 小时，与上次重叠 10 分钟，回溯上限 7 天。单轮最多 16 次查询，间隔 1.25 秒。
+   - HTTP 429/418 时，该账号退避。
+5. 每条新流水在 savepoint 中求值。出错只回滚这一条，并把它转入复核。求值规则：
+   - 类型必须是 `C2C`、币种一致、金额正好等于整数、交易时间在订单窗口内（允许 60 秒偏差），且付款人未绑定到其他用户。
+   - 全部满足时，写 `market_topup_receipts`（`chain = binance_pay`，`confirmations = 1`），走 `credit_verified_topup_tx` 入账，通知买家。
+   - 任一不满足时，按原因把订单和流水转入复核：`binance_order_type`、`binance_currency_mismatch`、`binance_amount_mismatch`、`binance_amount_invalid`、`binance_outside_window`、`binance_payer_conflict`、`binance_duplicate_payment`、`binance_order_in_review`、`binance_processing_error`。
+   - 被风控限额拦截的流水（`topup_velocity_exceeded`／`topup_circuit_open`／`topup_user_credit_limit`）每 60 秒自动重试。
+6. 买家可以提交币安订单号（8–20 位数字）作为认领，`claimState` 为 `submitted`／`matched`／`review`。
+   - 订单创建后 24 小时内都可以提交认领。最近 30 分钟内提交的认领会让该账号保持高频轮询。
+   - 一个转账号只能被一张订单认领（`MARKET_BINANCE_PAY_CLAIM_TAKEN`）。
+
+### 18.4 Owner 操作
+
+`/v1/admin/binance-pay` 返回渠道、账号、复核单和未匹配流水。写操作都要求有效的财务会话，并返回最新的汇总。
+
+- 添加账号：
+  - 填写只读 Key／Secret 和 socks5/socks5h 代理；代理统一规范化为 `socks5h://`，DNS 在代理端解析。
+  - 可选填写预期 UID、收款邮箱和收款链接。
+  - 先经该账号的代理调用 `/api/v3/time`、`/sapi/v1/account/apiRestrictions` 和 `/api/v3/account` 做验证：必须开启读取权限，不能有交易、提现或划转权限，并确认 UID。
+  - 验证失败返回 `MARKET_BINANCE_PAY_VERIFY_FAILED`，`details.reason` 为具体原因。
+- 编辑展示信息、更换 Key 或代理：更换后重新验证；Key 和 Secret 必须成对提供。
+- 暂停、启用：同一 UID 只能登记一次。
+- 归档：账号仍有未结或复核中的订单、未处理的流水时，返回 `MARKET_BINANCE_PAY_ACCOUNT_BUSY`。
+- 复核单：
+  - `credit` 必须指定一条 `unmatched` 或 `review` 状态的流水，经 `credit_manual_topup_tx` 入账，并记 `credit_manual_claim` 操作，满足 `market_completed_topup_evidence`。
+  - `dismiss` 关闭订单，不入账。
+- 未匹配流水可以标记为已处理（`ignored`）。Router 用的是只读 Key，**无法退款**，需 Owner 在币安里自行处理。
+
+### 18.5 前端
+
+- 钱包充值表单：
+  - 选中 Binance Pay 渠道后，提示只能输入整数金额。
+  - 币种选择器每 15 秒刷新一次可用性，被占用的币种禁用。
+  - 有未付订单时显示“继续支付”。
+- 收银台（`BinancePayCashier`）：
+  - 采用浅色主题，黄色只做点缀。
+  - 展示金额、复制按钮、倒计时，并强调“必须正好付 N”。
+  - 付款方式有三种：扫码、打开 App、手动填写 UID。另有订单号认领，以及迟到、停止、复核等阶段提示。
+  - 每 3 秒轮询，切回页面时立即刷新，失败时指数退避到 30 秒。
+  - 弹窗和 `/wallet-checkout` 页面共用。
+- 设置 → 支付渠道：DujiaoPay 面板下方是 `BinancePayOwnerPanel`，包括账号卡片、复核队列和未匹配流水。渠道的启用和灰度仍在原渠道卡片上操作。
+- 中英文文案在 `frontend/lib/binance-pay-messages.ts`。
+
+运维步骤见 `docs/runbook-binance-pay.md`。

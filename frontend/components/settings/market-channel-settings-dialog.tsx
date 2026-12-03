@@ -28,6 +28,8 @@ function minorToInput(minor: number | null | undefined) {
 export function channelSettingsSummary(channel: MarketPaymentChannel, t: ReturnType<typeof useLocaleText>["t"]) {
   const settings = channel.settings;
   if (!settings) return null;
+  // Binance Pay has one fixed mode (its own cashier) and two coins.
+  if (channel.gatewayKind === "binance_pay") return [t("marketWallet.topupMethod.binance_pay"), "USDT · USDC"].join(" · ");
   const methods = settings.allowedMethods.length
     ? t("settings.marketFinance.channel.methodsCount", { count: settings.allowedMethods.length })
     : t("settings.marketFinance.channel.methodsAll");
@@ -115,6 +117,7 @@ export function MarketChannelSettingsDialog({ channel, onClose, onSaved, onConfl
           <form onSubmit={(event) => void submit(event)}>
             <Modal.Body className="grid max-h-[65vh] gap-4 overflow-y-auto text-sm">
               {channel ? <p className="font-medium">{channel.displayName}</p> : null}
+              {channel?.gatewayKind !== "binance_pay" ? <>
               <div className="grid gap-1">
                 <span className="font-medium">{t("settings.marketFinance.channel.orderMode")}</span>
                 <CompactSelect autoFocus ariaLabel={t("settings.marketFinance.channel.orderMode")} className="w-full" triggerClassName="h-11" value={orderMode} onChange={value => setOrderMode(value as MarketTopupOrderMode)}
@@ -132,6 +135,7 @@ export function MarketChannelSettingsDialog({ channel, onClose, onSaved, onConfl
                 </div>
                 {methodsInvalid ? <p id="channel-methods-error" className="text-xs text-destructive">{t("settings.marketFinance.channel.methodsRequired")}</p> : null}
               </fieldset>
+              </> : null}
               <div className="grid gap-2">
                 <p>{t("settings.wallet.creditRange", { range: restoreRange ? standard.text : range.text })}</p>
                 {!range.standard && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={restoreRange} onChange={event => setRestoreRange(event.target.checked)} />{t("settings.wallet.restoreRange", { range: standard.text })}</label>}

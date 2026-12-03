@@ -82,6 +82,15 @@ pub(super) fn update_channel_settings_tx(
     ).optional().map_err(db_error("read channel settings bounds"))?
      .ok_or_else(|| AppError::Conflict("payment channel settings changed; reload".into()))?;
     let methods = validate_settings(input, Some(stored_bounds))?;
+    // Binance Pay has no hosted checkout or rails to pick: its own cashier
+    // shows the receiving account, so only the bounds and fees are editable.
+    if super::binance_pay::is_binance_channel_tx(conn, channel_id)?
+        && (input.order_mode != "cashier" || !methods.is_empty())
+    {
+        return Err(AppError::BadRequest(
+            "Binance Pay channels stay in cashier mode with no payment rails".into(),
+        ));
+    }
     let methods_json = serde_json::to_string(&methods)
         .map_err(|_| AppError::Internal("encode allowed methods failed".into()))?;
     let changed = conn

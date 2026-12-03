@@ -70,6 +70,7 @@ async fn authenticated_gateway(
 ) -> Result<(OrderSnapshot, LoadedRevision, GatewayOrder), AppError> {
     let (snapshot, loaded) = {
         let conn = state.store.conn.lock().await;
+        super::binance_pay::reject_order_tx(&conn, order_id)?;
         let snapshot = snapshot_tx(&conn, order_id)?;
         let loaded = load_order_revision(
             &conn,
@@ -313,7 +314,7 @@ fn apply_manual_credit_tx(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn record_action_tx(
+pub(super) fn record_action_tx(
     conn: &Connection,
     order_id: &str,
     action: &str,
@@ -355,7 +356,7 @@ fn record_action_tx(
 
 /// Close the top-up's open review cases. They are not critical cases, so the
 /// direct update mirrors `resolve_case_tx` without its invariant recheck.
-fn resolve_order_cases_tx(
+pub(super) fn resolve_order_cases_tx(
     conn: &Connection,
     order_id: &str,
     actor: &str,

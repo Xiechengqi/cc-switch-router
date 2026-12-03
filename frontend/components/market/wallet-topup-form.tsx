@@ -13,8 +13,19 @@ import { ArrowRight, CheckCircle2, CreditCard, Loader2, Ticket } from "lucide-re
 import { CompactSelect } from "@/components/common/compact-select";
 import { InfoHint } from "@/components/common/info-hint";
 import { useLocaleText } from "@/components/i18n/locale-provider";
+import { BinancePayCashierDialog, BinancePayCurrencyPicker } from "@/components/market/binance-pay-cashier";
 import { WALLET_PRIMARY_BUTTON, WalletBadge } from "@/components/market/wallet-primitives";
 import { ApiError } from "@/lib/api";
+import {
+  BINANCE_PAY_CURRENCIES,
+  createBinancePayOrder,
+  getBinancePayAvailability,
+  getBinancePayOrder,
+  isBinancePayTopup,
+  type BinancePayAvailability,
+  type BinancePayCashier,
+  type BinancePayCurrency,
+} from "@/lib/binance-pay-api";
 import type { MessageKey } from "@/lib/i18n";
 import { paymentTokenLabel } from "@/lib/market-payment-tokens";
 import {
@@ -37,8 +48,16 @@ import {
 import { DASHBOARD_VOUCHERS_PATH } from "@/lib/dashboard-nav";
 import { topupMethodOptions } from "@/lib/topup-methods";
 import { quoteWalletTopup, type TopupQuote } from "@/lib/wallet-policy-api";
+import { walletErrorText } from "@/lib/wallet-errors";
 
 const CLOSED_TOPUP_STATUS = new Set(["credited", "expired", "cancelled"]);
+/** Slots free up as other buyers pay; recheck at this cadence while visible. */
+const BINANCE_AVAILABILITY_REFRESH_MS = 15_000;
+
+function binanceCurrencyOf(order: Pick<MarketWalletTopup, "paymentTokenId">): BinancePayCurrency | null {
+  const code = order.paymentTokenId?.replace(/^binance-/, "").toUpperCase();
+  return BINANCE_PAY_CURRENCIES.find((currency) => currency === code) ?? null;
+}
 
 function errorText(cause: unknown) {
   return cause instanceof Error ? cause.message : String(cause);
@@ -160,6 +179,12 @@ export function WalletTopupForm({
   const [topupError, setTopupError] = React.useState("");
   const [notice, setNotice] = React.useState("");
   const [checkoutFallback, setCheckoutFallback] = React.useState<{ orderId: string; url: string } | null>(null);
+  const [binanceCurrency, setBinanceCurrency] = React.useState<BinancePayCurrency | "">("");
+  const [availability, setAvailability] = React.useState<{ key: string; value: BinancePayAvailability } | null>(null);
+  const [availabilityError, setAvailabilityError] = React.useState("");
+  const [availabilityRefresh, setAvailabilityRefresh] = React.useState(0);
+  const [cashier, setCashier] = React.useState<BinancePayCashier | null>(null);
+  const [openingCashier, setOpeningCashier] = React.useState(false);
   const [nowMs, setNowMs] = React.useState(() => Date.now());
   const idempotencyRef = React.useRef<{ fingerprint: string; key: string; quoteId: string; orderId?: string } | null>(null);
   const busyRef = React.useRef(false);
@@ -189,6 +214,17 @@ export function WalletTopupForm({
   const parsedAmount = bounds ? parseTopupMinor(amount, bounds) : null;
   const amountError = !!bounds && amountTouched && amount && parsedAmount == null;
   const methodReady = !directChannel || channelMethods.some((method) => method.tokenId === tokenId);
+  // Binance Pay: whole amounts only, and a coin whose exact-amount slot is free.
+  const binanceChannel = selectedChannel?.methodCategory === "binance_pay";
+  const binanceWholeError = binanceChannel && parsedAmount != null && parsedAmount % 100 !== 0;
+  const availabilityKey = binanceChannel && parsedAmount != null && !binanceWholeError ? `${channelId}:${parsedAmount}` : "";
+  const currentAvailability = availability?.key === availabilityKey ? availability.value : null;
+  const availableCurrencies = currentAvailability?.currencies.filter((item) => item.available).map((item) => item.currency) ?? [];
+  const availableCurrencyKey = currentAvailability ? availableCurrencies.join(",") : null;
+  const binanceReady = !binanceChannel || (!!binanceCurrency && availableCurrencies.includes(binanceCurrency));
+  const payReady = methodReady && binanceReady;
+  const pendingBinance = binanceChannel ? topups.find((order) => isBinancePayTopup(order) && order.status === "pending"
+    && !order.buyerAbandonedAt && order.buyerView?.canPay !== false) ?? null : null;
   const quoteFingerprint = `${channelId}:${parsedAmount}:${directChannel ? tokenId : ""}:${selectedChannel?.policyVersion}:${selectedChannel?.maintenanceFeeBps}:${selectedChannel?.channelRevision}:${selectedChannel?.channelSettingsVersion}:${bounds?.min}:${bounds?.max}`;
   const activeQuote = quote?.fingerprint === quoteFingerprint && Date.parse(quote.value.expiresAt) > nowMs ? quote.value : null;
   const quoteExpired = quote?.fingerprint === quoteFingerprint && Date.parse(quote.value.expiresAt) <= nowMs;
@@ -290,6 +326,33 @@ export function WalletTopupForm({
       : channelMethods.length === 1 ? channelMethods[0].tokenId : "");
   }, [channelMethods]);
 
+  React.useEffect(() => {
+    if (!active || !availabilityKey || parsedAmount == null) return;
+    let current = true;
+    const timer = window.setTimeout(() => {
+      void getBinancePayAvailability(channelId, parsedAmount)
+        .then((value) => { if (current) { setAvailability({ key: availabilityKey, value }); setAvailabilityError(""); } })
+        .catch((cause) => { if (current) setAvailabilityError(walletErrorText(cause, t)); });
+    }, 300);
+    return () => { current = false; window.clearTimeout(timer); };
+  // `topups` changes when an own order opens or closes, which frees or takes a slot.
+  }, [active, availabilityKey, channelId, parsedAmount, availabilityRefresh, topups, t]);
+
+  React.useEffect(() => {
+    if (!active || !availabilityKey) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") setAvailabilityRefresh((value) => value + 1);
+    }, BINANCE_AVAILABILITY_REFRESH_MS);
+    return () => window.clearInterval(timer);
+  }, [active, availabilityKey]);
+
+  React.useEffect(() => {
+    // Keep the buyer's coin while it is free; otherwise preselect the first free one.
+    if (availableCurrencyKey == null) return;
+    const free = availableCurrencyKey ? availableCurrencyKey.split(",") as BinancePayCurrency[] : [];
+    setBinanceCurrency((current) => current && free.includes(current) ? current : free[0] ?? "");
+  }, [availableCurrencyKey]);
+
   const setBusyState = (next: boolean) => {
     busyRef.current = next;
     setBusy(next);
@@ -389,13 +452,7 @@ export function WalletTopupForm({
         void refreshChannels().catch(() => {});
         return;
       }
-      const range = cause instanceof ApiError ? topupBounds(cause.details) : null;
-      const key = topupErrorKey(cause);
-      setTopupError(cause instanceof ApiError && cause.code === "MARKET_TOPUP_AMOUNT_OUT_OF_RANGE"
-        ? range ? t("marketWallet.error.amountOutOfRange", {
-          min: formatMinorUsd(range.min), max: formatMinorUsd(range.max),
-        }) : t("marketWallet.amountRangeUnavailable")
-        : key ? t(key) : errorText(cause));
+      setTopupError(createErrorText(cause));
       void onReload().catch(() => {});
     } finally {
       paymentWindowRef.current = null;
@@ -403,11 +460,80 @@ export function WalletTopupForm({
     }
   };
 
+  /** Binance Pay needs no gateway tab: the order opens straight in the cashier. */
+  const startBinanceTopup = async () => {
+    if (!active || !ready || busyRef.current || externalBusy || !wallet.canTopup || !channelId || parsedAmount == null
+      || !payReady || !binanceCurrency || !activeQuote) return;
+    setBusyState(true);
+    setTopupError("");
+    setNotice("");
+    const fingerprint = `${quoteFingerprint}:${binanceCurrency}:${activeQuote.id}`;
+    if (idempotencyRef.current?.fingerprint !== fingerprint) {
+      idempotencyRef.current = { fingerprint, key: crypto.randomUUID(), quoteId: activeQuote.id };
+    }
+    const attempt = idempotencyRef.current;
+    try {
+      const created = await createBinancePayOrder(channelId, parsedAmount, binanceCurrency, attempt.quoteId, attempt.key);
+      if (!mountedRef.current) return;
+      // A quote backs one order: the next order (other coin, other amount) needs a fresh one.
+      idempotencyRef.current = null;
+      setQuote(null);
+      setQuoteRefresh((value) => value + 1);
+      onOrderCreated(created.order);
+      if (created.order.status === "credited") void onReload().catch(() => {});
+      else setCashier(created);
+    } catch (cause) {
+      if (!mountedRef.current) return;
+      if (cause instanceof ApiError && cause.code === "MARKET_TOPUP_QUOTE_CHANGED") {
+        idempotencyRef.current = null;
+        setQuote(null);
+        setQuoteRefresh((value) => value + 1);
+        setTopupError(t("walletPolicy.quoteExpired"));
+        void refreshChannels().catch(() => {});
+        return;
+      }
+      if (cause instanceof ApiError && cause.code === "MARKET_BINANCE_PAY_SLOT_BUSY") {
+        // Nothing was created; the same key may be reused for the other coin.
+        idempotencyRef.current = null;
+        setAvailabilityRefresh((value) => value + 1);
+      }
+      setTopupError(createErrorText(cause));
+    } finally {
+      if (mountedRef.current) setBusyState(false);
+    }
+  };
+
+  const openPendingCashier = async (orderId: string) => {
+    if (openingCashier) return;
+    setOpeningCashier(true);
+    setTopupError("");
+    try {
+      const value = await getBinancePayOrder(orderId);
+      if (mountedRef.current) setCashier(value);
+    } catch (cause) {
+      if (mountedRef.current) setTopupError(walletErrorText(cause, t));
+    } finally {
+      if (mountedRef.current) setOpeningCashier(false);
+    }
+  };
+
+  function createErrorText(cause: unknown) {
+    if (cause instanceof ApiError && cause.code === "MARKET_TOPUP_AMOUNT_OUT_OF_RANGE") {
+      const range = topupBounds(cause.details);
+      return range ? t("marketWallet.error.amountOutOfRange", {
+        min: formatMinorUsd(range.min), max: formatMinorUsd(range.max),
+      }) : t("marketWallet.amountRangeUnavailable");
+    }
+    const key = topupErrorKey(cause);
+    if (key) return t(key);
+    return cause instanceof ApiError && cause.code?.startsWith("MARKET_BINANCE_PAY_") ? walletErrorText(cause, t) : errorText(cause);
+  }
+
   const submitTopup = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setAmountTouched(true);
-    if (busyRef.current || externalBusy || !ready || !wallet.canTopup || !channelId || parsedAmount == null || !methodReady || !activeQuote) return;
-    void startTopup();
+    if (busyRef.current || externalBusy || !ready || !wallet.canTopup || !channelId || parsedAmount == null || !payReady || !activeQuote) return;
+    void (binanceChannel ? startBinanceTopup() : startTopup());
   };
 
   if (!wallet.canTopup)
@@ -419,7 +545,9 @@ export function WalletTopupForm({
     );
 
   const fee = activeQuote?.feeMinor ?? 0;
+  const pendingCurrency = pendingBinance ? binanceCurrencyOf(pendingBinance) : null;
   return (
+    <>
     <form className="grid min-w-0 content-start gap-4" data-topup-channel={channelId} onSubmit={submitTopup}>
       {wallet.mode === "shadow" ? <p className="text-sm text-muted-foreground">{t("marketWallet.shadow")}</p> : null}
       {methodOptions.length > 1 ? <div className="grid min-w-0 gap-1 text-sm">
@@ -463,9 +591,10 @@ export function WalletTopupForm({
             placeholder={t("marketWallet.customAmount")} disabled={!bounds || disabled}
           />
         </label>
-        <span id={amountHelpId} className={`min-h-[1lh] text-xs ${amountError ? "text-destructive" : "text-muted-foreground"}`}>
+        <span id={amountHelpId} className={`min-h-[1lh] text-xs ${amountError || binanceWholeError ? "text-destructive" : "text-muted-foreground"}`}>
           {!bounds ? t(selectedChannel ? "marketWallet.amountRangeUnavailable" : "marketWallet.noChannelHelp")
             : amountError ? t("marketWallet.amountRangeError", { min: formatMinorUsd(bounds.min), max: formatMinorUsd(bounds.max) })
+              : binanceWholeError ? t("binancePay.form.wholeOnly")
               : activeQuote ? t(fee > 0 ? "walletPage.feeDeducted" : "walletPage.creditOnly", { fee: formatMinorUsd(fee), credit: formatMinorUsd(activeQuote.creditMinor) })
                 : ""}
         </span>
@@ -489,12 +618,36 @@ export function WalletTopupForm({
           ))}
         </div>
       </fieldset> : null}
+      {binanceChannel ? (
+        <BinancePayCurrencyPicker
+          name={`${idPrefix}-binance-currency`}
+          amountMinor={binanceWholeError ? null : parsedAmount}
+          availability={currentAvailability}
+          value={binanceCurrency}
+          loading={!!availabilityKey && !currentAvailability}
+          error={availabilityKey ? availabilityError : ""}
+          disabled={disabled || !availabilityKey}
+          onChange={(currency) => { setBinanceCurrency(currency); idempotencyRef.current = null; }}
+        />
+      ) : null}
+      {pendingBinance && pendingCurrency ? (
+        <div role="status" className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+          <span className="min-w-0">{t("binancePay.form.active", { amount: String(pendingBinance.amountMinor / 100), currency: pendingCurrency })}</span>
+          <Button type="button" size="sm" variant="outline" className="h-9 shrink-0 bg-white" isDisabled={openingCashier} onPress={() => void openPendingCashier(pendingBinance.id)}>
+            {openingCashier ? <Loader2 className="size-4 animate-spin motion-reduce:animate-none" aria-hidden /> : null}
+            {t("binancePay.form.continue")}
+          </Button>
+        </div>
+      ) : null}
       {directChannel && !channelMethods.length ? <p className="text-xs text-muted-foreground">{t("marketWallet.noPaymentMethods")}</p> : null}
       {quoteError ? <div className="flex flex-wrap items-center gap-2"><p role="alert" className="text-sm text-destructive">{quoteError}</p><Button size="sm" variant="outline" onPress={() => setQuoteRefresh((value) => value + 1)}>{t("common.retry")}</Button></div> : null}
       <WalletActionButton
-        label={busy ? t("marketWallet.creating") : activeQuote ? t("walletPolicy.pay", { amount: formatMinorUsd(activeQuote.payMinor) }) : parsedAmount != null && methodReady ? t("marketWallet.quotingTotal") : t("marketWallet.pay")}
+        label={busy ? t("marketWallet.creating")
+          : activeQuote && binanceChannel && binanceCurrency ? t("binancePay.form.pay", { amount: String(activeQuote.payMinor / 100), currency: binanceCurrency })
+            : activeQuote ? t("walletPolicy.pay", { amount: formatMinorUsd(activeQuote.payMinor) })
+              : parsedAmount != null && methodReady ? t("marketWallet.quotingTotal") : t("marketWallet.pay")}
         phase={busy ? "loading" : topupError ? "error" : "default"}
-        disabled={!ready || !methodOptions.length || parsedAmount == null || !methodReady || !activeQuote || disabled}
+        disabled={!ready || !methodOptions.length || parsedAmount == null || !payReady || !activeQuote || disabled}
       />
       {topupError ? <p role="alert" className="text-sm text-destructive">{topupError}</p> : null}
       {notice ? <p role="status" className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{notice}</p> : null}
@@ -509,5 +662,16 @@ export function WalletTopupForm({
         </Link>
       ) : null}
     </form>
+    {/* Outside the form: React events bubble through portals, and the
+        cashier's own claim form must not submit this one. */}
+    <BinancePayCashierDialog
+      cashier={cashier}
+      onClose={() => { setCashier(null); void onReload().catch(() => {}); }}
+      onOrderChange={(order) => {
+        onOrderCreated(order);
+        if (order.status === "credited") void onReload().catch(() => {});
+      }}
+    />
+    </>
   );
 }

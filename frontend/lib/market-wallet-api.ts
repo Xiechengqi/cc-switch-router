@@ -170,8 +170,10 @@ export type MarketPaymentChannel = {
   unresolvedTopups: number;
   verifiedLiveTopups: number;
   verifiedLiveTopupsCurrentRevision: number;
-  gatewayKind: "dujiaopay";
+  gatewayKind: MarketPaymentGatewayKind;
 };
+
+export type MarketPaymentGatewayKind = "dujiaopay" | "binance_pay";
 
 export type MarketWalletPaymentMethod = {
   tokenId: string;
@@ -183,7 +185,7 @@ export type MarketWalletPaymentMethod = {
 
 export type MarketWalletChannel = Pick<MarketPaymentChannel, "id" | "displayName" | "gatewayKind"> & {
   /** Buyer-facing category supplied by Router; never infer it from a merchant name. */
-  methodCategory: "crypto";
+  methodCategory: "crypto" | "binance_pay";
   orderMode?: MarketTopupOrderMode;
   methods?: MarketWalletPaymentMethod[];
   minTopupMinor?: number;

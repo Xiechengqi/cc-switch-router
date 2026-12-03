@@ -44,6 +44,7 @@ import { CommissionPolicySettings } from "./commission-policy-settings";
 import { VoucherFinanceSettings } from "./voucher-finance";
 import { financeDeskHref, financeDeskLocation } from "@/lib/finance-navigation";
 import { MarketPaymentChannelsPanel } from "@/components/settings/market-payment-channels-panel";
+import { BinancePayOwnerPanel } from "@/components/settings/binance-pay-owner-panel";
 import { usePersistentState } from "@/lib/use-persistent-state";
 import {
   settingsCategoryDescription,
@@ -607,7 +608,7 @@ function SettingsWorkspace() {
       case "wallet_general":
         return <div className="grid gap-4"><OfficialTopupSettings source={finance} canEdit={canManageFinance} onSection={id => selectSection("wallet", id)} /><WalletPolicySettings canManageFinance={canManageFinance} /></div>;
       case "payment_channels":
-        return <MarketPaymentChannelsPanel canEdit={canManageFinance} active={activeSectionId === "payment_channels" && !searching} source={finance} />;
+        return <div className="grid gap-4"><MarketPaymentChannelsPanel canEdit={canManageFinance} active={activeSectionId === "payment_channels" && !searching} source={finance} /><BinancePayOwnerPanel canEdit={canManageFinance} active={activeSectionId === "payment_channels" && !searching} /></div>;
       case "wallet_risk":
         return canManageFinance ? <WalletRiskPolicySettings active={activeSectionId === "wallet_risk" && !searching} /> : null;
       case "wallet_vouchers":

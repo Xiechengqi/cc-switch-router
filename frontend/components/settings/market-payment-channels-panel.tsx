@@ -132,7 +132,7 @@ export function MarketPaymentChannelsPanel({ canEdit, active, source }: { canEdi
       } else if (cause instanceof ApiError && cause.code === "MARKET_PAYMENT_METHOD_CHANNEL_ACTIVE") {
         const method = cause.details?.method;
         setError(t("settings.marketPaymentChannels.methodActive", {
-          method: method === "crypto" ? t("marketWallet.topupMethod.crypto") : String(method ?? ""),
+          method: method === "crypto" || method === "binance_pay" ? t(`marketWallet.topupMethod.${method}`) : String(method ?? ""),
           channel: String(cause.details?.displayName ?? cause.details?.channelId ?? ""),
         }));
       } else {
@@ -213,7 +213,8 @@ export function MarketPaymentChannelsPanel({ canEdit, active, source }: { canEdi
   const lead = activeChannels[0];
   const leadRollout = lead ? lead.rolloutState ?? (lead.enabled ? "live" : "off") : null;
   // Only one channel can take orders per method, so the add form only appears while nothing is active.
-  const showCreate = canEdit && loaded && !activeChannels.length;
+  // The Binance Pay channel is its own method, created by its own panel.
+  const showCreate = canEdit && loaded && !activeChannels.some((channel) => channel.gatewayKind !== "binance_pay");
 
   return (
     <section className="min-w-0 rounded-lg border border-border" aria-labelledby={headingId}>
@@ -236,7 +237,7 @@ export function MarketPaymentChannelsPanel({ canEdit, active, source }: { canEdi
       {notice && <Alert status="success" role="status">{notice}</Alert>}
       {showCreate ? (
         <form className="grid min-w-0 gap-3" onSubmit={(event) => void submitCreate(event)} aria-label={t("settings.marketFinance.addChannel")}>
-          <p className="text-sm text-slate-600">{t(channels.length ? "settings.marketFinance.allArchivedCreate" : "settings.marketFinance.createIntro")}</p>
+          <p className="text-sm text-slate-600">{t(channels.some((channel) => channel.gatewayKind !== "binance_pay") ? "settings.marketFinance.allArchivedCreate" : "settings.marketFinance.createIntro")}</p>
           {webhookUrl && <div className="grid gap-1">
             <CopyableCodeField label={t("settings.marketFinance.webhookUrl")} value={webhookUrl} copyLabel={t("clientMarket.copy")} copiedLabel={t("clientMarket.copied")} />
             <p className="text-xs text-slate-500">{t("settings.marketFinance.webhookUrlNote")}</p>
@@ -270,8 +271,9 @@ export function MarketPaymentChannelsPanel({ canEdit, active, source }: { canEdi
                   </div>
                 </div>
                 {channel.settings && <p className="text-sm text-muted-foreground">{channelSettingsSummary(channel, t)}</p>}
+                {channel.gatewayKind === "binance_pay" ? <p className="text-xs text-slate-500">{t("walletError.MARKET_BINANCE_PAY_CHANNEL_MANAGED")}</p> : null}
                 {!channel.verified && <p className="text-sm text-amber-800">{t("settings.marketFinance.unverified")}</p>}
-                {channel.webhookMode === "poll_only" || !channel.webhookVerified ? <p className="text-sm text-amber-800">{t(channel.webhookMode === "poll_only" ? "settings.marketFinance.webhookMode.poll_only" : "settings.marketFinance.webhookPending")}</p> : null}
+                {channel.gatewayKind !== "binance_pay" && (channel.webhookMode === "poll_only" || !channel.webhookVerified) ? <p className="text-sm text-amber-800">{t(channel.webhookMode === "poll_only" ? "settings.marketFinance.webhookMode.poll_only" : "settings.marketFinance.webhookPending")}</p> : null}
                 {channel.unresolvedTopups > 0 && <p className="text-xs">{t("settings.marketFinance.unresolvedTopups", { count: channel.unresolvedTopups })}</p>}
                 <div className="flex flex-wrap gap-2">
                   {canEdit && <Button size="sm" variant="outline" isDisabled={!!busy || (!channel.enabled && !channel.verified)} onPress={() => void perform(channel.id, () => setMarketPaymentChannelEnabled(channel.id, !channel.enabled, channel.version))}>
@@ -292,7 +294,7 @@ export function MarketPaymentChannelsPanel({ canEdit, active, source }: { canEdi
                   {channel.webhookVerified && <span className="text-xs">{t("settings.marketFinance.webhookVerified")}</span>}
                   {channel.promotedAt && <span className="basis-full text-xs">{t("settings.marketFinance.channel.promotedAt", { time: ownerDateText(channel.promotedAt, locale) })}</span>}
                   <span className="basis-full text-xs">{t("settings.marketFinance.channelCurrentTopups", { count: channel.verifiedLiveTopupsCurrentRevision })}</span>
-                  {canEdit && <>
+                  {canEdit && channel.gatewayKind !== "binance_pay" && <>
                   {!channel.verified ? <Button size="sm" variant="ghost" isDisabled={!!busy} onPress={() => void perform(channel.id, () => verifyMarketPaymentChannelApi(channel.id, channel.version))}>{t("settings.marketFinance.reverifyApi")}</Button> : null}
                   <Button size="sm" variant="ghost" isDisabled={!!busy} onPress={() => openDialog("details", channel)}>{t("settings.marketFinance.editDetails")}</Button>
                   <Button size="sm" variant="ghost" isDisabled={!!busy} onPress={() => openDialog("api", channel)}>{t("settings.marketFinance.rotateApi")}</Button>

@@ -1,4 +1,5 @@
 mod admin_finance;
+mod binance_pay;
 mod buyer_view;
 mod chain_verifier;
 mod chains;
@@ -416,6 +417,7 @@ pub fn router() -> Router<ServerState> {
             "/v1/payment-webhooks/dujiaopay/:channel_id",
             post(dujiaopay_webhook).layer(DefaultBodyLimit::max(64 * 1024)),
         )
+        .merge(binance_pay::router())
 }
 
 #[derive(Serialize)]
@@ -1074,7 +1076,7 @@ const CHANNEL_VIEW_COLUMNS: &str = "c.id, c.display_name, c.enabled, c.sort_orde
         c.rollout_state, c.promoted_at,
         COALESCE(s.order_mode, 'cashier'), COALESCE(s.allowed_methods_json, '[]'),
         s.min_topup_minor, s.max_topup_minor, COALESCE(s.fee_rate_bps, 0),
-        COALESCE(s.fixed_fee_minor, 0), COALESCE(s.version, 0)";
+        COALESCE(s.fixed_fee_minor, 0), COALESCE(s.version, 0), c.gateway_kind";
 
 fn channel_view_row(row: &crate::db::Row<'_>) -> crate::db::Result<ChannelView> {
     let methods_json: String = row.get(17)?;
@@ -1095,7 +1097,11 @@ fn channel_view_row(row: &crate::db::Row<'_>) -> crate::db::Result<ChannelView> 
         verified_live_topups_current_revision: row.get(13)?,
         rollout_state: row.get(14)?,
         promoted_at: row.get(15)?,
-        gateway_kind: "dujiaopay",
+        gateway_kind: if row.get::<_, String>(23)? == binance_pay::GATEWAY_KIND {
+            binance_pay::GATEWAY_KIND
+        } else {
+            "dujiaopay"
+        },
         settings: ChannelSettingsView {
             order_mode: row.get(16)?,
             allowed_methods: serde_json::from_str(&methods_json).unwrap_or_default(),
@@ -1148,16 +1154,25 @@ fn buyer_channel_views(
     include_canary: bool,
 ) -> Result<Vec<BuyerChannelView>, AppError> {
     let policy = crate::market_wallet_policy::policy_tx(conn)?;
-    channel_views(conn, false)?
-        .into_iter()
-        .filter(|channel| {
-            channel.archived_at.is_none()
-                && channel.verified
-                && (channel.rollout_state == "live"
-                    || (include_canary && channel.rollout_state == "canary"))
-        })
-        .map(|channel| BuyerChannelView::new(channel, &policy))
-        .collect()
+    let mut views = Vec::new();
+    for channel in channel_views(conn, false)? {
+        if channel.archived_at.is_some()
+            || !channel.verified
+            || !(channel.rollout_state == "live"
+                || (include_canary && channel.rollout_state == "canary"))
+        {
+            continue;
+        }
+        // A Binance Pay channel without a usable receiving account is hidden
+        // rather than offered and then refused.
+        if channel.gateway_kind == binance_pay::GATEWAY_KIND
+            && !binance_pay::has_assignable_account_tx(conn, &channel.id)?
+        {
+            continue;
+        }
+        views.push(BuyerChannelView::new(channel, &policy)?);
+    }
+    Ok(views)
 }
 
 async fn list_enabled_channels(
@@ -1487,6 +1502,10 @@ async fn replace_channel(
     let session = crate::market_finance_auth::write_owner_session(&state, &headers).await?;
     {
         let conn = state.store.conn.lock().await;
+        binance_pay::reject_channel_tx(&conn, &id)?;
+    }
+    {
+        let conn = state.store.conn.lock().await;
         let expected_version = input.expected_version.ok_or_else(|| {
             AppError::BadRequest("expectedVersion is required when replacing a channel".into())
         })?;
@@ -1616,6 +1635,10 @@ async fn verify_channel_api(
     Json(input): Json<VerifyChannelRequest>,
 ) -> Result<impl axum::response::IntoResponse, AppError> {
     let session = crate::market_finance_auth::write_admin_session(&state, &headers).await?;
+    {
+        let conn = state.store.conn.lock().await;
+        binance_pay::reject_channel_tx(&conn, &id)?;
+    }
     let current_credentials = {
         let conn = state.store.conn.lock().await;
         let revision = editable_revision_tx(&conn, &id, input.expected_version)?;
@@ -1737,6 +1760,10 @@ async fn rotate_channel_api(
     Json(input): Json<RotateApiRequest>,
 ) -> Result<impl axum::response::IntoResponse, AppError> {
     let session = crate::market_finance_auth::write_owner_session(&state, &headers).await?;
+    {
+        let conn = state.store.conn.lock().await;
+        binance_pay::reject_channel_tx(&conn, &id)?;
+    }
     if input.api_key_id.trim().is_empty()
         || input.api_key_id.len() > 200
         || input.api_secret.len() < 16
@@ -1815,6 +1842,10 @@ async fn rotate_channel_webhook(
     Json(input): Json<RotateWebhookRequest>,
 ) -> Result<impl axum::response::IntoResponse, AppError> {
     let session = crate::market_finance_auth::write_owner_session(&state, &headers).await?;
+    {
+        let conn = state.store.conn.lock().await;
+        binance_pay::reject_channel_tx(&conn, &id)?;
+    }
     if !matches!(input.webhook_mode.as_str(), "signed" | "poll_only")
         || (input.webhook_mode == "signed"
             && input
@@ -1956,6 +1987,10 @@ async fn set_channel_archived(
     Json(input): Json<ArchiveChannelRequest>,
 ) -> Result<impl axum::response::IntoResponse, AppError> {
     let session = crate::market_finance_auth::write_owner_session(&state, &headers).await?;
+    {
+        let conn = state.store.conn.lock().await;
+        binance_pay::reject_channel_tx(&conn, &id)?;
+    }
     let conn = state.store.conn.lock().await;
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -2001,6 +2036,15 @@ fn set_channel_enabled_tx(
     editable_revision_tx(conn, id, expected_version)?;
     if enabled {
         require_single_active_method_tx(conn, id)?;
+        if binance_pay::is_binance_channel_tx(conn, id)?
+            && !binance_pay::has_assignable_account_tx(conn, id)?
+        {
+            return Err(AppError::coded_conflict(
+                "MARKET_BINANCE_PAY_NO_ACCOUNT",
+                "add and verify an enabled Binance account before enabling Binance Pay",
+                serde_json::json!({ "channelId": id }),
+            ));
+        }
     }
     let changed = conn
         .execute(
@@ -2214,7 +2258,8 @@ async fn rewrap_channel_secrets(
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(db_error("begin payment secret rewrap"))?;
     crate::market_finance_auth::require_live_session_tx(&tx, &session, &now())?;
-    let count = rewrap_channel_secrets_tx(&tx, &state.market_payments)?;
+    let count = rewrap_channel_secrets_tx(&tx, &state.market_payments)?
+        + binance_pay::rewrap_accounts_tx(&tx, &state.market_payments)?;
     audit_tx(
         &tx,
         &session.user_id,
@@ -3712,7 +3757,10 @@ const TOPUP_VIEW_SQL: &str = "SELECT id, channel_id, amount_minor, status,
               AND review.code = 'topup_verification_failed'
               AND review.status = 'open'
               AND review.detail_code IN ('paid_amount_short', 'paid_method_not_allowed',
-                                         'paid_confirmations_low', 'paid_source_manual')
+                                         'paid_confirmations_low', 'paid_source_manual',
+                                         'binance_order_type', 'binance_currency_mismatch',
+                                         'binance_amount_mismatch', 'binance_outside_window',
+                                         'binance_payer_conflict')
         ) THEN 'paid_terms_review' ELSE NULL END,
         buyer_recheck_requested_at, buyer_recheck_completed_at, buyer_recheck_result,
         (SELECT observation.gateway_status FROM market_topup_gateway_observations observation
@@ -3723,7 +3771,9 @@ const TOPUP_VIEW_SQL: &str = "SELECT id, channel_id, amount_minor, status,
          ORDER BY observation.last_observed_at DESC, observation.id DESC LIMIT 1),
         order_mode, gateway_token_id,
         (status = 'pending' AND buyer_abandoned_at IS NULL AND cancel_requested_at IS NULL
-         AND order_mode = 'direct' AND pay_address IS NOT NULL AND payable_amount IS NOT NULL
+         AND ((order_mode = 'direct' AND pay_address IS NOT NULL)
+              OR gateway_chain = 'binance_pay')
+         AND payable_amount IS NOT NULL
          AND NOT EXISTS (
              SELECT 1 FROM market_finance_reconciliation_cases review
              WHERE review.object_kind = 'topup'
@@ -3898,6 +3948,16 @@ async fn recheck_buyer_topup(
     let order = read_topup(&tx, &order_id, &session.user_id)?;
     tx.commit()
         .map_err(db_error("commit buyer top-up recheck"))?;
+    if queued
+        && current
+            .payment_token_id
+            .as_deref()
+            .is_some_and(|token| token.starts_with("binance-"))
+    {
+        // Binance Pay orders are checked by their own poller, not the
+        // gateway reconcile loop.
+        binance_pay::wake();
+    }
     Ok((
         no_store(),
         Json(serde_json::json!({ "queued": queued, "order": order })),
@@ -4009,6 +4069,7 @@ fn cancel_topup_snapshot_tx(
     order_id: &str,
     buyer_id: Option<&str>,
 ) -> Result<CancelTopupSnapshot, AppError> {
+    binance_pay::reject_order_tx(conn, order_id)?;
     let snapshot = conn
         .query_row(
             "SELECT user_id, channel_id, channel_revision, status, gateway_order_id
@@ -5162,6 +5223,7 @@ async fn create_topup(
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(db_error("begin top-up"))?;
         crate::market_finance_auth::require_live_session_tx(&tx, &session, &now())?;
+        binance_pay::reject_channel_tx(&tx, &input.channel_id)?;
         let quote = quotes::read_quote_tx(&tx, &session.user_id, &input.quote_id)?;
         if quote.channel_id != input.channel_id
             || quote.pay_minor != input.amount_minor
@@ -7122,6 +7184,7 @@ fn pending_topups_tx(conn: &Connection) -> Result<Vec<PendingTopup>, AppError> {
          FROM market_topup_orders
          WHERE COALESCE(next_reconcile_at, updated_at) <= ?1
            AND local_close_reason IS NULL
+           AND gateway_chain IS NOT 'binance_pay'
            AND status IN ('created', 'creating', 'create_unknown', 'pending', 'verifying',
                           'expired', 'cancelled', 'review_required')
            AND (created_at >= ?2 OR status NOT IN ('expired', 'cancelled')
@@ -7854,6 +7917,13 @@ pub async fn run_service(
     if let Err(error) = verify_channel_secrets_on_start(&state).await {
         tracing::error!(error = %error, "payment channel secret self-check failed");
     }
+    if let Err(error) = binance_pay::verify_account_secrets_on_start(&state).await {
+        tracing::error!(error = %error, "Binance Pay account secret self-check failed");
+    }
+    // Binance Pay polls each receiving account's history on its own task;
+    // the requests go through each account's proxy and must never hold up
+    // DujiaoPay reconciliation.
+    let binance_task = tokio::spawn(binance_pay::run_poller(state.clone(), shutdown.clone()));
     let mut interval = tokio::time::interval(std::time::Duration::from_secs(30));
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut audit_interval = tokio::time::interval(std::time::Duration::from_secs(3_600));
@@ -7960,6 +8030,8 @@ pub async fn run_service(
     let _ = voucher_task.await;
     earnings_task.abort();
     let _ = earnings_task.await;
+    binance_task.abort();
+    let _ = binance_task.await;
     Ok(())
 }
 

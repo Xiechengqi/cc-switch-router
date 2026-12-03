@@ -1,4 +1,4 @@
-/** Human-readable labels for DujiaoPay payment token ids like "tron-usdt". */
+/** Human-readable labels for payment token ids like "tron-usdt" or "binance-usdc". */
 
 const CHAIN_NAMES: Record<string, string> = {
   tron: "TRON",
@@ -11,6 +11,7 @@ const CHAIN_NAMES: Record<string, string> = {
   "x-layer": "X Layer",
   solana: "Solana",
   aptos: "Aptos",
+  binance: "Binance Pay",
 };
 
 const SYMBOLS: Record<string, string> = {

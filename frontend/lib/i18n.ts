@@ -33,6 +33,7 @@ import { marketNotificationCopyEn, marketNotificationCopyZh } from "@/lib/market
 import { clientMarketShopMessagesEn, clientMarketShopMessagesZh } from "@/lib/client-market-shop-messages";
 import { agentDetectionMessagesEn, agentDetectionMessagesZh } from "@/lib/agent-detection-messages";
 import { modelHubAgentMessagesEn, modelHubAgentMessagesZh } from "@/lib/model-hub-agent-messages";
+import { binancePayMessagesEn, binancePayMessagesZh } from "@/lib/binance-pay-messages";
 
 export const LOCALE_STORAGE_KEY = "tokenswitch_router_locale_v1";
 export const SUPPORTED_LOCALES = ["en", "zh-CN"] as const;
@@ -3249,6 +3250,7 @@ export const messages = {
     ...clientMarketShopMessagesEn,
     ...agentDetectionMessagesEn,
     ...modelHubAgentMessagesEn,
+    ...binancePayMessagesEn,
   },
   "zh-CN": {
     "dashboard.grantMedia.title": "媒体生成与工具",
@@ -6387,6 +6389,7 @@ export const messages = {
     ...clientMarketShopMessagesZh,
     ...agentDetectionMessagesZh,
     ...modelHubAgentMessagesZh,
+    ...binancePayMessagesZh,
   },
 } as const;
 

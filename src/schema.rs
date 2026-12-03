@@ -517,6 +517,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     ),
     (149, include_str!("../schema/0149_voucher_rate_pricing.sql")),
     (150, include_str!("../schema/0150_voucher_card_codes.sql")),
+    (151, include_str!("../schema/0151_binance_pay.sql")),
 ];
 
 pub fn apply(conn: &Connection) -> Result<(), AppError> {
@@ -1319,7 +1320,9 @@ mod tests {
     // public host label history table.
     // Migration 148 adds the voucher seller payment setup table.
     // Migration 150 adds market_voucher_redeem_failures.
-    const CURRENT_SCHEMA_TABLE_COUNT: i64 = 322;
+    // Migration 151 rebuilds market_payment_channels in place and adds five
+    // Binance Pay tables (accounts, orders, slots, transfers, payers).
+    const CURRENT_SCHEMA_TABLE_COUNT: i64 = 327;
 
     /// The C2C reservation evidence view still proves the order's hold.
     fn c2c_reservation_preserved(conn: &Connection, order_id: &str) -> bool {

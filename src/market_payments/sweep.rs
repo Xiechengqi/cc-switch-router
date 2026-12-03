@@ -43,7 +43,7 @@ fn sweep_targets_tx(conn: &Connection) -> Result<Vec<SweepTarget>, AppError> {
             "SELECT r.channel_id, MAX(r.revision), r.merchant_fingerprint
              FROM market_payment_channel_revisions r
              JOIN market_payment_channels c ON c.id = r.channel_id
-             WHERE c.archived_at IS NULL
+             WHERE c.archived_at IS NULL AND c.gateway_kind = 'dujiaopay'
                AND (r.revision = c.current_revision OR EXISTS (
                    SELECT 1 FROM market_topup_orders t
                    WHERE t.channel_id = r.channel_id AND t.channel_revision = r.revision

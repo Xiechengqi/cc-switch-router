@@ -339,6 +339,15 @@ impl Client {
         body: Option<&[u8]>,
         idempotency_key: Option<&str>,
     ) -> Result<Value, AppError> {
+        if credentials.key_id == super::binance_pay::KEY_ID {
+            // The Binance Pay channel carries a placeholder revision so it
+            // can reuse channel rollout and settings; it has no gateway.
+            return Err(AppError::coded_conflict(
+                "MARKET_BINANCE_PAY_CHANNEL_MANAGED",
+                "the Binance Pay channel has no DujiaoPay gateway",
+                serde_json::json!({}),
+            ));
+        }
         if !path.starts_with("/v1/") || path.contains('?') || path.contains('#') {
             return Err(AppError::Internal("invalid DujiaoPay API path".into()));
         }
