@@ -121,7 +121,7 @@ export function MarketChannelSettingsDialog({ channel, onClose, onSaved, onConfl
               <div className="grid gap-1">
                 <span className="font-medium">{t("settings.marketFinance.channel.orderMode")}</span>
                 <CompactSelect autoFocus ariaLabel={t("settings.marketFinance.channel.orderMode")} className="w-full" triggerClassName="h-11" value={orderMode} onChange={value => setOrderMode(value as MarketTopupOrderMode)}
-                  options={[{ value: "cashier", label: t("settings.marketFinance.channel.orderMode.cashier") }, { value: "direct", label: t("settings.marketFinance.channel.orderMode.direct") }]} />
+                  options={[{ value: "direct", label: t("settings.marketFinance.channel.orderMode.direct") }, { value: "cashier", label: t("settings.marketFinance.channel.orderMode.cashier") }]} />
               </div>
               <fieldset className="grid gap-2" aria-describedby={methodsInvalid ? "channel-methods-error" : undefined}>
                 <legend className="mb-1 font-medium">{t("settings.marketFinance.channel.methods")}</legend>

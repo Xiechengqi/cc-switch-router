@@ -12,6 +12,22 @@ export type BinancePayCurrency = (typeof BINANCE_PAY_CURRENCIES)[number];
 /** `submitted`: the buyer pasted a Binance order ID that is not matched yet. */
 export type BinancePayClaimState = "none" | "submitted" | "matched" | "review";
 
+/**
+ * Mirrors the Router's check on a receive link: an https link on binance.com
+ * or one of its subdomains, without credentials, at most 512 characters.
+ */
+export function isBinanceReceiveLink(value: string) {
+  if (value.length > 512) return false;
+  try {
+    const url = new URL(value);
+    const host = url.hostname.toLowerCase();
+    return url.protocol === "https:" && !url.username && !url.password
+      && (host === "binance.com" || host.endsWith(".binance.com"));
+  } catch {
+    return false;
+  }
+}
+
 export type BinancePayCashierDetails = {
   currency: BinancePayCurrency;
   /** Whole-coin amount as text, e.g. "25". */

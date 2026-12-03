@@ -518,6 +518,10 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (149, include_str!("../schema/0149_voucher_rate_pricing.sql")),
     (150, include_str!("../schema/0150_voucher_card_codes.sql")),
     (151, include_str!("../schema/0151_binance_pay.sql")),
+    (
+        152,
+        include_str!("../schema/0152_dujiaopay_direct_default.sql"),
+    ),
 ];
 
 pub fn apply(conn: &Connection) -> Result<(), AppError> {

@@ -7,11 +7,13 @@
 
 import * as React from "react";
 import { Alert, Button, Modal } from "@heroui/react";
-import { ChevronRight, KeyRound, Loader2, Pause, Pencil, Play, Plus, RefreshCw, ShieldCheck } from "lucide-react";
+import { ChevronRight, ImageUp, KeyRound, Loader2, Pause, Pencil, Play, Plus, QrCode, RefreshCw, ShieldCheck, SlidersHorizontal } from "lucide-react";
 import { ConfirmAlertDialog } from "@/components/common/confirm-alert-dialog";
 import { CopyableCodeField } from "@/components/common/copyable-code-field";
 import { useLocaleText } from "@/components/i18n/locale-provider";
-import { WalletBadge } from "@/components/market/wallet-primitives";
+import { QrCodeSvg } from "@/components/market/qr-code-svg";
+import { WALLET_INPUT, WalletBadge } from "@/components/market/wallet-primitives";
+import { MarketChannelSettingsDialog, channelCreditRange } from "@/components/settings/market-channel-settings-dialog";
 import {
   OWNER_DIALOG_CLASS,
   OwnerField,
@@ -25,6 +27,7 @@ import {
   archiveBinancePayAccount,
   getBinancePayOwnerSummary,
   ignoreBinancePayTransfer,
+  isBinanceReceiveLink,
   replaceBinancePayCredentials,
   resolveBinancePayOrder,
   setBinancePayAccountStatus,
@@ -35,7 +38,9 @@ import {
   type BinancePayReview,
   type BinancePayTransfer,
 } from "@/lib/binance-pay-api";
+import { getMarketPaymentChannels, setMarketPaymentChannelEnabled, type MarketPaymentChannel } from "@/lib/market-wallet-api";
 import { formatMinorUsd } from "@/lib/market-wallet-money";
+import { decodeQrImage } from "@/lib/qr-image-decode";
 import { shellQuote } from "@/lib/share-model-probe";
 import { cn } from "@/lib/utils";
 
@@ -91,7 +96,7 @@ function draftErrors(kind: AccountDialog["kind"], draft: Draft) {
     apiSecret: keyNeeded && !API_KEY.test(secret),
     proxyUrl: (kind === "add" || !!proxy) && (!PROXY.test(proxy) || proxy.length > 512),
     expectedUid: !!draft.expectedUid.trim() && !UID.test(draft.expectedUid.trim()),
-    receiveLink: !!draft.receiveLink.trim() && !/^https:\/\//i.test(draft.receiveLink.trim()),
+    receiveLink: !!draft.receiveLink.trim() && !isBinanceReceiveLink(draft.receiveLink.trim()),
     receiveEmail: !!draft.receiveEmail.trim() && !draft.receiveEmail.includes("@"),
     // Replacing needs a new key pair, a new proxy, or both.
     nothing: kind === "credentials" && !key && !secret && !proxy,
@@ -120,6 +125,9 @@ function buildBinanceTestCurl({ apiKey, apiSecret, proxyUrl }: Draft) {
 export function BinancePayOwnerPanel({ canEdit, active }: { canEdit: boolean; active: boolean }) {
   const { t, locale } = useLocaleText();
   const [summary, setSummary] = React.useState<BinancePayOwnerSummary | null>(null);
+  /** The Binance Pay row of the shared channel table: on/off and payment settings. */
+  const [channelRow, setChannelRow] = React.useState<MarketPaymentChannel | null>(null);
+  const [settingsOpen, setSettingsOpen] = React.useState(false);
   const [open, setOpen] = React.useState(true);
   const [error, setError] = React.useState("");
   const [notice, setNotice] = React.useState("");
@@ -135,12 +143,19 @@ export function BinancePayOwnerPanel({ canEdit, active }: { canEdit: boolean; ac
   const accountsId = React.useId();
   const reviewsId = React.useId();
   const unmatchedId = React.useId();
+  const channelId = React.useId();
+
+  const loadChannelRow = React.useCallback(async () => {
+    const channels = await getMarketPaymentChannels();
+    setChannelRow(channels.find((item) => item.gatewayKind === "binance_pay" && !item.archivedAt) ?? null);
+  }, []);
 
   const load = React.useCallback(async () => {
     const version = ++loadVersion.current;
-    const next = await getBinancePayOwnerSummary();
+    const [next, channels] = await Promise.all([getBinancePayOwnerSummary(), getMarketPaymentChannels()]);
     if (version !== loadVersion.current) return;
     setSummary(next);
+    setChannelRow(channels.find((item) => item.gatewayKind === "binance_pay" && !item.archivedAt) ?? null);
     setError("");
   }, []);
 
@@ -155,7 +170,7 @@ export function BinancePayOwnerPanel({ canEdit, active }: { canEdit: boolean; ac
   }, [active, load, t]);
 
   React.useEffect(() => {
-    if (!active) { setDialog(null); setConfirm(null); setDraft(EMPTY_DRAFT); }
+    if (!active) { setDialog(null); setConfirm(null); setDraft(EMPTY_DRAFT); setSettingsOpen(false); }
   }, [active]);
 
   /** Every owner write returns the fresh summary; a failure reloads it. */
@@ -175,7 +190,12 @@ export function BinancePayOwnerPanel({ canEdit, active }: { canEdit: boolean; ac
     } catch (cause) {
       const text = binanceOwnerError(t, cause);
       if (inDialog) setDialogError(text); else setError(text);
-      if (cause instanceof ApiError && cause.status === 409) void load().catch(() => {});
+      if (cause instanceof ApiError && cause.status === 409) {
+        void load().catch(() => {});
+        if (cause.message.includes("version changed")) {
+          if (inDialog) setDialogError(t("settings.marketFinance.versionChanged")); else setError(t("settings.marketFinance.versionChanged"));
+        }
+      }
       return false;
     } finally {
       busyRef.current = false;
@@ -190,6 +210,13 @@ export function BinancePayOwnerPanel({ canEdit, active }: { canEdit: boolean; ac
       : EMPTY_DRAFT);
     setDialog(next);
   };
+  /** Turning new orders on or off; the summary is reloaded for the header badge. */
+  const toggleChannel = (row: MarketPaymentChannel) => void perform("channel", async () => {
+    await setMarketPaymentChannelEnabled(row.id, !row.enabled, row.version);
+    await loadChannelRow();
+    return getBinancePayOwnerSummary();
+  });
+
   const closeDialog = () => { if (!busy) { setDialog(null); setDraft(EMPTY_DRAFT); setDialogError(""); } };
 
   const errors = dialog ? draftErrors(dialog.kind, draft) : null;
@@ -279,6 +306,37 @@ export function BinancePayOwnerPanel({ canEdit, active }: { canEdit: boolean; ac
         {!summary && !error ? <p role="status" className="text-sm text-slate-500">{t("common.loading")}</p> : null}
         {error && !dialog && !confirm ? <Alert status="danger" role="alert">{error}</Alert> : null}
         {notice ? <Alert status="success" role="status">{notice}</Alert> : null}
+
+        {summary && channelRow ? (
+          <section className="grid min-w-0 gap-2" aria-labelledby={channelId}>
+            <h4 id={channelId} className={HEADING}>{t("binancePay.owner.channel")}</h4>
+            <div className="grid min-w-0 gap-3 rounded-lg border border-border bg-card p-4">
+              <div className="grid min-w-0 gap-1 text-sm">
+                {channelRow.settings ? <>
+                  <p>{t("settings.wallet.creditRange", { range: channelCreditRange(channelRow.settings, t).text })}</p>
+                  <p className="text-xs text-slate-500">{t("binancePay.owner.channelRule")}</p>
+                </> : null}
+                {channelRow.rolloutState === "canary" ? <p className="text-xs text-sky-800">{t("settings.marketFinance.channel.canaryNote")}</p> : null}
+                {channelRow.unresolvedTopups > 0 ? <p className="text-xs">{t("settings.marketFinance.unresolvedTopups", { count: channelRow.unresolvedTopups })}</p> : null}
+              </div>
+              {canEdit ? (
+                <div className="flex flex-wrap gap-2">
+                  <Button size="sm" variant={channelRow.enabled || !accounts.length ? "outline" : "primary"} className="h-9" isDisabled={!!busy}
+                    onPress={() => toggleChannel(channelRow)}>
+                    {busy === "channel" ? <Loader2 className="size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                      : channelRow.enabled ? <Pause className="size-4" aria-hidden="true" /> : <Play className="size-4" aria-hidden="true" />}
+                    {t(channelRow.enabled ? "settings.marketFinance.stopChannel" : "settings.marketFinance.startChannel")}
+                  </Button>
+                  {channelRow.settings ? (
+                    <Button size="sm" variant="outline" className="h-9" isDisabled={!!busy} onPress={() => { setError(""); setSettingsOpen(true); }}>
+                      <SlidersHorizontal className="size-4" aria-hidden="true" />{t("settings.marketFinance.channel.settings")}
+                    </Button>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+          </section>
+        ) : null}
 
         {summary ? <>
           {reviews.length ? (
@@ -401,8 +459,8 @@ export function BinancePayOwnerPanel({ canEdit, active }: { canEdit: boolean; ac
                     </>
                   ) : null}
                   {dialog.kind !== "credentials" ? <>
-                    <OwnerField label={t("binancePay.owner.field.link")} help={t("binancePay.owner.field.linkHelp")} type="url" value={draft.receiveLink} maxLength={512}
-                      placeholder="https://app.binance.com/qr/…" invalid={errors.receiveLink} onChange={(event) => setDraft({ ...draft, receiveLink: event.target.value })} />
+                    <ReceiveLinkField value={draft.receiveLink} invalid={errors.receiveLink} disabled={!!busy}
+                      onChange={(receiveLink) => setDraft((current) => ({ ...current, receiveLink }))} />
                     <OwnerField label={t("binancePay.owner.field.email")} type="email" value={draft.receiveEmail} maxLength={254}
                       invalid={errors.receiveEmail} onChange={(event) => setDraft({ ...draft, receiveEmail: event.target.value })} />
                   </> : null}
@@ -436,7 +494,126 @@ export function BinancePayOwnerPanel({ canEdit, active }: { canEdit: boolean; ac
         onConfirm={() => void runConfirm()}
         onOpenChange={(next) => { if (!next && !busy) { setConfirm(null); setError(""); } }}
       />
+
+      {/* Bounds and fees only: Binance Pay has no order mode or rails to pick. */}
+      <MarketChannelSettingsDialog channel={settingsOpen ? channelRow : null} onClose={() => setSettingsOpen(false)}
+        onSaved={async () => {
+          setNotice(t("settings.marketFinance.channel.settingsSaved"));
+          await load().catch((cause) => setError(binanceOwnerError(t, cause)));
+        }}
+        onConflict={async () => {
+          setSettingsOpen(false);
+          setNotice("");
+          try { await load(); setError(t("settings.marketFinance.versionChanged")); }
+          catch (cause) { setError(binanceOwnerError(t, cause)); }
+        }} />
     </section>
+  );
+}
+
+type LinkReadState = { kind: "idle" | "reading" | "read" } | { kind: "error"; message: string };
+
+/**
+ * The receive link behind the account's Binance Pay QR code. The Owner can
+ * type it, or upload or paste a screenshot of Binance App → Pay → Receive and
+ * let the browser read the code; the image never leaves the page.
+ */
+function ReceiveLinkField({ value, invalid, disabled, onChange }: {
+  value: string;
+  invalid: boolean;
+  disabled: boolean;
+  onChange: (value: string) => void;
+}) {
+  const { t } = useLocaleText();
+  const [read, setRead] = React.useState<LinkReadState>({ kind: "idle" });
+  const fileRef = React.useRef<HTMLInputElement>(null);
+  const inputId = React.useId();
+  const helpId = `${inputId}-help`;
+  const statusId = `${inputId}-status`;
+  const reading = read.kind === "reading";
+
+  const readImage = async (file: Blob) => {
+    setRead({ kind: "reading" });
+    try {
+      const text = (await decodeQrImage(file))?.trim();
+      if (!text) {
+        setRead({ kind: "error", message: t("binancePay.owner.link.noQr") });
+      } else if (!isBinanceReceiveLink(text)) {
+        setRead({ kind: "error", message: t("binancePay.owner.link.notBinance", { value: text.length > 80 ? `${text.slice(0, 80)}…` : text }) });
+      } else {
+        onChange(text);
+        setRead({ kind: "read" });
+      }
+    } catch {
+      setRead({ kind: "error", message: t("binancePay.owner.link.unreadable") });
+    }
+  };
+
+  const onPaste = (event: React.ClipboardEvent<HTMLInputElement>) => {
+    const image = Array.from(event.clipboardData.files).find((file) => file.type.startsWith("image/"));
+    if (!image) return;
+    event.preventDefault();
+    void readImage(image);
+  };
+
+  const link = value.trim();
+  return (
+    <div className="grid min-w-0 gap-1 text-sm">
+      <label htmlFor={inputId} className="font-medium">{t("binancePay.owner.field.link")}</label>
+      <div className="flex min-w-0 gap-2">
+        <input
+          id={inputId}
+          type="url"
+          inputMode="url"
+          autoComplete="off"
+          spellCheck={false}
+          maxLength={512}
+          placeholder="https://app.binance.com/qr/…"
+          value={value}
+          disabled={disabled || reading}
+          aria-invalid={invalid || undefined}
+          aria-describedby={`${helpId} ${statusId}`}
+          onChange={(event) => { onChange(event.target.value); setRead({ kind: "idle" }); }}
+          onPaste={onPaste}
+          className={cn(WALLET_INPUT, "flex-1")}
+        />
+        <Button type="button" variant="outline" className="min-h-11 shrink-0" isDisabled={disabled || reading} onPress={() => fileRef.current?.click()}>
+          {reading ? <Loader2 className="size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <ImageUp className="size-4" aria-hidden="true" />}
+          <span className="hidden sm:inline">{t("binancePay.owner.link.upload")}</span>
+          <span className="sr-only sm:hidden">{t("binancePay.owner.link.upload")}</span>
+        </Button>
+        <input
+          ref={fileRef}
+          type="file"
+          accept="image/*"
+          tabIndex={-1}
+          aria-hidden="true"
+          className="sr-only"
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            event.target.value = "";
+            if (file) void readImage(file);
+          }}
+        />
+      </div>
+      <span id={helpId} className={cn("text-xs", invalid ? "text-destructive" : "text-muted-foreground")}>
+        {t(invalid ? "binancePay.owner.link.invalid" : "binancePay.owner.field.linkHelp")}
+      </span>
+      <span id={statusId} role={read.kind === "error" ? "alert" : "status"} className={cn("text-xs empty:hidden", read.kind === "error" ? "text-destructive" : "text-emerald-700")}>
+        {read.kind === "reading" ? t("binancePay.owner.link.reading") : read.kind === "read" ? t("binancePay.owner.link.read") : read.kind === "error" ? read.message : ""}
+      </span>
+      {link && !invalid ? (
+        <div className="mt-1 flex min-w-0 items-center gap-3 rounded-lg border border-slate-300 bg-slate-50 p-3">
+          <span className="shrink-0 rounded-lg border border-slate-300 bg-white p-1.5">
+            <QrCodeSvg value={link} label={t("binancePay.owner.link.preview")} size={88} />
+          </span>
+          <span className="grid min-w-0 gap-0.5">
+            <span className="text-xs font-medium text-slate-900">{t("binancePay.owner.link.preview")}</span>
+            <span className="break-all font-mono text-xs text-slate-500">{link}</span>
+          </span>
+        </div>
+      ) : null}
+    </div>
   );
 }
 
@@ -481,6 +658,12 @@ function AccountCard({ account, canEdit, busy, onEdit, onCredentials, onVerify, 
           </p>
         ) : null}
       </div>
+      {!account.receiveLink ? (
+        <p className="flex min-w-0 items-start gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900">
+          <QrCode className="mt-0.5 size-3.5 shrink-0 text-amber-600" aria-hidden="true" />
+          <span className="min-w-0">{t(canEdit ? "binancePay.owner.noLinkEdit" : "binancePay.owner.noLink")}</span>
+        </p>
+      ) : null}
       {canEdit ? (
         <div className="flex min-w-0 flex-wrap gap-2">
           <Button size="sm" variant="outline" className="h-9" isDisabled={!!busy} onPress={onVerify}>

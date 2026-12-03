@@ -78,11 +78,12 @@ export function WalletQuickDialog({ open, onOpenChange }: { open: boolean; onOpe
                   onOrderCreated={addOrder}
                   onReload={reload}
                   onNavigate={() => onOpenChange(false)}
+                  voucherLink={false}
                 />
                 <p className="text-xs leading-5 text-muted-foreground">{t("walletPage.topupNote")}</p>
               </div>
             ) : null}
-            {actor ? <WalletVoucherRedeem actor={actor} disabled={topupBusy} onBusyChange={setRedeemBusy} /> : null}
+            {actor ? <WalletVoucherRedeem actor={actor} disabled={topupBusy} onBusyChange={setRedeemBusy} onNavigate={() => onOpenChange(false)} /> : null}
           </Modal.Body>
           <Modal.Footer className="flex-wrap justify-between">
             <Link href={DASHBOARD_ACCOUNT_WALLET_PATH} tabIndex={busy ? -1 : undefined} onClick={(event) => { if (busy) event.preventDefault(); else close(); }} aria-disabled={busy} className="inline-flex min-h-11 items-center gap-1 text-sm font-medium text-primary underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring aria-disabled:pointer-events-none aria-disabled:opacity-50">

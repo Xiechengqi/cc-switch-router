@@ -14,7 +14,7 @@ Client、Share 和卡密市场各自在浏览器保存最后选择的顶层页�
 
 视图可由 `?view=shop|mine|selling|audit` 指定。`?order=` 定位并展开相应订单行，`?cardOrder=` 把卡密列表筛选到某个订单。打开的订单若属于自己的另一方（例如在「我的」里打开了自己卖出的订单），页面自动切到对应 tab。旧链接 `?view=orders|redeem` 落到「我的」，`?view=cards` 落到「挂售」。通知和邮件按收件人角色链接：卖家到 `?view=selling&order=`，买家到 `?view=mine&order=`。订单列表接口 `view=orders` 接受 `role=buyer|seller` 只返回一方的订单。余额和卡密面额以美元计价，线下售价不由卖家直接填写：售价 = 面额 ×（CNY 时乘实时美元/人民币汇率）× 卖家倍率，按分四舍五入、最少 1 分；倍率默认 1.00×（原价），以 0.01× 为步长，必须在 Owner 于「设置 → 卡密市场」设定的范围内（默认 0.50×–1.50×）。
 
-未登录访客也能浏览在售商品，下单、查看订单和兑换需要登录。站内交易未开放时页面照常显示，选购视图提示暂未开放，已有订单和兑换不受影响。余额不足时，充值表单（平台余额页、导航余额弹窗、Share / Client 结账）先引导「去卡密市场买余额」；官方充值开放时作为次要选项列出。导航余额弹窗和平台余额页的「兑换卡密」链接到 `/vouchers/?view=mine`。
+未登录访客也能浏览在售商品，下单、查看订单和兑换需要登录。站内交易未开放时页面照常显示，选购视图提示暂未开放，已有订单和兑换不受影响。官方充值关闭时，充值表单（平台余额页、导航余额弹窗、Share / Client 结账）先引导「去卡密市场买余额」；官方充值开放时，Share / Client 结账的充值表单把它作为次要链接列出。平台余额页把充值、兑换、转账放在同一张卡片的三个 tab 里（切换 tab 不会丢失已填内容），导航余额弹窗里也有一块「兑换卡密」。两处都可以直接兑入站内未使用的卡，或粘贴卡密兑换，末尾的「去购买卡密」链接到 `/vouchers/?view=shop`；这两处的充值表单不再重复这条链接。账单里的「原路退回」会切到转账 tab 并预填收款人和金额。
 
 公开浏览接口 `GET /v1/public/voucher-listings?face=&before=` 无需登录，返回 `{items, next, trading, paymentMinutes, pricing}`：`items` 每项包含挂售编号、面额、库存、单张售价与币种、倍率（`multiplierBps` 为卖家设定，`effectiveBps` 为按当前范围夹取后实际生效的倍率）、公开收款方式和卖家代号；不含收款账号、说明或收款码，这些只在锁单后写入订单。`face` 按面额（分）筛选，`before` 为上一页的 `next` 游标；`trading` 为站内交易是否开放（钱包转出未暂停即开放），`paymentMinutes` 为当前付款窗口，`pricing` 为 `{minMultiplierBps, maxMultiplierBps, usdCnyRateMicros}`（汇率超过 48 小时未更新时为 null）。已登录用户调用时，自己的挂售照常出现并标记 `mine`（显示「我的」，不能购买），与买家看到的一致；卖家自己的 `myListings` 另返回 `hiddenReason`（`empty` 库存为 0、`closed` 市场暂停、`unverified` 邮箱未验证、`suspended` 出售资格暂停、`overdue` 有逾期已付款订单、`rate` 汇率过期暂停 CNY 挂售，null 为买家可见）。
 

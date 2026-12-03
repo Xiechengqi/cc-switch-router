@@ -1423,13 +1423,25 @@ async fn save_channel(
     // request value only seeds a new channel; a replaced revision copies the
     // current settings, so the per-revision snapshot that legacy orders read
     // can never disagree with them.
+    //
+    // A new channel with payment rails starts in direct (in-site) mode: the
+    // buyer pays in a Router dialog, which the hosted checkout cannot offer
+    // because it refuses to be framed. Without rails (or with a rail Router
+    // cannot show in-site) the channel stays on the hosted cashier.
     let allowed_methods_json = if current_revision.is_none() {
         let encoded = serde_json::to_string(&input.allowed_methods)
             .map_err(|_| AppError::Internal("encode allowed methods failed".into()))?;
+        let direct = !input.allowed_methods.is_empty()
+            && input
+                .allowed_methods
+                .iter()
+                .all(|method| token_rail(method).is_some());
+        let order_mode = if direct { "direct" } else { "cashier" };
         tx.execute(
-            "UPDATE market_payment_channel_settings SET allowed_methods_json = ?2, updated_at = ?3
+            "UPDATE market_payment_channel_settings
+             SET order_mode = ?4, allowed_methods_json = ?2, updated_at = ?3
              WHERE channel_id = ?1",
-            params![id, encoded, time],
+            params![id, encoded, time, order_mode],
         )
         .map_err(db_error("initialize payment channel settings"))?;
         encoded

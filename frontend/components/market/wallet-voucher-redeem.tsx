@@ -1,18 +1,21 @@
 "use client";
 
-/* Redeem straight into the balance from the navbar dialog: unused cards held
- * on the site (bought in the market, or issued and not listed) by face value,
- * and pasted codes, one per line. Current codes are 8 case-sensitive letters
+/* Redeem straight into the balance, in the navbar dialog and on the balance
+ * page: unused cards held on the site (bought in the market, or issued and not
+ * listed) by face value, and pasted codes, one per line. A link to the voucher
+ * market's shop sits at the end, for people who have no code yet. Current codes are 8 case-sensitive letters
  * and digits; older VC- codes still work. It runs the voucher market's own
  * commands, so errors read the same and the balance above refreshes after
  * every credit.
  */
 
 import * as React from "react";
+import Link from "next/link";
 import { Button } from "@heroui/react";
-import { Ticket } from "lucide-react";
+import { ArrowRight, Ticket } from "lucide-react";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import { useVoucherActions, useVoucherList } from "@/components/dashboard/voucher-market/voucher-controls";
+import { voucherMarketHref } from "@/lib/dashboard-nav";
 import {
   faceLabel, isVoucherCode, money, normalizeVoucherCode, voucherRead,
   type Card, type VoucherCardPage, type VoucherCardSummary, type VoucherCommand,
@@ -29,13 +32,22 @@ function parseCodes(text: string) {
 
 type Result = { cards: number; minor: number; left: number };
 
-export function WalletVoucherRedeem({ actor, disabled, onBusyChange }: {
+export function WalletVoucherRedeem({ actor, disabled = false, onBusyChange, embedded = false, onNavigate }: {
   actor: string;
   /** Another action in the dialog is running (a top-up). */
-  disabled: boolean;
-  onBusyChange: (busy: boolean) => void;
+  disabled?: boolean;
+  onBusyChange?: (busy: boolean) => void;
+  /** The surrounding card supplies the heading. */
+  embedded?: boolean;
+  /** Closes a dialog that outlives the route change. */
+  onNavigate?: () => void;
 }) {
   const { t } = useLocaleText();
+  // The quick dialog can open over the balance page, which has its own copy.
+  const uid = React.useId();
+  const headingId = `${uid}-title`;
+  const codesId = `${uid}-codes`;
+  const hintId = `${uid}-hint`;
   const work = useVoucherActions(actor);
   // The first page of unused cards carries the per-face summary.
   const unused = useVoucherList<Card>("cards", work, "", false, "", "", { state: "held" });
@@ -49,8 +61,8 @@ export function WalletVoucherRedeem({ actor, disabled, onBusyChange }: {
   const tooMany = codes.length > MAX_CODES;
   const canRedeem = codes.length > 0 && !invalid && !tooMany && !locked;
 
-  React.useEffect(() => { onBusyChange(busy); }, [busy, onBusyChange]);
-  React.useEffect(() => () => onBusyChange(false), [onBusyChange]);
+  React.useEffect(() => { onBusyChange?.(busy); }, [busy, onBusyChange]);
+  React.useEffect(() => () => onBusyChange?.(false), [onBusyChange]);
 
   /** Runs the commands in order and stops at the first refusal, whose error stays shown. */
   async function redeem(commands: VoucherCommand[]) {
@@ -113,12 +125,8 @@ export function WalletVoucherRedeem({ actor, disabled, onBusyChange }: {
         ? t("walletVoucher.codeCount", { count: codes.length })
         : t("walletVoucher.codeHint");
 
-  return (
-    <section aria-labelledby="wallet-quick-redeem" className="grid min-w-0 gap-3 border-t border-border pt-4">
-      <h3 id="wallet-quick-redeem" className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-        <Ticket className="size-4 shrink-0 text-accent" aria-hidden />
-        {t("walletPage.redeemVoucher")}
-      </h3>
+  const content = (
+    <>
       {held.length ? (
         <ul aria-label={t("walletVoucher.heldTitle")} className="divide-y divide-slate-200 rounded-lg border border-slate-300 bg-slate-50">
           {held.map((row) => (
@@ -134,9 +142,9 @@ export function WalletVoucherRedeem({ actor, disabled, onBusyChange }: {
         </ul>
       ) : null}
       <form className="grid min-w-0 gap-2" onSubmit={(event) => void submit(event)}>
-        <label htmlFor="wallet-quick-redeem-codes" className="text-sm text-slate-600">{t("walletVoucher.codeLabel")}</label>
+        <label htmlFor={codesId} className="text-sm text-slate-600">{t("walletVoucher.codeLabel")}</label>
         <textarea
-          id="wallet-quick-redeem-codes"
+          id={codesId}
           rows={2}
           value={text}
           disabled={locked}
@@ -151,11 +159,11 @@ export function WalletVoucherRedeem({ actor, disabled, onBusyChange }: {
           spellCheck={false}
           placeholder={t("walletVoucher.codePlaceholder")}
           aria-invalid={Boolean(invalid) || tooMany}
-          aria-describedby="wallet-quick-redeem-hint"
+          aria-describedby={hintId}
           className="min-h-11 w-full min-w-0 resize-y rounded-xl border border-input bg-background px-3 py-2.5 font-mono text-sm leading-6 hover:border-slate-400 placeholder:text-muted-foreground/60 aria-invalid:border-destructive disabled:cursor-not-allowed disabled:opacity-60"
         />
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-          <p id="wallet-quick-redeem-hint" className={`min-w-0 flex-1 basis-48 text-xs leading-5 ${invalid || tooMany ? "text-destructive" : "text-muted-foreground"}`}>
+          <p id={hintId} className={`min-w-0 flex-1 basis-48 text-xs leading-5 ${invalid || tooMany ? "text-destructive" : "text-muted-foreground"}`}>
             {hint}
           </p>
           <Button type="submit" variant="primary" className="min-h-11 w-full sm:w-auto" isDisabled={!canRedeem}>
@@ -174,6 +182,23 @@ export function WalletVoucherRedeem({ actor, disabled, onBusyChange }: {
           {result.left ? ` ${t("walletVoucher.redeemLeft", { count: result.left })}` : null}
         </p>
       ) : null}
+      {!locked ? (
+        <Link href={voucherMarketHref({ view: "shop" })} onClick={onNavigate} className="group inline-flex min-h-11 items-center gap-1 justify-self-start text-sm font-medium text-accent underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring">
+          {t("walletVoucher.buy")}
+          <ArrowRight className="size-4 transition-transform duration-200 group-hover:translate-x-1 motion-reduce:transition-none" aria-hidden />
+        </Link>
+      ) : null}
+    </>
+  );
+
+  if (embedded) return <div className="grid min-w-0 gap-3">{content}</div>;
+  return (
+    <section aria-labelledby={headingId} className="grid min-w-0 gap-3 border-t border-border pt-4">
+      <h3 id={headingId} className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+        <Ticket className="size-4 shrink-0 text-accent" aria-hidden />
+        {t("walletPage.redeemVoucher")}
+      </h3>
+      {content}
     </section>
   );
 }

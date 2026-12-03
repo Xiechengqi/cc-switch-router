@@ -1,7 +1,7 @@
 "use client";
 
 /* Hallmark · component: Binance Pay cashier · genre: modern-minimal · theme: existing Router system (light)
- * states: loading · awaiting (scan / app / manual) · late · stopped · closed · review · credited · error
+ * states: loading · awaiting (scan / app / manual) · cancelling · late · stopped · closed · review · credited · error
  * One order = one whole amount in one coin to one receiving account. The page
  * polls every 3 s (and on focus) until the order is final. Binance yellow is
  * decoration only; every button stays white.
@@ -9,10 +9,11 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { Modal } from "@heroui/react";
+import { Button, Modal } from "@heroui/react";
 import {
   AlertTriangle, CheckCircle2, ChevronDown, Clock3, Loader2, Lock, QrCode, ScanSearch, Smartphone, Wallet, XCircle,
 } from "lucide-react";
+import { ConfirmAlertDialog } from "@/components/common/confirm-alert-dialog";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import { QrCodeSvg } from "@/components/market/qr-code-svg";
 import { CopyTextButton, WALLET_INPUT, WALLET_PRIMARY_BUTTON } from "@/components/market/wallet-primitives";
@@ -24,7 +25,7 @@ import {
   type BinancePayCashier as Cashier,
   type BinancePayCurrency,
 } from "@/lib/binance-pay-api";
-import type { MarketWalletTopup } from "@/lib/market-wallet-api";
+import { closeMarketWalletTopup, type MarketWalletTopup } from "@/lib/market-wallet-api";
 import { DASHBOARD_ACCOUNT_WALLET_PATH } from "@/lib/dashboard-nav";
 import { formatMinorUsd, formatTopupCountdown } from "@/lib/market-wallet-money";
 import { walletErrorText } from "@/lib/wallet-errors";
@@ -94,12 +95,14 @@ export function BinancePayCashierTitle({ as: Heading = "h2", id }: { as?: "h1" |
  * Live cashier body. `initial` avoids a first fetch right after creation;
  * `onOrderChange` keeps the wallet lists in step while this page polls.
  */
-export function BinancePayCashier({ orderId, initial, onOrderChange, onDone, doneHref }: {
+export function BinancePayCashier({ orderId, initial, onOrderChange, onDone, onCancelled, doneHref }: {
   orderId: string;
   initial?: Cashier | null;
   onOrderChange?: (order: MarketWalletTopup) => void;
   /** Shown as the "Done" action once credited (dialog close). */
   onDone?: () => void;
+  /** Called after the buyer cancels; without it the stopped order stays on screen. */
+  onCancelled?: () => void;
   /** Used instead of `onDone` on the stand-alone page. */
   doneHref?: string;
 }) {
@@ -277,11 +280,75 @@ export function BinancePayCashier({ orderId, initial, onOrderChange, onDone, don
 
       <ClaimBox cashier={cashier} defaultOpen={phase === "late" || phase === "stopped" || phase === "closed"} onClaimed={accept} />
 
-      <p className="flex items-start gap-2 border-t border-slate-200 pt-3 text-xs leading-5 text-slate-500">
-        <Lock className="mt-0.5 size-3.5 shrink-0" aria-hidden />{t("binancePay.cashier.secure")}
-      </p>
+      <div className="flex min-w-0 flex-col gap-3 border-t border-slate-200 pt-3 sm:flex-row sm:items-center sm:justify-between">
+        <p className="flex min-w-0 items-start gap-2 text-xs leading-5 text-slate-500">
+          <Lock className="mt-0.5 size-3.5 shrink-0" aria-hidden />{t("binancePay.cashier.secure")}
+        </p>
+        {order.buyerView?.canClose && (phase === "awaiting" || phase === "late") ? (
+          <CancelPayment
+            cashier={cashier}
+            onCancelled={(next) => {
+              accept(next);
+              onCancelled?.();
+            }}
+          />
+        ) : null}
+      </div>
       <span className="sr-only">{new Intl.DateTimeFormat(locale, { timeStyle: "short" }).format(new Date(payUntil))}</span>
     </div>
+  );
+}
+
+/**
+ * Stops the order in Router. The slot stays held through the grace period,
+ * so a transfer that was already sent still matches and credits.
+ */
+function CancelPayment({ cashier, onCancelled }: { cashier: Cashier; onCancelled: (next: Cashier) => void }) {
+  const { t } = useLocaleText();
+  const [open, setOpen] = React.useState(false);
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState("");
+  const orderId = cashier.order.id;
+
+  const confirm = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const order = await closeMarketWalletTopup(orderId);
+      // The fresh cashier view hides the receiver; if it fails, hide it here.
+      const next = await getBinancePayOrder(orderId).catch((): Cashier => ({
+        order,
+        binance: { ...cashier.binance, receiverUid: null, receiveLink: null, receiveEmail: null, serverTime: new Date().toISOString() },
+      }));
+      setOpen(false);
+      onCancelled(next);
+    } catch (cause) {
+      setError(walletErrorText(cause, t));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <Button type="button" variant="outline" className="min-h-11 w-full shrink-0 sm:w-auto" onPress={() => { setError(""); setOpen(true); }}>
+        {t("binancePay.cashier.cancel")}
+      </Button>
+      <ConfirmAlertDialog
+        open={open}
+        busy={busy}
+        title={t("binancePay.cashier.cancelTitle")}
+        description={<>
+          {t("binancePay.cashier.cancelBody")}
+          {error ? <span role="alert" className="mt-2 block text-destructive">{error}</span> : null}
+        </>}
+        confirmLabel={t("binancePay.cashier.cancelConfirm")}
+        cancelLabel={t("binancePay.cashier.keepPaying")}
+        onConfirm={() => void confirm()}
+        onOpenChange={(next) => { if (!next && !busy) setOpen(false); }}
+      />
+    </>
   );
 }
 
@@ -531,7 +598,7 @@ function ClaimBox({ cashier, defaultOpen, onClaimed }: {
   );
 }
 
-/** Wide dialog on desktop, full screen on phones. Closing never stops the order. */
+/** Wide dialog on desktop, full screen on phones. Closing never stops the order; "Cancel payment" does. */
 export function BinancePayCashierDialog({ cashier, onClose, onOrderChange }: {
   cashier: Cashier | null;
   onClose: () => void;
@@ -554,6 +621,7 @@ export function BinancePayCashierDialog({ cashier, onClose, onOrderChange }: {
                 initial={cashier}
                 onOrderChange={onOrderChange}
                 onDone={onClose}
+                onCancelled={onClose}
               />
             ) : null}
           </Modal.Body>

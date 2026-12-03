@@ -14,6 +14,7 @@ import { CompactSelect } from "@/components/common/compact-select";
 import { InfoHint } from "@/components/common/info-hint";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import { BinancePayCashierDialog, BinancePayCurrencyPicker } from "@/components/market/binance-pay-cashier";
+import { DirectTopupCashierDialog, isOpenDirectTopup } from "@/components/market/direct-topup-cashier";
 import { WALLET_PRIMARY_BUTTON, WalletBadge } from "@/components/market/wallet-primitives";
 import { ApiError } from "@/lib/api";
 import {
@@ -31,6 +32,7 @@ import { paymentTokenLabel } from "@/lib/market-payment-tokens";
 import {
   createMarketWalletTopup,
   getMarketWalletChannels,
+  getMarketWalletTopup,
   type MarketWallet,
   type MarketWalletChannel,
   type MarketWalletTopup,
@@ -57,6 +59,36 @@ const BINANCE_AVAILABILITY_REFRESH_MS = 15_000;
 function binanceCurrencyOf(order: Pick<MarketWalletTopup, "paymentTokenId">): BinancePayCurrency | null {
   const code = order.paymentTokenId?.replace(/^binance-/, "").toUpperCase();
   return BINANCE_PAY_CURRENCIES.find((currency) => currency === code) ?? null;
+}
+
+/**
+ * The order whose payment dialog is open (Binance Pay or DujiaoPay in-site).
+ * Per tab: a refresh keeps it, other tabs never see it.
+ */
+const OPEN_CASHIER_KEY = "walletOpenCashier";
+
+function storeOpenCashierId(orderId: string | null) {
+  try {
+    if (orderId) window.sessionStorage.setItem(OPEN_CASHIER_KEY, orderId);
+    else window.sessionStorage.removeItem(OPEN_CASHIER_KEY);
+  } catch {
+    // Without storage the cashier just does not come back after a refresh.
+  }
+}
+
+function takeOpenCashierId() {
+  try {
+    const orderId = window.sessionStorage.getItem(OPEN_CASHIER_KEY);
+    if (orderId) window.sessionStorage.removeItem(OPEN_CASHIER_KEY);
+    return orderId;
+  } catch {
+    return null;
+  }
+}
+
+/** Still worth showing: unpaid, or late but inside the matching window. */
+function reopenableCashier({ order }: BinancePayCashier) {
+  return order.status === "pending" && !order.buyerAbandonedAt;
 }
 
 function errorText(cause: unknown) {
@@ -148,6 +180,7 @@ export function WalletTopupForm({
   onOrderCreated,
   onReload,
   onNavigate,
+  voucherLink = true,
 }: {
   wallet: MarketWallet;
   /** Newest top-up orders, used to avoid paying twice for an unsettled amount. */
@@ -165,6 +198,8 @@ export function WalletTopupForm({
   onReload: () => Promise<void>;
   /** Called before a link leaves for the voucher market, e.g. to close a dialog. */
   onNavigate?: () => void;
+  /** Off where a voucher redeem block (with its own buy link) sits next to the form. */
+  voucherLink?: boolean;
 }) {
   const { t } = useLocaleText();
   const [channels, setChannels] = React.useState<MarketWalletChannel[]>([]);
@@ -184,6 +219,7 @@ export function WalletTopupForm({
   const [availabilityError, setAvailabilityError] = React.useState("");
   const [availabilityRefresh, setAvailabilityRefresh] = React.useState(0);
   const [cashier, setCashier] = React.useState<BinancePayCashier | null>(null);
+  const [directOrder, setDirectOrder] = React.useState<MarketWalletTopup | null>(null);
   const [openingCashier, setOpeningCashier] = React.useState(false);
   const [nowMs, setNowMs] = React.useState(() => Date.now());
   const idempotencyRef = React.useRef<{ fingerprint: string; key: string; quoteId: string; orderId?: string } | null>(null);
@@ -191,6 +227,8 @@ export function WalletTopupForm({
   const channelReloadVersionRef = React.useRef(0);
   const mountedRef = React.useRef(true);
   const paymentWindowRef = React.useRef<Window | null>(null);
+  /** The order shown in the cashier dialog, mirrored to this tab's sessionStorage. */
+  const openCashierIdRef = React.useRef<string | null>(null);
   const onBusyChangeRef = React.useRef(onBusyChange);
   onBusyChangeRef.current = onBusyChange;
   const amountId = `${idPrefix}-amount`;
@@ -223,11 +261,42 @@ export function WalletTopupForm({
   const availableCurrencyKey = currentAvailability ? availableCurrencies.join(",") : null;
   const binanceReady = !binanceChannel || (!!binanceCurrency && availableCurrencies.includes(binanceCurrency));
   const payReady = methodReady && binanceReady;
-  const pendingBinance = binanceChannel ? topups.find((order) => isBinancePayTopup(order) && order.status === "pending"
-    && !order.buyerAbandonedAt && order.buyerView?.canPay !== false) ?? null : null;
+  // Shown on every channel: after a refresh the form starts on the first
+  // channel, and the unpaid order must still be one tap away.
+  const pendingBinance = topups.find((order) => isBinancePayTopup(order) && order.status === "pending"
+    && !order.buyerAbandonedAt && order.buyerView?.canPay !== false) ?? null;
+  const pendingDirect = pendingBinance ? null : topups.find((order) => isOpenDirectTopup(order)
+    && order.status === "pending" && order.buyerView?.canPay !== false) ?? null;
   const quoteFingerprint = `${channelId}:${parsedAmount}:${directChannel ? tokenId : ""}:${selectedChannel?.policyVersion}:${selectedChannel?.maintenanceFeeBps}:${selectedChannel?.channelRevision}:${selectedChannel?.channelSettingsVersion}:${bounds?.min}:${bounds?.max}`;
   const activeQuote = quote?.fingerprint === quoteFingerprint && Date.parse(quote.value.expiresAt) > nowMs ? quote.value : null;
   const quoteExpired = quote?.fingerprint === quoteFingerprint && Date.parse(quote.value.expiresAt) <= nowMs;
+
+  // A refresh drops the open cashier. Reopen it once in this tab while the
+  // order can still be paid or matched; the id is taken out of storage first,
+  // so a second form on the same page does not open it too.
+  React.useEffect(() => {
+    if (!active || !wallet.canTopup) return;
+    const orderId = takeOpenCashierId();
+    if (!orderId) return;
+    void (async () => {
+      const order = await getMarketWalletTopup(orderId);
+      if (isBinancePayTopup(order)) {
+        const value = await getBinancePayOrder(orderId);
+        if (mountedRef.current && reopenableCashier(value)) showCashier(value);
+      } else if (mountedRef.current && isOpenDirectTopup(order)) {
+        showDirectCashier(order);
+      }
+    })().catch(() => {
+      // The wallet's pending list and the banner still lead back to the order.
+    });
+    // showCashier / showDirectCashier only touch state setters and a ref.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, wallet.canTopup]);
+  // Within the app (not on a refresh) a closed host takes its cashier along;
+  // it should not pop up again on the next page.
+  React.useEffect(() => () => {
+    if (openCashierIdRef.current) storeOpenCashierId(null);
+  }, []);
 
   React.useEffect(() => {
     if (!active) return;
@@ -370,8 +439,10 @@ export function WalletTopupForm({
     setTopupError("");
     setNotice("");
     setCheckoutFallback(null);
+    // In-site (direct) orders are paid in a dialog on this page: no tab.
+    const inSite = directChannel;
     let paymentWindow: Window | null = null;
-    try {
+    if (!inSite) try {
       // Open during the user gesture; opening after the awaited API call is
       // commonly blocked by browsers. No third-party page gets an opener.
       paymentWindow = window.open("about:blank", "_blank");
@@ -424,6 +495,8 @@ export function WalletTopupForm({
       } else if (order.status === "credited") {
         closePaymentWindow(paymentWindow);
         void onReload().catch(() => {});
+      } else if (inSite) {
+        showDirectCashier(order);
       } else {
         // The same-origin checkout page owns the one fresh gateway preflight.
         // Do not close a newly opened tab merely because payment is unavailable:
@@ -481,7 +554,7 @@ export function WalletTopupForm({
       setQuoteRefresh((value) => value + 1);
       onOrderCreated(created.order);
       if (created.order.status === "credited") void onReload().catch(() => {});
-      else setCashier(created);
+      else showCashier(created);
     } catch (cause) {
       if (!mountedRef.current) return;
       if (cause instanceof ApiError && cause.code === "MARKET_TOPUP_QUOTE_CHANGED") {
@@ -503,13 +576,49 @@ export function WalletTopupForm({
     }
   };
 
+  function showCashier(value: BinancePayCashier) {
+    openCashierIdRef.current = value.order.id;
+    storeOpenCashierId(value.order.id);
+    setDirectOrder(null);
+    setCashier(value);
+  }
+
+  function showDirectCashier(order: MarketWalletTopup) {
+    openCashierIdRef.current = order.id;
+    storeOpenCashierId(order.id);
+    setCashier(null);
+    setDirectOrder(order);
+  }
+
+  function hideCashier() {
+    if (openCashierIdRef.current) storeOpenCashierId(null);
+    openCashierIdRef.current = null;
+    setCashier(null);
+    setDirectOrder(null);
+  }
+
+  /** Payment-dialog updates: keep the wallet list current and forget settled orders. */
+  function cashierOrderChanged(order: MarketWalletTopup) {
+    onOrderCreated(order);
+    // A settled or stopped order has nothing to reopen after a refresh.
+    if (order.id === openCashierIdRef.current && (order.status !== "pending" || order.buyerAbandonedAt)) {
+      storeOpenCashierId(null);
+    }
+    if (order.status === "credited") void onReload().catch(() => {});
+  }
+
+  const closeCashier = () => {
+    hideCashier();
+    void onReload().catch(() => {});
+  };
+
   const openPendingCashier = async (orderId: string) => {
     if (openingCashier) return;
     setOpeningCashier(true);
     setTopupError("");
     try {
       const value = await getBinancePayOrder(orderId);
-      if (mountedRef.current) setCashier(value);
+      if (mountedRef.current) showCashier(value);
     } catch (cause) {
       if (mountedRef.current) setTopupError(walletErrorText(cause, t));
     } finally {
@@ -546,6 +655,15 @@ export function WalletTopupForm({
 
   const fee = activeQuote?.feeMinor ?? 0;
   const pendingCurrency = pendingBinance ? binanceCurrencyOf(pendingBinance) : null;
+  const pendingBanner = pendingBinance && pendingCurrency ? {
+    text: t("binancePay.form.active", { amount: String(pendingBinance.amountMinor / 100), currency: pendingCurrency }),
+    action: t("binancePay.form.continue"),
+    open: () => void openPendingCashier(pendingBinance.id),
+  } : pendingDirect ? {
+    text: t("marketCheckout.form.active", { amount: formatMinorUsd(pendingDirect.amountMinor) }),
+    action: t("marketCheckout.form.continue"),
+    open: () => showDirectCashier(pendingDirect),
+  } : null;
   return (
     <>
     <form className="grid min-w-0 content-start gap-4" data-topup-channel={channelId} onSubmit={submitTopup}>
@@ -595,7 +713,10 @@ export function WalletTopupForm({
           {!bounds ? t(selectedChannel ? "marketWallet.amountRangeUnavailable" : "marketWallet.noChannelHelp")
             : amountError ? t("marketWallet.amountRangeError", { min: formatMinorUsd(bounds.min), max: formatMinorUsd(bounds.max) })
               : binanceWholeError ? t("binancePay.form.wholeOnly")
-              : activeQuote ? t(fee > 0 ? "walletPage.feeDeducted" : "walletPage.creditOnly", { fee: formatMinorUsd(fee), credit: formatMinorUsd(activeQuote.creditMinor) })
+              // Binance Pay is a fixed 1:1 amount; only DujiaoPay converts at a live rate.
+              : activeQuote ? t(binanceChannel
+                ? fee > 0 ? "binancePay.form.feeDeducted" : "binancePay.form.creditOnly"
+                : fee > 0 ? "walletPage.feeDeducted" : "walletPage.creditOnly", { fee: formatMinorUsd(fee), credit: formatMinorUsd(activeQuote.creditMinor) })
                 : ""}
         </span>
       </fieldset>
@@ -630,12 +751,12 @@ export function WalletTopupForm({
           onChange={(currency) => { setBinanceCurrency(currency); idempotencyRef.current = null; }}
         />
       ) : null}
-      {pendingBinance && pendingCurrency ? (
+      {pendingBanner ? (
         <div role="status" className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-          <span className="min-w-0">{t("binancePay.form.active", { amount: String(pendingBinance.amountMinor / 100), currency: pendingCurrency })}</span>
-          <Button type="button" size="sm" variant="outline" className="h-9 shrink-0 bg-white" isDisabled={openingCashier} onPress={() => void openPendingCashier(pendingBinance.id)}>
+          <span className="min-w-0">{pendingBanner.text}</span>
+          <Button type="button" size="sm" variant="outline" className="h-9 shrink-0 bg-white" isDisabled={openingCashier} onPress={pendingBanner.open}>
             {openingCashier ? <Loader2 className="size-4 animate-spin motion-reduce:animate-none" aria-hidden /> : null}
-            {t("binancePay.form.continue")}
+            {pendingBanner.action}
           </Button>
         </div>
       ) : null}
@@ -655,7 +776,7 @@ export function WalletTopupForm({
         {t("marketWallet.paymentTabBlocked")} <a href={checkoutFallback.url} target="_blank" rel="noopener noreferrer" className="font-semibold underline underline-offset-2">{t("marketWallet.openPaymentTab")}</a>
       </p> : null}
       {!methodOptions.length ? <p className="text-xs text-muted-foreground">{t("marketWallet.noChannelHelp")}</p> : null}
-      {!busy && !externalBusy ? (
+      {voucherLink && !busy && !externalBusy ? (
         <Link href={voucherMarketHref({ view: "shop" })} onClick={onNavigate} className="group inline-flex min-h-11 items-center gap-1 justify-self-start text-sm font-medium text-accent underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring">
           <Ticket className="size-4" aria-hidden />{t("walletVoucher.alt")}
           <ArrowRight className="size-4 transition-transform duration-200 group-hover:translate-x-1 motion-reduce:transition-none" aria-hidden />
@@ -664,14 +785,8 @@ export function WalletTopupForm({
     </form>
     {/* Outside the form: React events bubble through portals, and the
         cashier's own claim form must not submit this one. */}
-    <BinancePayCashierDialog
-      cashier={cashier}
-      onClose={() => { setCashier(null); void onReload().catch(() => {}); }}
-      onOrderChange={(order) => {
-        onOrderCreated(order);
-        if (order.status === "credited") void onReload().catch(() => {});
-      }}
-    />
+    <BinancePayCashierDialog cashier={cashier} onClose={closeCashier} onOrderChange={cashierOrderChanged} />
+    <DirectTopupCashierDialog order={directOrder} onClose={closeCashier} onOrderChange={cashierOrderChanged} />
     </>
   );
 }

@@ -36,6 +36,15 @@ export const marketCheckoutMessagesEn = {
   "marketCheckout.poll.rateLimited": "Checking less often for a moment…",
   "marketCheckout.poll.error": "Status check failed; retrying…",
   "marketCheckout.poll.stopped": "Status is final.",
+  "marketCheckout.cancel": "Cancel payment",
+  "marketCheckout.cancelTitle": "Cancel this top-up?",
+  "marketCheckout.cancelBody": "If you already sent the payment, do not cancel: a confirmed payment is still credited. After cancelling, do not send anything to this address.",
+  "marketCheckout.cancelConfirm": "Cancel top-up",
+  "marketCheckout.keepPaying": "Keep paying",
+  "marketCheckout.done": "Done",
+  "marketCheckout.closeKeepsOrder": "Closing this window keeps the order open. You can reopen it from the wallet.",
+  "marketCheckout.form.active": "You have an unpaid top-up of {amount}.",
+  "marketCheckout.form.continue": "Continue paying",
 } as const;
 
 export const marketCheckoutMessagesZh = {
@@ -74,4 +83,13 @@ export const marketCheckoutMessagesZh = {
   "marketCheckout.poll.rateLimited": "查询过于频繁，稍后继续…",
   "marketCheckout.poll.error": "状态查询失败，正在重试…",
   "marketCheckout.poll.stopped": "状态已确定。",
+  "marketCheckout.cancel": "取消支付",
+  "marketCheckout.cancelTitle": "取消这笔充值？",
+  "marketCheckout.cancelBody": "如果已经付款，请不要取消：确认到的付款仍会自动入账。取消后请勿再向此地址转账。",
+  "marketCheckout.cancelConfirm": "取消充值",
+  "marketCheckout.keepPaying": "继续支付",
+  "marketCheckout.done": "完成",
+  "marketCheckout.closeKeepsOrder": "关闭窗口不会取消订单，可随时在钱包里继续支付。",
+  "marketCheckout.form.active": "你有一笔 {amount} 的充值尚未支付。",
+  "marketCheckout.form.continue": "继续支付",
 } as const;

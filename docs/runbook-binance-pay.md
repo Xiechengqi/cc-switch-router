@@ -20,11 +20,11 @@
 3. 打开 设置 → 支付渠道 → Binance Pay → 添加账号，填写名称、Key、Secret 和代理。可选填写：
    - 预期 UID，用来防止填错账号；
    - 收款邮箱；
-   - 收款链接（币安 App「收款」生成的 `https://app.binance.com/…` 链接），收银台会据此显示二维码和「打开 App」。
+   - 收款码：在币安 App 打开「支付 → 收款」，截图后点「上传收款码」，或直接把截图粘贴进输入框。浏览器会读出其中的 `https://app.binance.com/…` 链接并显示预览。设置后收银台会显示「扫码」和「打开 App」，买家扫码即可填好收款人，金额仍需买家自己输入。**强烈建议设置**，否则买家只能手动输入 UID，账号卡片上也会有黄色提示。已有账号点「编辑」补设即可。
 4. 保存前可展开「Linux curl 测试命令」，复制到装有 curl 和 OpenSSL 的 Bash 终端执行。命令按执行时的时间签名，经填写的代理读取 `/sapi/v1/account/apiRestrictions`，显示币安返回的内容和 HTTP 状态码。保存时，Router 经该代理调用 `/api/v3/time`、`/sapi/v1/account/apiRestrictions` 和 `/api/v3/account` 做验证。验证通过才会入库。
-5. 添加第一个账号时会自动建出「Binance Pay」渠道，默认关闭。在上方的渠道卡片上：
-   - 先开启渠道并设为 canary，自测一笔 1 USD 充值；
-   - 确认入账后再切到 live。
+5. 添加第一个账号时会自动建出「Binance Pay」渠道，默认关闭。渠道的开关和设置都在 Binance Pay 面板顶部的「渠道」卡片上，DujiaoPay 面板不再列出它：
+   - 点「允许新建单」后渠道进入灰度（canary），只有 Owner 能充值。先自测一笔 1 USD 充值；
+   - 首笔核实到账后自动转为正式上线（live），无需手动切换。金额上下限和维护费在「付款设置」里调整。
    - 没有可用账号时，渠道无法开启（`MARKET_BINANCE_PAY_NO_ACCOUNT`），买家也看不到它。
 
 ## 验证失败原因（`details.reason`）

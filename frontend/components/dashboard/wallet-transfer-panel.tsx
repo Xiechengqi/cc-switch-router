@@ -216,7 +216,7 @@ export function WalletTransferPanel({
     </div>
   ) : null;
   return (
-    <section id="wallet-transfer" className={embedded ? "grid min-w-0 gap-4" : "grid min-w-0 gap-4 rounded-xl border border-border bg-card p-5"}>
+    <section className={embedded ? "@container grid min-w-0 gap-4" : "grid min-w-0 gap-4 rounded-xl border border-border bg-card p-5"}>
       {embedded ? (
         <p className="flex items-center gap-1 text-xs text-muted-foreground">
           {t("walletTransfer.helpShort")}
@@ -268,7 +268,7 @@ export function WalletTransferPanel({
           )}
         </p>
       ) : (
-        <form ref={reviewForm} onSubmit={review} hidden={inlineConfirmation && !!quote} className={inlineConfirmation && !!quote ? "hidden" : "grid min-w-0 gap-4 sm:grid-cols-2"}>
+        <form ref={reviewForm} onSubmit={review} hidden={inlineConfirmation && !!quote} className={inlineConfirmation && !!quote ? "hidden" : "grid min-w-0 gap-4 @md:grid-cols-2"}>
           <label className="grid min-w-0 gap-1 text-sm">
             <span>{t("walletTransfer.email")}</span>
             <input
@@ -318,7 +318,7 @@ export function WalletTransferPanel({
           <Button
             type="submit"
             variant="primary"
-            className="min-h-11 justify-self-start whitespace-nowrap sm:col-span-2"
+            className="min-h-11 justify-self-start whitespace-nowrap @md:col-span-2"
             isDisabled={
               !!busy ||
               !recipient.trim() ||

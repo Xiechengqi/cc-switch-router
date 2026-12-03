@@ -16,13 +16,15 @@ export type UnderlineTabItem<T extends string> = {
  * underline, so the two levels never look alike. 44px targets; arrow keys,
  * Home and End move the selection like a tablist.
  */
-export function UnderlineTabs<T extends string>({ value, onChange, items, ariaLabel, disabled = false, className }: {
+export function UnderlineTabs<T extends string>({ value, onChange, items, ariaLabel, disabled = false, className, idPrefix }: {
   value: T;
   onChange: (next: T) => void;
   items: UnderlineTabItem<T>[];
   ariaLabel: string;
   disabled?: boolean;
   className?: string;
+  /** Links each tab to its panel: tab `${idPrefix}-tab-${id}` controls `${idPrefix}-panel-${id}`. */
+  idPrefix?: string;
 }) {
   const listRef = React.useRef<HTMLDivElement>(null);
   const move = (target: UnderlineTabItem<T> | undefined) => {
@@ -52,6 +54,8 @@ export function UnderlineTabs<T extends string>({ value, onChange, items, ariaLa
             type="button"
             role="tab"
             data-tab-id={item.id}
+            id={idPrefix ? `${idPrefix}-tab-${item.id}` : undefined}
+            aria-controls={idPrefix ? `${idPrefix}-panel-${item.id}` : undefined}
             aria-selected={selected}
             aria-label={item.ariaLabel}
             title={item.title}

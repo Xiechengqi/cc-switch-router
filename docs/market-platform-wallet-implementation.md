@@ -276,6 +276,12 @@ Owner 收到的是 DujiaoPay 商户实际入金资产，Router 给出的却是 U
 - 订单保存建单、`order.method_selected` 和查单返回的 `gateway_chain/gateway_token_id/pay_address/payable_amount/fx_rate/gateway_expires_at`。
 - 入账前除既有身份与回执校验外还要求：`paid_source = chain`；`token_id` 属于该订单冻结的允许方式（直付订单为固定 token）且与链一致；确认数不低于官方各链最低确认数（`src/market_payments/chains.rs`）；`settled_amount` 不少于锁定的 `payable_amount`（仅 USDT/USDC/USDT0 等美元稳定币上，恰等于法币面额时视为网关以法币口径报告；TRX/ETH/BNB 不适用）。不在内置链表中的 `token_id` 无法校验链与确认数，一律进入 `paid_method_not_allowed` 核对。失败分别进入 `paid_method_not_allowed`、`paid_confirmations_low`、`paid_amount_short`、`paid_source_manual` 核对单。`settled_amount` 的确切口径须以真实商户 fixture 锁定。
 - 渠道 `order_mode = direct` 时买家选择 token，建单固定链与币；`GET /v1/market-wallet/topups/:id/payment-instructions` 每单每 5 秒最多一次认证查单，只在可付时返回地址与精确金额，站内展示二维码、倒计时与确认进度。
+- 自迁移 0152 起站内直付是 DujiaoPay 的默认模式。DujiaoPay 托管收银台返回 `X-Frame-Options: DENY`，无法嵌入弹窗，只能开新标签页；直付则在钱包页弹窗内完成。
+  - 新建渠道：所填付款方式非空且都在内置链表（`token_rail`）中时，设置行写成 `direct`，否则保持 `cashier`。
+  - 0152 把未归档、仍为 `cashier`、付款方式非空的 DujiaoPay 渠道改为 `direct`，并把设置 `version` 加 1，旧模式下的报价随之失效。已建的订单保留建单时的模式。Owner 仍可在渠道设置里切回托管收银台。
+  - 前端：充值表单对直付渠道不再预开新标签页，建单后直接弹出 `DirectTopupCashierDialog`（`frontend/components/market/direct-topup-cashier.tsx`）。弹窗和 `/wallet-checkout` 页面共用同一套轮询逻辑（`useDirectCheckout`）。
+  - 两处都有“取消支付”：确认后调用 `POST /v1/market-wallet/topups/:id/close`。网关仍可取消时走网关取消，否则落为本地停止标记 `buyer_abandoned_at`。已经发出的付款确认后照常入账。只在 `buyerView.canClose` 为真且订单未结束、未停止时显示。
+  - 关闭弹窗不会取消订单。刷新恢复与 Binance 收银台共用一个键，见 §18.5。
 
 ### 14.3 渠道试运行、设置与主密钥（0070）
 
@@ -601,6 +607,7 @@ Binance Pay 是平台钱包的第二种充值渠道，与 DujiaoPay 并列，只
 - 添加账号：
   - 填写只读 Key／Secret 和 socks5/socks5h 代理；代理统一规范化为 `socks5h://`，DNS 在代理端解析。
   - 可选填写预期 UID、收款邮箱和收款链接。
+  - 收款链接即币安 App「支付 → 收款」二维码里的内容，必须是 `https://*.binance.com`。Owner 可以上传或粘贴收款页截图，浏览器在本地识别二维码（优先原生 `BarcodeDetector`，否则按需加载 jsQR），图片不上传。未设置收款链接的账号卡片会提示“买家只能手动输入 UID”。
   - 先经该账号的代理调用 `/api/v3/time`、`/sapi/v1/account/apiRestrictions` 和 `/api/v3/account` 做验证：必须开启读取权限，不能有交易、提现或划转权限，并确认 UID。
   - 验证失败返回 `MARKET_BINANCE_PAY_VERIFY_FAILED`，`details.reason` 为具体原因。
 - 编辑展示信息、更换 Key 或代理：更换后重新验证；Key 和 Secret 必须成对提供。
@@ -616,14 +623,19 @@ Binance Pay 是平台钱包的第二种充值渠道，与 DujiaoPay 并列，只
 - 钱包充值表单：
   - 选中 Binance Pay 渠道后，提示只能输入整数金额。
   - 币种选择器每 15 秒刷新一次可用性，被占用的币种禁用。
-  - 有未付订单时显示“继续支付”。
+  - 有未付的 Binance 订单或 DujiaoPay 直付订单时显示“继续支付”提示条，不论当前选中哪个渠道。两种都有时只提示 Binance 那笔。刷新后表单默认选第一个渠道，提示条仍然可见。
+  - 付款弹窗（Binance 收银台或 DujiaoPay 直付）打开时，订单号写入当前标签页的 `sessionStorage`（`walletOpenCashier`）。关闭、取消或订单结束时清除，在站内离开该表单时也清除。刷新后，第一个处于激活状态的充值表单取出订单号，先查通用订单再按类型恢复：
+    - Binance 订单再查收银台数据，仍是 `pending` 且买家没有停止时自动重新弹出；迟到但还在宽限期内的也算。
+    - 直付订单未结束、买家没有停止时重新弹出。
+    - 订单号先取出再查询，同页上的第二个表单不会重复弹出。
 - 收银台（`BinancePayCashier`）：
   - 采用浅色主题，黄色只做点缀。
   - 展示金额、复制按钮、倒计时，并强调“必须正好付 N”。
-  - 付款方式有三种：扫码、打开 App、手动填写 UID。另有订单号认领，以及迟到、停止、复核等阶段提示。
+  - 付款方式有三种：扫码、打开 App、手动填写 UID。扫码和打开 App 只在账号设置了收款链接时出现。币安收款码只填入收款人，金额仍由买家输入，所以“正好付 N”的提示始终保留。另有订单号认领，以及迟到、停止、复核等阶段提示。
+  - “取消支付”按钮确认后调用通用的 `POST /v1/market-wallet/topups/:id/close`。Binance 订单不能走网关取消，因此落为本地停止标记 `buyer_abandoned_at`：收款信息随即隐藏，订单保持 `pending` 直到宽限期结束后过期，槽位也一直占用到那时。已经发出的转账仍按原规则匹配并入账，不会被分给别的买家。弹窗里取消后直接关闭，独立页面则停在“你已关闭此订单”。
   - 每 3 秒轮询，切回页面时立即刷新，失败时指数退避到 30 秒。
   - 弹窗和 `/wallet-checkout` 页面共用。
-- 设置 → 支付渠道：DujiaoPay 面板下方是 `BinancePayOwnerPanel`，包括账号卡片、复核队列和未匹配流水。渠道的启用和灰度仍在原渠道卡片上操作。
+- 设置 → 支付渠道：DujiaoPay 面板下方是 `BinancePayOwnerPanel`，包括账号卡片、复核队列和未匹配流水。DujiaoPay 面板只列 `gateway_kind='dujiaopay'` 的渠道；Binance Pay 渠道的启停和「付款设置」（金额上下限、维护费、灰度）都在 `BinancePayOwnerPanel` 顶部的「渠道」卡片里操作，付款设置复用 `MarketChannelSettingsDialog`（binance_pay 不显示下单方式和付款网络）。
 - 中英文文案在 `frontend/lib/binance-pay-messages.ts`。
 
 运维步骤见 `docs/runbook-binance-pay.md`。
