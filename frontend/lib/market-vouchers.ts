@@ -28,17 +28,45 @@ export type VoucherAccess = {
   outflowsOpen: boolean;
   pricing: VoucherPricing;
 };
+export type VoucherCardState = "held" | "listed" | "locked" | "redeemed" | "exported";
 export type Card = {
   id: string;
   batchId: string;
   faceMinor: number;
-  state: string;
+  state: VoucherCardState;
   version: number;
   frozen: number;
   listingId: string | null;
   orderId: string | null;
   exportId: string | null;
+  /** The caller's own cards (`cards` view) only, below. */
+  issuedAt?: string;
+  /** An unused card whose code can be shown now (`revealCodes`). */
+  hasCode?: boolean;
+  /** First view of the current code; listing replaces the code and clears it. */
+  revealedAt?: string | null;
+  redeemedAt?: string | null;
+  /** Another account redeemed this card's code while the caller held it. */
+  redeemedByOther?: boolean;
+  /** Listed or reserved cards: the price tier. */
+  multiplierBps?: number | null;
+  currency?: string | null;
+  priceMinor?: number | null;
+  effectiveBps?: number;
+  /** The delivered order the caller bought it in. */
+  sourceOrderId?: string | null;
 };
+/** Cards the caller holds now, per face (`held`/`listed` exclude frozen). */
+export type VoucherCardSummary = {
+  faceMinor: number;
+  held: number;
+  listed: number;
+  locked: number;
+  frozen: number;
+};
+/** The `cards` view; the first page adds `summary`. */
+export type VoucherCardPage = VoucherPage<Card> & { summary?: VoucherCardSummary[] };
+/** A code exports before on-site codes existed made; read-only history now. */
 export type ExportBatch = {
   id: string;
   state: "draft" | "active" | "void";
@@ -59,15 +87,6 @@ export type VoucherPayment = {
 export type VoucherPaymentProfile = VoucherPayment & {
   version: number;
   updatedAt: string;
-};
-/** What the caller holds of one face value, per state (`held` and `listed` exclude frozen cards). */
-export type VoucherInventoryRow = {
-  faceMinor: number;
-  held: number;
-  listed: number;
-  locked: number;
-  draft: number;
-  frozen: number;
 };
 /** Why buyers cannot see a listing of yours; null when they can. */
 export type ListingHiddenReason = "empty" | "closed" | "unverified" | "suspended" | "overdue" | "rate";
@@ -131,10 +150,14 @@ export type Receipt = {
   creditedMinor?: number;
   /** `savePayment`: always 0 now that prices follow the currency. */
   delisted?: number;
-  codes?: { faceMinor: number; code: string }[];
-  token?: string;
-  expiresAt?: string;
+  /** `redeemCards`: cards redeemed. */
+  quantity?: number;
+  /** `revealCodes`; a replayed receipt has none, so show the codes again. */
+  codes?: VoucherCode[];
+  /** `listCards`: the price tiers the cards joined. */
+  listings?: string[];
 };
+export type VoucherCode = { cardId: string; faceMinor: number; code: string };
 export type Overview = {
   issuedMinor: number;
   redeemedMinor: number;
@@ -143,29 +166,18 @@ export type Overview = {
   sales: { currency: string; agreedMinor: string }[];
 };
 export type VoucherCommand =
-  | { action: "issue"; faceMinor: number; quantity: number }
-  | { action: "redeemCard"; cardId: string }
-  | { action: "redeemHeld"; faceMinor: number; quantity: number }
+  /** `listMultiplierBps`: list the new cards at that price in the same step. */
+  | { action: "issue"; faceMinor: number; quantity: number; listMultiplierBps?: number }
+  /** Any card's code, the caller's or not; held, listed and exported cards redeem. */
   | { action: "redeemCode"; code: string }
-  | { action: "prepareExport"; faceMinor: number; quantity: number }
-  | { action: "activateExport"; exportId: string; token: string }
-  | { action: "cancelExport"; exportId: string }
+  | { action: "redeemCards"; cardIds: string[] }
+  /** Unused cards only: one flip, or an export (≥ $500 asks for the password). */
+  | { action: "revealCodes"; cardIds: string[] }
   | { action: "savePayment"; version: number; payment: VoucherPayment }
-  | {
-      action: "publish";
-      faceMinor: number;
-      quantity: number;
-      multiplierBps: number;
-    }
-  | {
-      action: "reprice";
-      listingId: string;
-      version: number;
-      multiplierBps: number;
-    }
-  | { action: "delist"; listingId: string; version: number }
-  | { action: "restock"; listingId: string; version: number; quantity: number }
-  | { action: "withdraw"; listingId: string; version: number; quantity: number }
+  /** Unused cards go on sale at a price tier; each gets a new code. */
+  | { action: "listCards"; cardIds: string[]; multiplierBps: number }
+  | { action: "repriceCards"; cardIds: string[]; multiplierBps: number }
+  | { action: "unlistCards"; cardIds: string[] }
   /** `priceMinor`: the unit price the buyer saw; a rate move since refuses the order. */
   | { action: "buy"; listingId: string; version: number; quantity: number; priceMinor: number }
   | {
@@ -222,29 +234,27 @@ function validReceipt(value: Receipt, command?: VoucherCommand) {
     !(accountReceipt || voucherId(value.id) || (value.id === "wallet" && (!command || command.action === "policy")))
   )
     throw new Error("Missing voucher receipt. Retry to check the transaction.");
+  if (command?.action === "redeemCode" && !voucherFaces.some((face) => face === value.creditedMinor))
+    throw new Error("Missing redemption amount. Retry to check the receipt.");
   if (
-    (command?.action === "redeemCode" || command?.action === "redeemCard") &&
-    !voucherFaces.some((face) => face === value.creditedMinor)
+    command?.action === "redeemCards" &&
+    (!Number.isSafeInteger(value.creditedMinor) || (value.creditedMinor ?? 0) < command.cardIds.length * voucherFaces[0])
   )
     throw new Error("Missing redemption amount. Retry to check the receipt.");
   if (
-    command?.action === "redeemHeld" &&
-    (!Number.isSafeInteger(value.creditedMinor) ||
-      value.creditedMinor !== command.faceMinor * command.quantity)
-  )
-    throw new Error("Missing redemption amount. Retry to check the receipt.");
-  if (
-    command?.action === "prepareExport" &&
+    command?.action === "revealCodes" &&
     !value.replayed &&
     (!Array.isArray(value.codes) ||
-      value.codes.length !== command.quantity ||
-      !Number.isFinite(Date.parse(value.expiresAt || "")) ||
+      value.codes.length !== command.cardIds.length ||
       !value.codes.every(
-        (v) => v && voucherFaces.some((f) => f === v.faceMinor) && /^VC-[A-F0-9]{48}$/.test(v.code),
-      ) ||
-      !/^ACK-[A-F0-9]{48}$/.test(value.token || ""))
+        (v, i) =>
+          v &&
+          v.cardId === command.cardIds[i] &&
+          voucherFaces.some((f) => f === v.faceMinor) &&
+          voucherCodePattern.test(v.code),
+      ))
   )
-    throw new Error("Incomplete export receipt. Check the inactive draft before continuing.");
+    throw new Error("Incomplete codes. Flip the card again.");
   return value;
 }
 export async function voucherRead<T>(
@@ -279,11 +289,10 @@ export async function voucherRead<T>(
   )
     throw new Error("Invalid voucher page");
   if (
-    view === "inventory" &&
-    (!Array.isArray(data.items) ||
-      !data.items.every((row: VoucherInventoryRow) =>
-        voucherFaces.some((face) => face === row?.faceMinor),
-      ))
+    view === "cards" &&
+    data.summary !== undefined &&
+    (!Array.isArray(data.summary) ||
+      !data.summary.every((row: VoucherCardSummary) => voucherFaces.some((face) => face === row?.faceMinor)))
   )
     throw new Error("Invalid voucher inventory");
   if (
@@ -405,11 +414,27 @@ export function faceLabel(minor: number) {
     ? `$${(minor / 100).toLocaleString("en-US")}`
     : money(minor);
 }
-export function downloadCodes(codes: string[], id: string) {
-  const url = URL.createObjectURL(new Blob([codes.join("\n") + "\n"], { type: "text/plain;charset=utf-8" }));
+/** A current card code: 8 letters and digits without 0 O o 1 l I; case matters. */
+export const voucherCodePattern = /^[2-9A-HJ-NP-Za-km-np-z]{8}$/;
+const legacyCodePattern = /^VC-[A-F0-9]{48}$/i;
+/**
+ * A pasted code as the server reads it: spaces dropped; a legacy `VC-` code
+ * is not case-sensitive and goes upper case. Current codes keep their case.
+ */
+export function normalizeVoucherCode(input: string) {
+  const code = input.replace(/\s+/g, "");
+  return legacyCodePattern.test(code) ? code.toUpperCase() : code;
+}
+/** Whether a normalized code has the shape of a current or legacy code. */
+export function isVoucherCode(code: string) {
+  return voucherCodePattern.test(code) || legacyCodePattern.test(code);
+}
+/** Saves text as a file (codes as TXT or JSON); nothing is kept in the browser. */
+export function downloadText(name: string, text: string, type = "text/plain") {
+  const url = URL.createObjectURL(new Blob([text], { type: `${type};charset=utf-8` }));
   const link = document.createElement("a");
   link.href = url;
-  link.download = "vouchers-" + id + ".txt";
+  link.download = name;
   document.body.appendChild(link);
   link.click();
   link.remove();

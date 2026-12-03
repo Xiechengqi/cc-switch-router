@@ -77,6 +77,141 @@
   .model-route-dot-live::after { animation: none; }
 }
 
+/* Voucher card (`components/dashboard/voucher-market/voucher-card.tsx`).
+ * The card flips to show its back; with reduced motion the faces crossfade.
+ * Tiers set the fill, edge, ink and pattern; tokens live in tokens.css. */
+.voucher-card {
+  position: relative;
+  border-radius: var(--radius-voucher-card);
+  perspective: 1400px;
+  transition: transform 300ms var(--ease-voucher), box-shadow 300ms var(--ease-voucher);
+}
+.voucher-card[data-selected="true"] {
+  box-shadow: 0 0 0 2px var(--voucher-selected), 0 10px 15px rgb(0 0 0 / 0.08);
+}
+.voucher-card:has(.voucher-card__flip:focus-visible) {
+  outline: 2px solid rgb(var(--router-ring));
+  outline-offset: 2px;
+}
+.voucher-card__inner {
+  position: relative;
+  height: 100%;
+  transform-style: preserve-3d;
+  transition: transform var(--dur-voucher-flip) var(--ease-voucher);
+}
+.voucher-card[data-flipped="true"] .voucher-card__inner { transform: rotateY(180deg); }
+.voucher-card__face {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: var(--radius-voucher-card);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  box-shadow: 0 4px 6px rgb(0 0 0 / 0.07);
+  transition: box-shadow 300ms var(--ease-voucher);
+}
+.voucher-card__back { transform: rotateY(180deg); }
+@media (hover: hover) {
+  .voucher-card[data-interactive="true"]:hover { transform: translateY(-2px); }
+  .voucher-card[data-interactive="true"]:hover .voucher-card__face { box-shadow: 0 10px 15px rgb(0 0 0 / 0.08); }
+}
+
+.voucher-surface {
+  --vc-pattern: none;
+  --vc-pattern-size: auto;
+  position: relative;
+  isolation: isolate;
+  border: 1px solid var(--vc-edge);
+  background: linear-gradient(135deg, var(--vc-from), var(--vc-to));
+  color: var(--vc-ink);
+}
+.voucher-surface::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image: var(--vc-pattern);
+  background-size: var(--vc-pattern-size);
+}
+.voucher-muted { color: var(--vc-muted); }
+.voucher-surface[data-tier="paper"] {
+  --vc-from: var(--voucher-paper-from); --vc-to: var(--voucher-paper-to); --vc-edge: var(--voucher-paper-edge);
+  --vc-ink: var(--voucher-paper-ink); --vc-muted: var(--voucher-paper-muted);
+  --vc-pattern: radial-gradient(circle, var(--voucher-paper-pattern) 1px, transparent 1.25px);
+  --vc-pattern-size: 16px 16px;
+}
+.voucher-surface[data-tier="slate"] {
+  --vc-from: var(--voucher-slate-from); --vc-to: var(--voucher-slate-to); --vc-edge: var(--voucher-slate-edge);
+  --vc-ink: var(--voucher-slate-ink); --vc-muted: var(--voucher-slate-muted);
+  --vc-pattern: repeating-linear-gradient(135deg, var(--voucher-slate-pattern) 0 1px, transparent 1px 10px);
+}
+.voucher-surface[data-tier="copper"] {
+  --vc-from: var(--voucher-copper-from); --vc-to: var(--voucher-copper-to); --vc-edge: var(--voucher-copper-edge);
+  --vc-ink: var(--voucher-copper-ink); --vc-muted: var(--voucher-copper-muted);
+  --vc-pattern: repeating-radial-gradient(circle at 100% 100%, var(--voucher-copper-pattern) 0 1px, transparent 1px 8px);
+}
+.voucher-surface[data-tier="silver"] {
+  --vc-from: var(--voucher-silver-from); --vc-to: var(--voucher-silver-to); --vc-edge: var(--voucher-silver-edge);
+  --vc-ink: var(--voucher-silver-ink); --vc-muted: var(--voucher-silver-muted);
+  --vc-pattern: repeating-linear-gradient(45deg, var(--voucher-silver-pattern) 0 1px, transparent 1px 7px),
+    repeating-linear-gradient(-45deg, var(--voucher-silver-pattern) 0 1px, transparent 1px 7px);
+}
+.voucher-surface[data-tier="gold"] {
+  --vc-from: var(--voucher-gold-from); --vc-to: var(--voucher-gold-to);
+  --vc-ink: var(--voucher-gold-ink); --vc-muted: var(--voucher-gold-muted);
+  --vc-pattern: repeating-radial-gradient(circle at 0% 100%, var(--voucher-gold-pattern) 0 1px, transparent 1px 6px),
+    repeating-radial-gradient(circle at 100% 0%, var(--voucher-gold-pattern) 0 1px, transparent 1px 6px);
+  /* The 2px gradient stroke: the fill on the padding box, the edge below it. */
+  border: 2px solid transparent;
+  background:
+    linear-gradient(135deg, var(--vc-from), var(--vc-to)) padding-box,
+    linear-gradient(135deg, var(--voucher-gold-edge-from), var(--voucher-gold-edge-mid), var(--voucher-gold-edge-to)) border-box;
+}
+/* Silver and gold catch the light; the sheen slides across on hover. */
+.voucher-surface:is([data-tier="silver"], [data-tier="gold"])::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: linear-gradient(115deg, transparent 30%, var(--voucher-sheen) 45%, transparent 60%);
+  transform: translateX(-35%);
+  transition: transform var(--dur-voucher-sheen) var(--ease-voucher);
+}
+.voucher-card:hover .voucher-surface::after { transform: translateX(35%); }
+/* A used card stays readable but steps back. */
+.voucher-surface[data-spent="true"] { filter: grayscale(0.7); opacity: 0.72; }
+/* The shop's stacked offer: up to two cards peek out below the top one. */
+.voucher-stack { position: relative; padding-bottom: 10px; }
+.voucher-stack > .voucher-card { position: relative; }
+.voucher-stack__layer {
+  position: absolute;
+  inset: 0 0 10px;
+  border-radius: var(--radius-voucher-card);
+  transform-origin: 50% 100%;
+  transition: transform 300ms var(--ease-voucher);
+}
+.voucher-stack__layer:nth-child(1) { transform: translateY(10px) scale(0.92); opacity: 0.55; }
+.voucher-stack__layer:nth-child(2) { transform: translateY(5px) scale(0.96); opacity: 0.8; }
+@media (hover: hover) {
+  .voucher-stack:hover .voucher-stack__layer:nth-child(1) { transform: translateY(12px) scale(0.92); }
+  .voucher-stack:hover .voucher-stack__layer:nth-child(2) { transform: translateY(6px) scale(0.96); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .voucher-card,
+  .voucher-card__inner,
+  .voucher-surface::after,
+  .voucher-stack__layer { transition: none; }
+  .voucher-card[data-interactive="true"]:hover { transform: none; }
+  .voucher-card[data-flipped="true"] .voucher-card__inner { transform: none; }
+  .voucher-card__face { transition: opacity 200ms ease-out; }
+  .voucher-card__back { transform: none; opacity: 0; }
+  .voucher-card[data-flipped="true"] .voucher-card__back { opacity: 1; }
+  .voucher-card[data-flipped="true"] .voucher-card__front { opacity: 0; }
+}
+
 @theme inline {
   --color-background: rgb(var(--router-background));
   --color-foreground: rgb(var(--router-foreground));

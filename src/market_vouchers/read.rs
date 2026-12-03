@@ -10,7 +10,13 @@ pub(super) struct Query {
     search: String,
     /// `orders` only: "buyer" or "seller" keeps one side of the caller's orders.
     role: String,
+    /// `cards` only: one face value (minor units); 0 is all.
+    face: i64,
+    /// `cards` only: "" is the caller's current cards (unused, listed and
+    /// reserved); otherwise one of `CARD_STATES`.
+    state: String,
 }
+const CARD_STATES: [&str; 5] = ["held", "listed", "locked", "redeemed", "exported"];
 fn json_rows<P: Params>(c: &Connection, sql: &str, args: P) -> Result<Vec<Value>, AppError> {
     let rows = c
         .prepare(sql)
@@ -171,6 +177,72 @@ pub(super) fn public_listings(
     Ok(out)
 }
 
+/// The caller's cards, one by one, newest first. A card is the caller's while
+/// they hold it, after they redeemed it, after another account redeemed it
+/// from them, or while a code they exported before on-site codes is unused.
+/// Codes never appear here: `hasCode` says one can be shown (unused cards
+/// only, through `revealCodes`). `sourceOrderId` is the delivered order the
+/// caller bought the card in. `search` narrows to one order the caller
+/// bought, with its used cards too. The first page adds `summary`, per face
+/// value, of the cards the caller holds now.
+fn own_cards(
+    c: &Connection,
+    user: &str,
+    q: &Query,
+    before: &str,
+    time: &str,
+) -> Result<Value, AppError> {
+    if (q.face != 0 && !FACES.contains(&q.face))
+        || !(q.state.is_empty() || CARD_STATES.contains(&q.state.as_str()))
+    {
+        return Err(invalid("Invalid voucher query"));
+    }
+    let pricing = Pricing::load(c, time)?;
+    let sql = format!(
+        "SELECT json_object({CARD_FIELDS},'issuedAt',b.created_at,'hasCode',json(CASE WHEN v.holder=?1 AND v.state='held' AND v.code_cipher IS NOT NULL THEN 'true' ELSE 'false' END),
+            'revealedAt',v.code_revealed_at,'redeemedAt',v.redeemed_at,
+            'redeemedByOther',json(CASE WHEN v.state='redeemed' AND v.redeemed_from=?1 AND v.redeemed_by!=?1 THEN 'true' ELSE 'false' END),
+            'multiplierBps',l.multiplier_bps,'currency',l.currency,
+            'sourceOrderId',(SELECT o.id FROM market_voucher_order_items i JOIN market_voucher_orders o ON o.id=i.order_id
+                WHERE i.card_id=v.id AND o.buyer=?1 AND o.state='delivered' ORDER BY o.id DESC LIMIT 1))
+         FROM market_voucher_cards v JOIN market_voucher_batches b ON b.id=v.batch_id
+         LEFT JOIN market_voucher_listings l ON l.id=v.listing_id AND v.state IN('listed','locked')
+         WHERE v.id<?2 AND (?3=0 OR v.face_minor=?3)
+            AND (?5='' OR EXISTS(SELECT 1 FROM market_voucher_order_items i JOIN market_voucher_orders o ON o.id=i.order_id
+                WHERE i.order_id=?5 AND i.card_id=v.id AND o.buyer=?1))
+            AND CASE ?4
+            WHEN '' THEN CASE WHEN ?5='' THEN v.holder=?1 AND v.state IN('held','listed','locked')
+                ELSE v.holder=?1 OR v.redeemed_by=?1 OR v.redeemed_from=?1 END
+            WHEN 'redeemed' THEN v.state='redeemed' AND (v.redeemed_by=?1 OR v.redeemed_from=?1)
+            WHEN 'exported' THEN v.state='exported' AND EXISTS(SELECT 1 FROM market_voucher_exports x WHERE x.id=v.export_id AND x.holder=?1)
+            ELSE v.holder=?1 AND v.state=?4 END
+         ORDER BY v.id DESC LIMIT 51"
+    );
+    let mut rows = json_rows(c, &sql, params![user, before, q.face, q.state, q.search])?;
+    for row in &mut rows {
+        let (Some(face), Some(bps), Some(currency)) = (
+            row["faceMinor"].as_i64(),
+            row["multiplierBps"].as_i64(),
+            row["currency"].as_str(),
+        ) else {
+            continue;
+        };
+        row["priceMinor"] = json!(pricing.unit(face, currency, bps));
+        row["effectiveBps"] = json!(pricing.effective(bps));
+    }
+    let mut out = page(rows);
+    if before == "~" {
+        out["summary"] = json!(json_rows(
+            c,
+            "SELECT json_object('faceMinor',face_minor,'held',SUM(state='held' AND frozen=0),'listed',SUM(state='listed' AND frozen=0),
+                'locked',SUM(state='locked'),'frozen',SUM(frozen=1 AND state IN('held','listed')))
+             FROM market_voucher_cards WHERE holder=?1 AND state IN('held','listed','locked') GROUP BY face_minor ORDER BY face_minor",
+            params![user],
+        )?);
+    }
+    Ok(out)
+}
+
 /// What prices are made of now: the Owner's multiplier range and the verified
 /// USD/CNY rate (null while it is stale, when CNY listings are off sale).
 fn pricing_json(c: &Connection, time: &str) -> Result<Value, AppError> {
@@ -209,31 +281,19 @@ pub(super) fn get(
         "receipt" => saved_receipt(c, user, &q.id)?
             .map(|(_, receipt)| receipt)
             .ok_or_else(missing),
-        "cards" => {
-            let access = if admin {
-                "1=1"
-            } else {
-                "(v.holder=?1 OR v.redeemed_by=?1 OR (v.state='exported' AND EXISTS(SELECT 1 FROM market_voucher_exports x WHERE x.id=v.export_id AND x.holder=?1)))"
-            };
+        "cards" if admin => {
             let sql = format!(
-                "SELECT json_object({CARD_FIELDS}) FROM market_voucher_cards v WHERE {access} AND v.id<?2 AND (?3='' OR v.id=?3 OR v.batch_id=?3 OR EXISTS(SELECT 1 FROM market_voucher_export_items x WHERE x.export_id=?3 AND x.card_id=v.id) OR EXISTS(SELECT 1 FROM market_voucher_order_items i WHERE i.order_id=?3 AND i.card_id=v.id)) ORDER BY v.id DESC LIMIT 51"
+                "SELECT json_object({CARD_FIELDS}) FROM market_voucher_cards v WHERE v.id<?2 AND (?3='' OR v.id=?3 OR v.batch_id=?3 OR EXISTS(SELECT 1 FROM market_voucher_export_items x WHERE x.export_id=?3 AND x.card_id=v.id) OR EXISTS(SELECT 1 FROM market_voucher_order_items i WHERE i.order_id=?3 AND i.card_id=v.id)) ORDER BY v.id DESC LIMIT 51"
             );
             Ok(page(json_rows(c, &sql, params![user, before, q.search])?))
         }
+        "cards" => own_cards(c, user, q, before, time),
         "exports" => Ok(page(json_rows(
             c,
             "SELECT json_object('id',id,'state',state,'quantity',quantity,'totalMinor',total_minor,'expiresAt',expires_at,'createdAt',created_at,'activatedAt',activated_at,
                 'faces',(SELECT json_group_array(json_object('faceMinor',f.face_minor,'quantity',f.n)) FROM (SELECT v.face_minor,COUNT(*) AS n FROM market_voucher_export_items i JOIN market_voucher_cards v ON v.id=i.card_id WHERE i.export_id=x.id GROUP BY v.face_minor ORDER BY v.face_minor) f)) FROM market_voucher_exports x WHERE holder=?1 AND id<?2 ORDER BY id DESC LIMIT 51",
             params![user, before],
         )?)),
-        // Per face: what the caller holds, in each state, for the seller ledger.
-        "inventory" => Ok(json!({"items": json_rows(
-            c,
-            "SELECT json_object('faceMinor',face_minor,'held',SUM(state='held' AND frozen=0),'listed',SUM(state='listed' AND frozen=0),
-                'locked',SUM(state='locked'),'draft',SUM(state='draft'),'frozen',SUM(frozen=1 AND state IN('held','listed')))
-             FROM market_voucher_cards WHERE holder=?1 GROUP BY face_minor ORDER BY face_minor",
-            params![user],
-        )?})),
         "paymentProfile" => Ok(json!({"payment": json_rows(
             c,
             "SELECT json_object('currency',currency,'method',method,'instructions',instructions,'qr',qr,'version',version,'updatedAt',updated_at) FROM market_voucher_seller_payment WHERE seller=?1",

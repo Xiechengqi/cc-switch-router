@@ -65,3 +65,47 @@
   --size-upgrade-log-wide: 17.5rem;
   --size-upgrade-progress: 0.25rem;
 }
+
+/* Voucher market · component: balance card · existing Router light system.
+ * Five face tiers, each a step more precious: paper, slate, copper, silver,
+ * light gold. Light fills only; the pattern gets denser as the face grows. */
+:root {
+  --voucher-paper-from: #ffffff;
+  --voucher-paper-to: #f8f6f1;
+  --voucher-paper-edge: rgb(var(--router-border));
+  --voucher-paper-ink: rgb(var(--router-foreground));
+  --voucher-paper-muted: rgb(100 116 139);
+  --voucher-paper-pattern: rgb(15 23 42 / 0.06);
+  --voucher-slate-from: #f8fafc;
+  --voucher-slate-to: #e2e8f0;
+  --voucher-slate-edge: rgb(var(--router-input));
+  --voucher-slate-ink: rgb(var(--router-foreground));
+  --voucher-slate-muted: rgb(71 85 105);
+  --voucher-slate-pattern: rgb(15 23 42 / 0.07);
+  --voucher-copper-from: #fdf5ef;
+  --voucher-copper-to: #f0d3bf;
+  --voucher-copper-edge: #d6a081;
+  --voucher-copper-ink: #5f2a10;
+  --voucher-copper-muted: #85462a;
+  --voucher-copper-pattern: rgb(133 70 42 / 0.12);
+  --voucher-silver-from: #ffffff;
+  --voucher-silver-to: #d3dce6;
+  --voucher-silver-edge: #a9b7c8;
+  --voucher-silver-ink: rgb(30 41 59);
+  --voucher-silver-muted: rgb(71 85 105);
+  --voucher-silver-pattern: rgb(30 41 59 / 0.09);
+  --voucher-gold-from: #fffbeb;
+  --voucher-gold-to: #f5d98f;
+  --voucher-gold-edge-from: #c48f22;
+  --voucher-gold-edge-mid: #f6dc8e;
+  --voucher-gold-edge-to: #a86f15;
+  --voucher-gold-ink: #523306;
+  --voucher-gold-muted: #765016;
+  --voucher-gold-pattern: rgb(146 98 20 / 0.14);
+  --voucher-sheen: rgb(255 255 255 / 0.6);
+  --voucher-selected: rgb(var(--router-foreground));
+  --radius-voucher-card: 0.875rem;
+  --dur-voucher-flip: 600ms;
+  --dur-voucher-sheen: 900ms;
+  --ease-voucher: cubic-bezier(0.16, 1, 0.3, 1);
+}

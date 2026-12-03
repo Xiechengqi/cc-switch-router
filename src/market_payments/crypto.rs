@@ -185,6 +185,26 @@ impl PaymentCipher {
     }
 }
 
+impl PaymentCipher {
+    /// Keyed lookup tags for `value` under `domain`, newest key first. Each
+    /// key version yields its own tag, so a stored tag stays findable after a
+    /// new version is added.
+    pub(super) fn lookup_tags(&self, domain: &str, value: &str) -> Vec<String> {
+        use hmac::{Hmac, Mac};
+        self.keys
+            .iter()
+            .rev()
+            .filter_map(|(_, key)| {
+                let mut mac = <Hmac<sha2::Sha256> as Mac>::new_from_slice(key.as_ref()).ok()?;
+                mac.update(domain.as_bytes());
+                mac.update(&[0]);
+                mac.update(value.as_bytes());
+                Some(hex::encode(mac.finalize().into_bytes()))
+            })
+            .collect()
+    }
+}
+
 fn parse_key(value: &str) -> Result<Zeroizing<[u8; 32]>> {
     let raw = value.trim();
     let mut decoded = Zeroizing::new(

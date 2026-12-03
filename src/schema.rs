@@ -516,6 +516,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
         include_str!("../schema/0148_voucher_seller_payment.sql"),
     ),
     (149, include_str!("../schema/0149_voucher_rate_pricing.sql")),
+    (150, include_str!("../schema/0150_voucher_card_codes.sql")),
 ];
 
 pub fn apply(conn: &Connection) -> Result<(), AppError> {

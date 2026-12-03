@@ -29,6 +29,7 @@ import {
   useVText,
   type Actions,
 } from "./voucher-controls";
+import { CardBadge, VoucherCardArt } from "./voucher-card";
 
 export const VOUCHER_CARD_GRID =
   "grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4";
@@ -297,29 +298,38 @@ export function VoucherShop({
           {items.map((listing) => (
             <li
               key={listing.id}
-              className="flex min-w-0 flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm transition-shadow duration-200 hover:border-slate-300 hover:shadow-md"
+              className="flex min-w-0 flex-col gap-3 rounded-xl border border-slate-200 bg-white p-3 shadow-sm transition-shadow duration-200 hover:border-slate-300 hover:shadow-md"
             >
-              <div className="flex min-w-0 items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="text-xs text-slate-500">
-                    {t("Balance per card", "每张到账余额")}
-                  </p>
-                  <p className="text-2xl font-semibold tabular-nums tracking-tight text-slate-900">
-                    {faceLabel(listing.faceMinor)}
-                  </p>
-                </div>
-                <span className="flex shrink-0 items-center gap-1">
-                  {listing.mine ? (
-                    <span className="rounded-md bg-sky-100 px-2 py-0.5 text-xs font-semibold text-sky-800">
-                      {t("Mine", "我的")}
+              <VoucherCardArt
+                faceMinor={listing.faceMinor}
+                count={listing.stock}
+                corner={
+                  <>
+                    {listing.mine ? (
+                      <CardBadge className="text-sky-800">
+                        {t("Mine", "我的")}
+                      </CardBadge>
+                    ) : null}
+                    <CardBadge>
+                      {multiplierText(listing.effectiveBps)}
+                    </CardBadge>
+                  </>
+                }
+                footer={
+                  <>
+                    <span className="voucher-muted">
+                      {t("Balance per card", "每张到账余额")}
                     </span>
-                  ) : null}
-                  <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs tabular-nums text-slate-600">
-                    {t("Stock", "库存")} {listing.stock}
-                  </span>
-                </span>
-              </div>
-              <dl className="grid gap-1 text-sm">
+                    <CardBadge>
+                      × {listing.stock}
+                      <span className="sr-only">
+                        {t(" in stock", " 张在售")}
+                      </span>
+                    </CardBadge>
+                  </>
+                }
+              />
+              <dl className="grid gap-1 px-1 text-sm">
                 <div className="flex min-w-0 items-baseline justify-between gap-2">
                   <dt className="text-slate-500">{t("Price", "售价")}</dt>
                   <dd className="font-semibold tabular-nums text-slate-900">
@@ -334,10 +344,6 @@ export function VoucherShop({
                   </dt>
                   <dd className="tabular-nums text-slate-600">
                     {unitPrice(listing)}
-                    <span className="text-slate-400">
-                      {" · "}
-                      {multiplierText(listing.effectiveBps)}
-                    </span>
                   </dd>
                 </div>
                 <div className="flex min-w-0 items-baseline justify-between gap-2 text-xs">

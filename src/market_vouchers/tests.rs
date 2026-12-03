@@ -54,8 +54,18 @@ fn view(
     let query = serde_json::from_value(json!({"view":name,"id":id})).unwrap();
     read::get(c, a, &query, false, &Default::default(), time)
 }
+/// The caller's cards one by one; `state` "" is what they hold now.
+fn own_cards(c: &Connection, a: &AuthSession, state: &str, face: i64) -> Value {
+    let query = serde_json::from_value(json!({"view":"cards","state":state,"face":face})).unwrap();
+    read::get(c, a, &query, false, &Default::default(), AT).unwrap()
+}
+/// One key ring for the whole test binary, so tags and seals agree.
+fn vault() -> &'static Vault {
+    static VAULT: std::sync::LazyLock<Vault> = std::sync::LazyLock::new(Vault::for_test);
+    &VAULT
+}
 fn issue(c: &Connection, a: &AuthSession, face: i64) -> String {
-    let batch = transaction(c, |tx| cards::issue(tx, a, face, 1, AT)).unwrap();
+    let batch = transaction(c, |tx| cards::issue(tx, vault(), a, face, 1, AT)).unwrap();
     c.query_row(
         "SELECT id FROM market_voucher_cards WHERE batch_id=?1",
         params![batch["id"].as_str().unwrap()],
@@ -85,10 +95,41 @@ fn listing(c: &Connection, a: &AuthSession, card: &str) -> String {
     if payment_version(c, a) == 0 {
         orders::save_payment(c, a, 0, &payment("USD"), AT).unwrap();
     }
-    orders::publish(c, a, &[card.into()], 5_000, AT).unwrap()["id"]
+    orders::list_cards(c, vault(), a, &[card.into()], 5_000, AT).unwrap()["id"]
         .as_str()
         .unwrap()
         .into()
+}
+/// Shows the codes of unused cards, as one flip or an export does.
+fn reveal(
+    c: &Connection,
+    a: &AuthSession,
+    ids: &[String],
+    time: &str,
+) -> Result<Vec<String>, AppError> {
+    let shown = transaction(c, |tx| cards::reveal(tx, vault(), a, ids, time))?;
+    Ok(shown["codes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v["code"].as_str().unwrap().to_owned())
+        .collect())
+}
+fn redeem_code(c: &Connection, a: &AuthSession, code: &str, time: &str) -> Result<Value, AppError> {
+    transaction(c, |tx| {
+        cards::redeem_code(tx, vault(), a, code, "192.0.2.9", time)
+    })
+}
+fn redeem_own(c: &Connection, a: &AuthSession, card: &str, time: &str) -> Result<Value, AppError> {
+    transaction(c, |tx| cards::redeem_cards(tx, a, &[card.into()], time))
+}
+fn state(c: &Connection, card: &str) -> String {
+    c.query_row(
+        "SELECT state FROM market_voucher_cards WHERE id=?1",
+        params![card],
+        |r| r.get(0),
+    )
+    .unwrap()
 }
 /// The unit price a buyer sees on the listing now.
 fn unit(c: &Connection, listing: &str) -> i64 {
@@ -119,13 +160,13 @@ fn buy(c: &Connection, a: &AuthSession, listing: &str) -> String {
 fn exactly_one_dollar_and_all_fixed_faces_are_fully_funded() {
     for face in FACES {
         let (c, seller, _) = fixture(face);
-        assert!(cards::issue(&c, &seller, 200, 1, AT).is_err());
-        assert!(cards::issue(&c, &seller, face, 2, AT).is_err());
+        assert!(cards::issue(&c, vault(), &seller, 200, 1, AT).is_err());
+        assert!(cards::issue(&c, vault(), &seller, face, 2, AT).is_err());
         let card = issue(&c, &seller, face);
         assert_eq!(balance(&c, &seller), 0);
         assert!(!audit::card_broken(&c, &card).unwrap());
-        cards::redeem(&c, &seller, cards::Credential::Held(&card), AT).unwrap();
-        assert!(cards::redeem(&c, &seller, cards::Credential::Held(&card), AT).is_err());
+        redeem_own(&c, &seller, &card, AT).unwrap();
+        assert!(redeem_own(&c, &seller, &card, AT).is_err());
         assert_eq!(balance(&c, &seller), units_from_minor(face).unwrap());
         assert_eq!(audit::audit_tx(&c, AT).unwrap(), 0);
     }
@@ -158,7 +199,7 @@ fn issuance_leaves_reserved_and_due_service_funds_in_the_wallet() {
         mintable(&c, &seller.user_id, AT).unwrap(),
         units_from_minor(100).unwrap()
     );
-    assert!(transaction(&c, |tx| cards::issue(tx, &seller, 100, 2, AT)).is_err());
+    assert!(transaction(&c, |tx| cards::issue(tx, vault(), &seller, 100, 2, AT)).is_err());
     issue(&c, &seller, 100);
     assert_eq!(mintable(&c, &seller.user_id, AT).unwrap(), 0);
     let wallet = wallet_snapshot_tx(&c, &seller.user_id).unwrap();
@@ -194,7 +235,8 @@ fn discounted_sale_reserves_across_midnight_and_credits_only_on_redemption() {
             .to_string()
             .contains("Reference account A")
     );
-    orders::reprice(&c, &seller, &item, 1, 15_000, AT).unwrap();
+    // A card reserved by an order neither moves price tiers nor shows a code.
+    assert!(orders::reprice_cards(&c, &seller, std::slice::from_ref(&card), 15_000, AT).is_err());
     let detail = view(&c, &buyer, "order", &oid, AT).unwrap();
     assert_eq!(detail["priceMinor"], 500);
     assert_eq!(detail["multiplierBps"], 5_000);
@@ -203,7 +245,7 @@ fn discounted_sale_reserves_across_midnight_and_credits_only_on_redemption() {
         outgoing_units_tx(&c, &seller.user_id, MIDNIGHT).unwrap(),
         units_from_minor(1000).unwrap()
     );
-    assert!(cards::prepare(&c, &seller, &[card.clone()], MIDNIGHT).is_err());
+    assert!(reveal(&c, &seller, std::slice::from_ref(&card), MIDNIGHT).is_err());
     orders::act(&c, &buyer, &oid, 1, orders::Operation::Paid, None, MIDNIGHT).unwrap();
     orders::expire_orders(&c, "2026-12-02T00:00:00Z").unwrap();
     assert_eq!(
@@ -233,39 +275,43 @@ fn discounted_sale_reserves_across_midnight_and_credits_only_on_redemption() {
     )
     .unwrap();
     assert_eq!(balance(&c, &buyer), 0);
-    assert!(cards::redeem(&c, &seller, cards::Credential::Held(&card), MIDNIGHT).is_err());
-    cards::redeem(
-        &c,
-        &buyer,
-        cards::Credential::Held(&card),
-        "2026-12-02T00:02:00Z",
-    )
-    .unwrap();
+    assert!(redeem_own(&c, &seller, &card, MIDNIGHT).is_err());
+    redeem_own(&c, &buyer, &card, "2026-12-02T00:02:00Z").unwrap();
     assert_eq!(balance(&c, &buyer), units_from_minor(1000).unwrap());
     assert_eq!(audit::audit_tx(&c, "2026-12-02T00:02:00Z").unwrap(), 0);
 }
 #[test]
-fn recovering_an_export_receipt_never_repeats_a_secret() {
+fn a_shown_code_redeems_for_anyone_and_a_replay_never_repeats_it() {
     let (c, seller, buyer) = fixture(100);
     let card = issue(&c, &seller, 100);
-    let command = Action::PrepareExport {
-        face_minor: 100,
-        quantity: 1,
+    let command = Action::RevealCodes {
+        card_ids: vec![card.clone()],
     };
-    let key = "saved-file-intent";
-    let prepare = || {
+    let key = "flip-card-intent";
+    let show = || {
         transaction(&c, |tx| {
             http::apply_once(tx, &seller, key, "user", &command, AT, |tx, t| {
-                cards::prepare(tx, &seller, std::slice::from_ref(&card), t)
+                cards::reveal(tx, vault(), &seller, std::slice::from_ref(&card), t)
             })
         })
     };
-    let draft = prepare().unwrap();
-    let eid = draft["id"].as_str().unwrap();
-    let code = draft["codes"][0]["code"].as_str().unwrap();
-    let token = draft["token"].as_str().unwrap();
-    let receipt = json!({"id":eid,"replayed":true});
-    assert_eq!(prepare().unwrap(), receipt);
+    let shown = show().unwrap();
+    let rid = shown["id"].as_str().unwrap();
+    let code = shown["codes"][0]["code"].as_str().unwrap().to_owned();
+    assert!(cards::is_code(&code));
+    assert_eq!(shown["codes"][0]["cardId"], json!(card));
+    assert_eq!(shown["codes"][0]["faceMinor"], json!(100));
+    // The database keeps no plaintext.
+    let stored: String = c
+        .query_row(
+            "SELECT code_lookup||code_cipher FROM market_voucher_cards WHERE id=?1",
+            params![card],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(!stored.contains(&code));
+    let receipt = json!({"id":rid,"replayed":true});
+    assert_eq!(show().unwrap(), receipt);
     assert_eq!(view(&c, &seller, "receipt", key, AT).unwrap(), receipt);
     assert!(view(&c, &buyer, "receipt", key, AT).is_err());
     assert!(
@@ -276,30 +322,46 @@ fn recovering_an_export_receipt_never_repeats_a_secret() {
             "user",
             &Action::Issue {
                 face_minor: 100,
-                quantity: 1
+                quantity: 1,
+                list_multiplier_bps: None,
             },
             AT,
             |_, _| panic!("must detect a changed intent")
         ))
         .is_err()
     );
-    assert!(cards::redeem(&c, &buyer, cards::Credential::Bearer(code), AT).is_err());
-    // With a payment setup, so only the exported card can refuse the listing.
-    orders::save_payment(&c, &seller, 0, &payment("USD"), AT).unwrap();
-    assert!(
-        transaction(&c, |tx| orders::publish(
-            tx,
-            &seller,
-            std::slice::from_ref(&card),
-            10_000,
-            AT
-        ))
-        .is_err()
+    // Viewing the code uses the holder's outflow budget once; flipping the
+    // card again shows the same code.
+    assert_eq!(
+        outgoing_units_tx(&c, &seller.user_id, AT).unwrap(),
+        units_from_minor(100).unwrap()
     );
-    assert!(cards::activate(&c, &seller, eid, "wrong token", AT).is_err());
-    cards::activate(&c, &seller, eid, token, AT).unwrap();
-    assert!(cards::cancel(&c, &seller, eid, AT).is_err());
-    assert!(cards::redeem(&c, &seller, cards::Credential::Held(&card), AT).is_err());
+    assert_eq!(
+        reveal(&c, &seller, std::slice::from_ref(&card), AT).unwrap(),
+        vec![code.clone()]
+    );
+    assert_eq!(
+        outgoing_units_tx(&c, &seller.user_id, AT).unwrap(),
+        units_from_minor(100).unwrap()
+    );
+    assert!(reveal(&c, &buyer, std::slice::from_ref(&card), AT).is_err());
+    // Codes are case-sensitive.
+    let swapped: String = code
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_lowercase() {
+                ch.to_ascii_uppercase()
+            } else {
+                ch.to_ascii_lowercase()
+            }
+        })
+        .collect();
+    if swapped != code {
+        assert!(matches!(
+            redeem_code(&c, &buyer, &swapped, AT),
+            Err(AppError::NotFound(_))
+        ));
+    }
     let redeem = || {
         transaction(&c, |tx| {
             http::apply_once(
@@ -307,9 +369,9 @@ fn recovering_an_export_receipt_never_repeats_a_secret() {
                 &buyer,
                 "redeem-intent",
                 "user",
-                &Action::RedeemCode { code: code.into() },
+                &Action::RedeemCode { code: code.clone() },
                 AT,
-                |conn, t| cards::redeem(conn, &buyer, cards::Credential::Bearer(code), t),
+                |conn, t| cards::redeem_code(conn, vault(), &buyer, &code, "192.0.2.9", t),
             )
         })
     };
@@ -320,73 +382,112 @@ fn recovering_an_export_receipt_never_repeats_a_secret() {
         view(&c, &buyer, "receipt", "redeem-intent", AT).unwrap(),
         credited
     );
-    assert!(cards::redeem(&c, &seller, cards::Credential::Bearer(code), AT).is_err());
+    assert_eq!(
+        redeem_code(&c, &seller, &code, AT).unwrap_err().code(),
+        Some("VOUCHER_ALREADY_REDEEMED")
+    );
     assert_eq!(balance(&c, &buyer), units_from_minor(100).unwrap());
+    // The value left the holder once, now as a redemption by another account.
     assert_eq!(
         outgoing_units_tx(&c, &seller.user_id, AT).unwrap(),
         units_from_minor(100).unwrap()
     );
+    // The holder is told, and still sees the card in their history.
+    let told: i64 = c
+        .query_row(
+            "SELECT COUNT(*) FROM market_notification_outbox WHERE recipient_user_id=?1 AND event_kind='voucher_card_redeemed' AND object_id=?2",
+            params![seller.user_id, card],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(told, 1);
+    let history = own_cards(&c, &seller, "redeemed", 0);
+    assert_eq!(history["items"][0]["redeemedByOther"], json!(true));
     assert_eq!(audit::audit_tx(&c, AT).unwrap(), 0);
 }
 #[test]
-fn exported_codes_match_their_denominations_in_a_mixed_batch() {
+fn listing_replaces_a_seen_code_and_hides_codes_until_delivery() {
     let (c, seller, buyer) = fixture(1100);
     let ten = issue(&c, &seller, 1000);
     let one = issue(&c, &seller, 100);
-    let draft = transaction(&c, |tx| {
-        cards::prepare(tx, &seller, &[ten.clone(), one.clone()], AT)
-    })
-    .unwrap();
-    let code_records = draft["codes"].as_array().unwrap();
-    assert_eq!(code_records.len(), 2);
-    let export = draft["id"].as_str().unwrap();
-    assert_eq!(draft["expiresAt"], after(AT, 15).unwrap());
-    transaction(&c, |tx| {
-        cards::activate(tx, &seller, export, draft["token"].as_str().unwrap(), AT)
-    })
-    .unwrap();
-    for ((card, face), record) in [(ten, 1000), (one, 100)].into_iter().zip(code_records) {
-        assert_eq!(record["faceMinor"], face);
-        let before = balance(&c, &buyer);
-        let result = transaction(&c, |tx| {
-            cards::redeem(
-                tx,
-                &buyer,
-                cards::Credential::Bearer(record["code"].as_str().unwrap()),
-                AT,
-            )
-        })
-        .unwrap();
-        assert_eq!(result["id"], card);
-        assert_eq!(
-            balance(&c, &buyer) - before,
-            units_from_minor(face).unwrap()
-        );
-    }
+    let codes = reveal(&c, &seller, &[ten.clone(), one.clone()], AT).unwrap();
+    assert_eq!(codes.len(), 2);
+    assert_eq!(
+        outgoing_units_tx(&c, &seller.user_id, AT).unwrap(),
+        units_from_minor(1100).unwrap()
+    );
+    let item = listing(&c, &seller, &ten);
+    // The code seen before listing stops working, nobody can view the new
+    // one, and the outflow it used is released.
+    assert!(matches!(
+        redeem_code(&c, &buyer, &codes[0], AT),
+        Err(AppError::NotFound(_))
+    ));
+    assert!(reveal(&c, &seller, std::slice::from_ref(&ten), AT).is_err());
+    assert_eq!(
+        outgoing_units_tx(&c, &seller.user_id, AT).unwrap(),
+        units_from_minor(100).unwrap()
+    );
+    // The unused card still redeems with its code.
+    let result = redeem_code(&c, &buyer, &codes[1], AT).unwrap();
+    assert_eq!(result["id"], json!(one));
+    // The buyer receives the listed card and may view its new code.
+    let oid = buy(&c, &buyer, &item);
+    orders::act(&c, &buyer, &oid, 1, orders::Operation::Paid, None, AT).unwrap();
+    orders::act(&c, &seller, &oid, 2, orders::Operation::Deliver, None, AT).unwrap();
+    assert_eq!(state(&c, &ten), "held");
+    let delivered = reveal(&c, &buyer, std::slice::from_ref(&ten), AT).unwrap();
+    assert_ne!(delivered[0], codes[0]);
+    assert!(reveal(&c, &seller, std::slice::from_ref(&ten), AT).is_err());
+    let mine = own_cards(&c, &buyer, "", 0);
+    assert_eq!(mine["items"][0]["sourceOrderId"], json!(oid));
+    assert_eq!(audit::audit_tx(&c, AT).unwrap(), 0);
 }
-
 #[test]
-fn expired_drafts_and_unpaid_orders_release_stock_without_reviving_old_claims() {
+fn wrong_codes_are_limited_per_account_and_address() {
     let (c, seller, buyer) = fixture(100);
     let card = issue(&c, &seller, 100);
-    let draft = cards::prepare(&c, &seller, std::slice::from_ref(&card), AT).unwrap();
+    let code = reveal(&c, &seller, std::slice::from_ref(&card), AT)
+        .unwrap()
+        .remove(0);
+    assert!(matches!(
+        redeem_code(&c, &buyer, "VC-0000", AT),
+        Err(AppError::NotFound(_))
+    ));
+    for _ in 0..cards::REDEEM_FAILURES_PER_HOUR {
+        cards::record_failure(&c, &buyer.user_id, "198.51.100.1", AT).unwrap();
+    }
+    assert!(matches!(
+        redeem_code(&c, &buyer, &code, AT),
+        Err(AppError::TooManyRequests(_))
+    ));
+    // An hour later the attempts no longer count, and a day later they go.
     let later = "2026-11-30T01:00:00Z";
-    cards::expire_exports(&c, later).unwrap();
-    assert!(
-        cards::activate(
-            &c,
-            &seller,
-            draft["id"].as_str().unwrap(),
-            draft["token"].as_str().unwrap(),
-            later
-        )
-        .is_err()
+    assert_eq!(
+        redeem_code(&c, &buyer, &code, later).unwrap()["id"],
+        json!(card)
     );
+    cards::prune_failures(&c, "2026-12-01T00:00:00Z").unwrap();
+    let left: i64 = c
+        .query_row(
+            "SELECT COUNT(*) FROM market_voucher_redeem_failures",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(left, 0);
+}
+#[test]
+fn unpaid_orders_release_stock_without_reviving_old_claims() {
+    let (c, seller, buyer) = fixture(100);
+    let card = issue(&c, &seller, 100);
+    let later = "2026-11-30T01:00:00Z";
     let item = listing(&c, &seller, &card);
     let oid = buy(&c, &buyer, &item);
     assert!(view(&c, &buyer, "order", &oid, later).unwrap()["instructions"].is_null());
-    orders::delist(&c, &seller, &item, 1, AT).unwrap();
+    assert!(orders::unlist_cards(&c, &seller, std::slice::from_ref(&card), AT).is_err());
     orders::expire_orders(&c, later).unwrap();
+    assert_eq!(state(&c, &card), "listed");
     orders::act(
         &c,
         &buyer,
@@ -408,7 +509,8 @@ fn expired_drafts_and_unpaid_orders_release_stock_without_reviving_old_claims() 
         later,
     )
     .unwrap();
-    cards::redeem(&c, &seller, cards::Credential::Held(&card), later).unwrap();
+    orders::unlist_cards(&c, &seller, std::slice::from_ref(&card), later).unwrap();
+    redeem_own(&c, &seller, &card, later).unwrap();
     assert_eq!(balance(&c, &buyer), 0);
     assert!(!audit::order_broken(&c, &oid).unwrap());
 }
@@ -591,61 +693,94 @@ fn public_listings_show_terms_but_never_payment_details() {
 }
 
 #[test]
-fn restock_and_withdraw_move_stock_but_keep_the_terms_buyers_reviewed() {
+fn price_tiers_group_cards_and_unlisting_leaves_reserved_cards() {
     let (c, seller, buyer) = fixture(1_500);
     let first = issue(&c, &seller, 100);
     let id = listing(&c, &seller, &first);
     let more: Vec<String> = (0..3).map(|_| issue(&c, &seller, 100)).collect();
     let other = issue(&c, &seller, 1000);
-    let restock = |ids: &[String], version: i64| {
-        transaction(&c, |tx| orders::restock(tx, &seller, &id, version, ids, AT))
+    let list = |ids: &[String], bps: i64| {
+        transaction(&c, |tx| {
+            orders::list_cards(tx, vault(), &seller, ids, bps, AT)
+        })
     };
-    assert!(
-        restock(std::slice::from_ref(&other), 1).is_err(),
-        "faces never mix"
-    );
-    assert!(restock(&more, 2).is_err(), "a stale version is refused");
-    restock(&more, 1).unwrap();
-    let mine = |c: &Connection| view(c, &seller, "myListings", "", AT).unwrap()["items"][0].clone();
+    // Cards of one face at one price share a listing; faces never mix.
+    assert_eq!(list(&more, 5_000).unwrap()["id"], json!(id));
+    assert_ne!(listing(&c, &seller, &other), id);
+    assert!(list(&more, 5_000).is_err(), "listed cards are not unused");
+    let mine = |c: &Connection| -> Value {
+        view(c, &seller, "myListings", "", AT).unwrap()["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == json!(id))
+            .cloned()
+            .unwrap()
+    };
     assert_eq!(mine(&c)["stock"], json!(4));
     assert_eq!(mine(&c)["version"], json!(1));
     assert!(mine(&c)["hiddenReason"].is_null());
 
-    // A buyer holding version 1 still orders after the restock.
+    // A buyer holding version 1 still orders after more cards joined.
     buy(&c, &buyer, &id);
-    let withdraw = |who: &AuthSession, quantity: i64| {
-        transaction(&c, |tx| orders::withdraw(tx, who, &id, 1, quantity, AT))
+    let locked: String = c
+        .query_row(
+            "SELECT id FROM market_voucher_cards WHERE listing_id=?1 AND state='locked'",
+            params![id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let listed: Vec<String> = c
+        .prepare("SELECT id FROM market_voucher_cards WHERE listing_id=?1 AND state='listed' ORDER BY id")
+        .unwrap()
+        .query_map(params![id], |r| r.get(0))
+        .unwrap()
+        .collect::<crate::db::Result<_>>()
+        .unwrap();
+    let unlist = |who: &AuthSession, ids: &[String]| {
+        transaction(&c, |tx| orders::unlist_cards(tx, who, ids, AT))
     };
-    assert!(withdraw(&buyer, 1).is_err(), "only the seller withdraws");
+    assert!(unlist(&buyer, &listed).is_err(), "only the seller unlists");
     assert!(
-        withdraw(&seller, 4).is_err(),
+        unlist(&seller, std::slice::from_ref(&locked)).is_err(),
         "reserved cards stay with the order"
     );
-    withdraw(&seller, 3).unwrap();
+    unlist(&seller, &listed).unwrap();
     assert_eq!(mine(&c)["stock"], json!(0));
     assert_eq!(mine(&c)["hiddenReason"], json!("empty"));
     let count = |state: &str| -> i64 {
         c.query_row(
-            "SELECT COUNT(*) FROM market_voucher_cards WHERE holder=?1 AND state=?2",
+            "SELECT COUNT(*) FROM market_voucher_cards WHERE holder=?1 AND state=?2 AND face_minor=100",
             params![seller.user_id, state],
             |r| r.get(0),
         )
         .unwrap()
     };
-    assert_eq!((count("held"), count("locked")), (4, 1));
+    assert_eq!((count("held"), count("locked")), (3, 1));
 
-    // The listing kept its terms, so restocking it is one step.
-    let back: Vec<String> = c
-        .prepare("SELECT id FROM market_voucher_cards WHERE holder=?1 AND state='held' AND face_minor=100")
-        .unwrap()
-        .query_map(params![seller.user_id], |r| r.get(0))
-        .unwrap()
-        .collect::<crate::db::Result<_>>()
-        .unwrap();
-    restock(&back, 1).unwrap();
+    // The tier kept its terms, so listing again rejoins it.
+    assert_eq!(list(&listed, 5_000).unwrap()["id"], json!(id));
+    // Another price is another tier; moving there leaves the rest behind.
+    let moved = transaction(&c, |tx| {
+        orders::reprice_cards(tx, &seller, &listed[..2], 6_000, AT)
+    })
+    .unwrap();
+    assert_ne!(moved["id"], json!(id));
+    assert_eq!(mine(&c)["stock"], json!(1));
+    // Moving cards to the tier they are in changes nothing.
+    assert_eq!(
+        transaction(&c, |tx| orders::reprice_cards(
+            tx,
+            &seller,
+            &listed[..2],
+            6_000,
+            AT
+        ))
+        .unwrap()["id"],
+        moved["id"]
+    );
     c.execute("UPDATE market_wallet_policy SET transfers_paused=1", [])
         .unwrap();
-    assert_eq!(mine(&c)["stock"], json!(3));
     assert_eq!(mine(&c)["hiddenReason"], json!("closed"));
 }
 
@@ -654,7 +789,15 @@ fn one_payment_setup_feeds_every_listing_and_a_currency_switch_reprices() {
     let (c, seller, buyer) = fixture(1_200);
     let small = issue(&c, &seller, 100);
     assert!(
-        orders::publish(&c, &seller, std::slice::from_ref(&small), 10_000, AT).is_err(),
+        orders::list_cards(
+            &c,
+            vault(),
+            &seller,
+            std::slice::from_ref(&small),
+            10_000,
+            AT
+        )
+        .is_err(),
         "listing needs a payment setup"
     );
     assert!(orders::save_payment(&c, &seller, 1, &payment("USD"), AT).is_err());
@@ -667,10 +810,12 @@ fn one_payment_setup_feeds_every_listing_and_a_currency_switch_reprices() {
     let large = issue(&c, &seller, 1000);
     let large_listing = listing(&c, &seller, &large);
     let again = issue(&c, &seller, 100);
-    assert!(
-        orders::publish(&c, &seller, std::slice::from_ref(&again), 10_000, AT).is_err(),
-        "one listing per face value"
+    assert_eq!(
+        listing(&c, &seller, &again),
+        small_listing,
+        "one listing per face value and price"
     );
+    orders::unlist_cards(&c, &seller, std::slice::from_ref(&again), AT).unwrap();
     let order = buy(&c, &buyer, &small_listing);
 
     // Same currency: the new account reaches every listing as a new version.
@@ -768,43 +913,65 @@ fn one_payment_setup_feeds_every_listing_and_a_currency_switch_reprices() {
         Err(AppError::Conflict(message)) if message.contains("exchange rate")
     ));
     // Outside the Owner's range is refused; inside it is accepted.
-    assert!(orders::reprice(&c, &seller, &large_listing, version, 16_000, AT).is_err());
-    assert!(orders::reprice(&c, &seller, &large_listing, version, 12_345, AT).is_err());
-    orders::reprice(&c, &seller, &large_listing, version, 12_000, AT).unwrap();
+    let large_card = std::slice::from_ref(&large);
+    assert!(orders::reprice_cards(&c, &seller, large_card, 16_000, AT).is_err());
+    assert!(orders::reprice_cards(&c, &seller, large_card, 12_345, AT).is_err());
+    let tier = orders::reprice_cards(&c, &seller, large_card, 12_000, AT).unwrap();
+    let tier = tier["id"].as_str().unwrap();
     assert_eq!(
-        view(&c, &seller, "listing", &large_listing, AT).unwrap()["multiplierBps"],
+        view(&c, &seller, "listing", tier, AT).unwrap()["multiplierBps"],
         json!(12_000)
     );
+    // The emptied tier closed.
+    let active: bool = c
+        .query_row(
+            "SELECT active FROM market_voucher_listings WHERE id=?1",
+            params![large_listing],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(!active);
 }
 
 #[test]
-fn commands_pick_unused_cards_by_face_and_redeem_them_together() {
+fn selected_cards_redeem_together_and_show_one_by_one() {
     let (c, seller, _) = fixture(1_300);
     let cards: Vec<String> = (0..3).map(|_| issue(&c, &seller, 100)).collect();
-    issue(&c, &seller, 1000);
+    let ten = issue(&c, &seller, 1000);
     c.execute(
         "UPDATE market_voucher_cards SET frozen=1 WHERE id=?1",
         params![cards[0]],
     )
     .unwrap();
-    assert!(
-        pick_held(&c, &seller.user_id, 100, 3).is_err(),
-        "frozen cards are skipped"
-    );
-    assert!(pick_held(&c, &seller.user_id, 200, 1).is_err());
-    let picked = pick_held(&c, &seller.user_id, 100, 2).unwrap();
-    assert_eq!(picked, cards[1..].to_vec());
+    let redeem = |ids: &[String]| transaction(&c, |tx| cards::redeem_cards(tx, &seller, ids, AT));
+    assert!(redeem(&cards).is_err(), "frozen cards are refused");
+    assert!(redeem(&[cards[1].clone(), cards[1].clone()]).is_err());
+    assert!(reveal(&c, &seller, std::slice::from_ref(&cards[0]), AT).is_err());
     let before = balance(&c, &seller);
-    let redeemed = transaction(&c, |tx| cards::redeem_held(tx, &seller, &picked, AT)).unwrap();
+    let redeemed = redeem(&cards[1..]).unwrap();
     assert_eq!(redeemed["creditedMinor"], json!(200));
     assert_eq!(
         balance(&c, &seller) - before,
         units_from_minor(200).unwrap()
     );
-    let inventory = view(&c, &seller, "inventory", "", AT).unwrap();
-    assert_eq!(inventory["items"][0]["held"], json!(0));
-    assert_eq!(inventory["items"][0]["frozen"], json!(1));
-    assert_eq!(inventory["items"][1]["held"], json!(1));
+    let held = own_cards(&c, &seller, "", 0);
+    assert_eq!(held["items"].as_array().unwrap().len(), 2);
+    assert_eq!(held["summary"][0]["faceMinor"], json!(100));
+    assert_eq!(held["summary"][0]["held"], json!(0));
+    assert_eq!(held["summary"][0]["frozen"], json!(1));
+    assert_eq!(held["summary"][1]["held"], json!(1));
+    let tens = own_cards(&c, &seller, "held", 1000);
+    assert_eq!(tens["items"][0]["id"], json!(ten));
+    assert_eq!(tens["items"][0]["hasCode"], json!(true));
+    assert!(tens["items"][0]["issuedAt"].is_string());
+    assert!(!tens.to_string().contains("code_cipher"));
+    assert_eq!(
+        own_cards(&c, &seller, "redeemed", 0)["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
     assert_eq!(audit::audit_tx(&c, AT).unwrap(), 0);
 
     // A replayed batch still reports what it credited.
@@ -815,15 +982,11 @@ fn commands_pick_unused_cards_by_face_and_redeem_them_together() {
                 &seller,
                 "redeem-batch",
                 "user",
-                &Action::RedeemHeld {
-                    face_minor: 1000,
-                    quantity: 1,
+                &Action::RedeemCards {
+                    card_ids: vec![ten.clone()],
                 },
                 AT,
-                |tx, time| {
-                    let ids = pick_held(tx, &seller.user_id, 1000, 1)?;
-                    cards::redeem_held(tx, &seller, &ids, time)
-                },
+                |tx, time| cards::redeem_cards(tx, &seller, std::slice::from_ref(&ten), time),
             )
         })
     };

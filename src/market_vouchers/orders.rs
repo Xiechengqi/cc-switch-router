@@ -125,157 +125,198 @@ pub(super) fn save_payment(
     record(c, "payment", user, "save", Some(a), "0", time)?;
     Ok(json!({"id": user, "delisted": 0}))
 }
-pub(super) fn publish(
+/// Counts cards per listing, in first-seen order.
+fn tally(counts: &mut Vec<(String, usize)>, listing: String) {
+    match counts.iter_mut().find(|(l, _)| *l == listing) {
+        Some((_, n)) => *n += 1,
+        None => counts.push((listing, 1)),
+    }
+}
+/// The caller's unfrozen cards in `state`, as (id, face, listing).
+fn own_cards(
     c: &Connection,
+    a: &AuthSession,
+    ids: &[String],
+    state: &str,
+) -> Result<Vec<(String, i64, Option<String>)>, AppError> {
+    selection(ids)?;
+    ids.iter()
+        .map(|card| {
+            c.query_row(
+                "SELECT id,face_minor,listing_id FROM market_voucher_cards WHERE id=?1 AND holder=?2 AND state=?3 AND frozen=0",
+                params![card, a.user_id, state],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()
+            .storage()?
+            .ok_or_else(|| conflict("Inventory or terms changed; refresh and review"))
+        })
+        .collect()
+}
+/// The seller's active listing for one face at one multiplier (a price
+/// tier), opened from the payment setup when there is none.
+fn tier(
+    c: &Connection,
+    a: &AuthSession,
+    pricing: &Pricing,
+    payment: &Payment,
+    face: i64,
+    bps: i64,
+    time: &str,
+) -> Result<String, AppError> {
+    let existing = c
+        .query_row(
+            "SELECT id FROM market_voucher_listings WHERE seller=?1 AND face_minor=?2 AND multiplier_bps=?3 AND active=1",
+            params![a.user_id, face, bps],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()
+        .storage()?;
+    if let Some(listing) = existing {
+        return Ok(listing);
+    }
+    let listing = id();
+    let stored = pricing.stored(face, &payment.currency, bps);
+    c.execute("INSERT INTO market_voucher_listings(id,seller,face_minor,currency,price_minor,multiplier_bps,method,instructions,qr,active,version,created_at)
+        VALUES(?1,?2,?3,?4,?5,?10,?6,?7,?8,1,1,?9)",params![listing,a.user_id,face,payment.currency,stored,payment.method,payment.instructions,payment.qr,time,bps]).storage()?;
+    record(c, "listing", &listing, "publish", Some(a), "", time)?;
+    Ok(listing)
+}
+/// Closes a listing with nothing left on sale or reserved; its terms are
+/// kept as a record and a later listing at that price opens a new one.
+pub(super) fn close_if_empty(
+    c: &Connection,
+    a: &AuthSession,
+    listing: &str,
+    time: &str,
+) -> Result<(), AppError> {
+    let closed = c.execute("UPDATE market_voucher_listings SET active=0,version=version+1 WHERE id=?1 AND active=1
+        AND NOT EXISTS(SELECT 1 FROM market_voucher_cards WHERE listing_id=?1 AND state IN('listed','locked'))",params![listing]).storage()?;
+    if closed > 0 {
+        record(c, "listing", listing, "delist", Some(a), "empty", time)?;
+    }
+    Ok(())
+}
+/// Lists unused cards, of any faces, at the face value (at the live rate in
+/// CNY) times `multiplier_bps`, paid through the seller's payment setup. Each
+/// card gets a new code: a code seen while it was unused stops working, and
+/// no one sees the new one until a buyer receives the card.
+pub(super) fn list_cards(
+    c: &Connection,
+    vault: &Vault,
     a: &AuthSession,
     ids: &[String],
     multiplier_bps: i64,
     time: &str,
 ) -> Result<Value, AppError> {
-    selection(ids)?;
     let pricing = Pricing::load(c, time)?;
     seller_multiplier(&pricing, multiplier_bps)?;
     seller_open(c, &a.user_id, time)?;
     let payment = seller_payment(c, &a.user_id)?
         .ok_or_else(|| conflict("Set up how buyers pay you before listing"))?;
-    let face: i64 = c
-        .query_row(
-            "SELECT face_minor FROM market_voucher_cards WHERE id=?1 AND holder=?2",
-            params![ids[0], a.user_id],
-            |r| r.get(0),
-        )
-        .optional()
-        .storage()?
-        .ok_or_else(missing)?;
-    let listed: bool = c
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM market_voucher_listings WHERE seller=?1 AND face_minor=?2 AND active=1)",
-            params![a.user_id, face],
-            |r| r.get(0),
-        )
-        .storage()?;
-    if listed {
-        return Err(conflict(
-            "This face value is already listed; add cards to that listing",
-        ));
+    let cards = own_cards(c, a, ids, "held")?;
+    let mut listings: Vec<(String, usize)> = Vec::new();
+    for (card, face, _) in &cards {
+        let listing = tier(c, a, &pricing, &payment, *face, multiplier_bps, time)?;
+        changed(c.execute("UPDATE market_voucher_cards SET state='listed',listing_id=?3,version=version+1 WHERE id=?1 AND holder=?2 AND state='held' AND frozen=0",params![card,a.user_id,listing]).storage()?,1)?;
+        cards::assign_code(c, vault, card)?;
+        tally(&mut listings, listing);
     }
-    let listing = id();
-    let stored = pricing.stored(face, &payment.currency, multiplier_bps);
-    c.execute("INSERT INTO market_voucher_listings(id,seller,face_minor,currency,price_minor,multiplier_bps,method,instructions,qr,active,version,created_at)
-        VALUES(?1,?2,?3,?4,?5,?10,?6,?7,?8,1,1,?9)",params![listing,a.user_id,face,payment.currency,stored,payment.method,payment.instructions,payment.qr,time,multiplier_bps]).storage()?;
-    for card in ids {
-        changed(c.execute("UPDATE market_voucher_cards SET state='listed',listing_id=?3,version=version+1 WHERE id=?1 AND holder=?2 AND state='held' AND face_minor=?4 AND frozen=0",params![card,a.user_id,listing,face]).storage()?,1)?;
+    for (listing, added) in &listings {
+        record(
+            c,
+            "listing",
+            listing,
+            "restock",
+            Some(a),
+            &added.to_string(),
+            time,
+        )?;
     }
-    record(c, "listing", &listing, "publish", Some(a), "", time)?;
-    Ok(json!({"id":listing}))
+    let listings: Vec<_> = listings.into_iter().map(|(l, _)| l).collect();
+    Ok(json!({"id": listings[0], "listings": listings}))
 }
-/// A new multiplier is new terms: the version moves so buyers re-review.
-pub(super) fn reprice(
+/// Moves listed cards to another price. Cards reserved by an order keep the
+/// price the buyer saw. Listings left empty close.
+pub(super) fn reprice_cards(
     c: &Connection,
     a: &AuthSession,
-    listing: &str,
-    version: i64,
+    ids: &[String],
     multiplier_bps: i64,
     time: &str,
 ) -> Result<Value, AppError> {
     let pricing = Pricing::load(c, time)?;
     seller_multiplier(&pricing, multiplier_bps)?;
     seller_open(c, &a.user_id, time)?;
-    let (face, currency): (i64, String) = c
-        .query_row(
-            "SELECT face_minor,currency FROM market_voucher_listings WHERE id=?1 AND seller=?2 AND version=?3 AND active=1",
-            params![listing, a.user_id, version],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()
-        .storage()?
-        .ok_or_else(|| conflict("Inventory or terms changed; refresh and review"))?;
-    let stored = pricing.stored(face, &currency, multiplier_bps);
-    changed(c.execute("UPDATE market_voucher_listings SET multiplier_bps=?4,price_minor=?5,version=version+1 WHERE id=?1 AND seller=?2 AND version=?3 AND active=1",params![listing,a.user_id,version,multiplier_bps,stored]).storage()?,1)?;
-    record(c, "listing", listing, "edit", Some(a), "price", time)?;
-    Ok(json!({"id":listing}))
+    let payment = seller_payment(c, &a.user_id)?
+        .ok_or_else(|| conflict("Set up how buyers pay you before listing"))?;
+    let cards = own_cards(c, a, ids, "listed")?;
+    let mut sources = Vec::new();
+    let mut targets = Vec::new();
+    let mut last = None;
+    for (card, face, from) in &cards {
+        let from = from.clone().ok_or_else(missing)?;
+        let listing = tier(c, a, &pricing, &payment, *face, multiplier_bps, time)?;
+        if from != listing {
+            changed(c.execute("UPDATE market_voucher_cards SET listing_id=?3,version=version+1 WHERE id=?1 AND holder=?2 AND state='listed' AND frozen=0",params![card,a.user_id,listing]).storage()?,1)?;
+            tally(&mut sources, from);
+            tally(&mut targets, listing.clone());
+        }
+        last = Some(listing);
+    }
+    for (listing, moved) in &sources {
+        record(
+            c,
+            "listing",
+            listing,
+            "withdraw",
+            Some(a),
+            &moved.to_string(),
+            time,
+        )?;
+        close_if_empty(c, a, listing, time)?;
+    }
+    for (listing, moved) in &targets {
+        record(
+            c,
+            "listing",
+            listing,
+            "restock",
+            Some(a),
+            &moved.to_string(),
+            time,
+        )?;
+    }
+    // Cards already at this price make a no-op; the receipt names the tier.
+    Ok(json!({"id": last.ok_or_else(missing)?}))
 }
-/// Removes the listing; unreserved cards return to the seller's inventory.
-pub(super) fn delist(
+/// Returns listed cards to unused. Their code is unchanged: no one has seen
+/// it, and the holder can view it now. Listings left empty close.
+pub(super) fn unlist_cards(
     c: &Connection,
     a: &AuthSession,
-    listing: &str,
-    version: i64,
-    time: &str,
-) -> Result<Value, AppError> {
-    changed(c.execute("UPDATE market_voucher_listings SET active=0,version=version+1 WHERE id=?1 AND seller=?2 AND version=?3 AND active=1",params![listing,a.user_id,version]).storage()?,1)?;
-    c.execute("UPDATE market_voucher_cards SET state='held',listing_id=NULL,version=version+1 WHERE listing_id=?1 AND state='listed'",params![listing]).storage()?;
-    record(c, "listing", listing, "delist", Some(a), "", time)?;
-    Ok(json!({"id":listing}))
-}
-/// The seller's active listing at the version they reviewed, as its face.
-pub(super) fn own_listing(
-    c: &Connection,
-    a: &AuthSession,
-    listing: &str,
-    version: i64,
-) -> Result<i64, AppError> {
-    c.query_row(
-        "SELECT face_minor FROM market_voucher_listings WHERE id=?1 AND seller=?2 AND version=?3 AND active=1",
-        params![listing, a.user_id, version],
-        |r| r.get(0),
-    )
-    .optional()
-    .storage()?
-    .ok_or_else(|| conflict("Inventory or terms changed; refresh and review"))
-}
-/// Adds held cards of the same face to an active listing. Stock is not part
-/// of the terms, so the version stays and buyers reviewing it are unaffected.
-pub(super) fn restock(
-    c: &Connection,
-    a: &AuthSession,
-    listing: &str,
-    version: i64,
     ids: &[String],
     time: &str,
 ) -> Result<Value, AppError> {
-    selection(ids)?;
-    seller_open(c, &a.user_id, time)?;
-    let face = own_listing(c, a, listing, version)?;
-    for card in ids {
-        changed(c.execute("UPDATE market_voucher_cards SET state='listed',listing_id=?3,version=version+1 WHERE id=?1 AND holder=?2 AND state='held' AND face_minor=?4 AND frozen=0",params![card,a.user_id,listing,face]).storage()?,1)?;
+    let cards = own_cards(c, a, ids, "listed")?;
+    let mut sources = Vec::new();
+    for (card, _, from) in &cards {
+        changed(c.execute("UPDATE market_voucher_cards SET state='held',listing_id=NULL,version=version+1 WHERE id=?1 AND holder=?2 AND state='listed' AND frozen=0",params![card,a.user_id]).storage()?,1)?;
+        tally(&mut sources, from.clone().ok_or_else(missing)?);
     }
-    record(
-        c,
-        "listing",
-        listing,
-        "restock",
-        Some(a),
-        &ids.len().to_string(),
-        time,
-    )?;
-    Ok(json!({"id":listing}))
-}
-/// Returns unreserved cards to the seller's inventory. The listing stays
-/// active, keeping its terms for a later restock; delisting removes it.
-pub(super) fn withdraw(
-    c: &Connection,
-    a: &AuthSession,
-    listing: &str,
-    version: i64,
-    quantity: i64,
-    time: &str,
-) -> Result<Value, AppError> {
-    if !(1..=MAX_BATCH as i64).contains(&quantity) {
-        return Err(invalid("Select between 1 and 100 distinct cards"));
+    for (listing, removed) in &sources {
+        record(
+            c,
+            "listing",
+            listing,
+            "withdraw",
+            Some(a),
+            &removed.to_string(),
+            time,
+        )?;
+        close_if_empty(c, a, listing, time)?;
     }
-    own_listing(c, a, listing, version)?;
-    changed(c.execute("UPDATE market_voucher_cards SET state='held',listing_id=NULL,version=version+1 WHERE id IN(SELECT id FROM market_voucher_cards WHERE listing_id=?1 AND holder=?2 AND state='listed' AND frozen=0 ORDER BY id DESC LIMIT ?3)",params![listing,a.user_id,quantity]).storage()?,quantity as usize)?;
-    record(
-        c,
-        "listing",
-        listing,
-        "withdraw",
-        Some(a),
-        &quantity.to_string(),
-        time,
-    )?;
-    Ok(json!({"id":listing}))
+    Ok(json!({"id": sources[0].0}))
 }
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -304,10 +345,11 @@ pub(super) struct Order {
     version: i64,
     quantity: usize,
     deadline: String,
+    created_at: String,
     late: Option<String>,
 }
 fn order(c: &Connection, id: &str) -> Result<Order, AppError> {
-    c.query_row("SELECT id,buyer,seller,state,version,quantity,deadline,late_state FROM market_voucher_orders WHERE id=?1",params![id],|r|Ok(Order{id:r.get(0)?,buyer:r.get(1)?,seller:r.get(2)?,state:r.get(3)?,version:r.get(4)?,quantity:r.get::<_,i64>(5)? as usize,deadline:r.get(6)?,late:r.get(7)?})).optional().storage()?.ok_or_else(missing)
+    c.query_row("SELECT id,buyer,seller,state,version,quantity,deadline,late_state,created_at FROM market_voucher_orders WHERE id=?1",params![id],|r|Ok(Order{id:r.get(0)?,buyer:r.get(1)?,seller:r.get(2)?,state:r.get(3)?,version:r.get(4)?,quantity:r.get::<_,i64>(5)? as usize,deadline:r.get(6)?,late:r.get(7)?,created_at:r.get(8)?})).optional().storage()?.ok_or_else(missing)
 }
 fn notice(c: &Connection, o: &Order, event: &str, time: &str) -> Result<(), AppError> {
     for (user, role) in [(&o.buyer, "buyer"), (&o.seller, "seller")] {
@@ -482,7 +524,12 @@ pub(super) fn act(
         }
         Operation::Cancel if buyer && o.state == "awaiting_payment" => {
             finish(c, &o, "cancelled", time)?;
-            strike(c, &o, trust::UNPAID_STRIKE, None, "", time)?;
+            // Backing out right after locking is a change of mind, not an unpaid order.
+            if parse_time(time)?
+                > parse_time(&o.created_at)? + Duration::minutes(trust::FREE_CANCEL_MINUTES)
+            {
+                strike(c, &o, trust::UNPAID_STRIKE, None, "", time)?;
+            }
             "cancelled"
         }
         Operation::Deliver if !buyer && matches!(o.state.as_str(), "paid" | "disputed") => {

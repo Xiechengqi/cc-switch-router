@@ -83,13 +83,7 @@ const errorZh: Record<string, string> = {
   "Order changed; review the current state": "订单已更新，请重新核对状态。",
   "Order changed; review the evidence":
     "订单已有新记录，请刷新后重新核对证据。",
-  "Draft expired or its activation token is unavailable":
-    "草稿已到期或启用凭据失效，请核对导出批次。",
   "Set up how buyers pay you before listing": "请先完成收款设置，再挂售。",
-  "This face value is already listed; add cards to that listing":
-    "该面额已在挂售，请向现有挂售补货。",
-  "Not enough unused cards of this face value; refresh and review":
-    "该面额的未使用卡密不足，请刷新后核对。",
   "Choose USD or CNY": "请选择美元或人民币。",
   "Choose a price multiplier in hundredths": "倍率最多两位小数。",
   "Choose a price multiplier within the allowed range":
@@ -100,7 +94,38 @@ const errorZh: Record<string, string> = {
     "售价已随汇率变动，请核对新售价。",
   "The lowest multiplier must not exceed the highest":
     "最低倍率不能高于最高倍率。",
+  "Select between 1 and 100 distinct cards": "请选择 1 到 100 张卡片。",
+  "Only unused cards show their code":
+    "只有未使用的卡片可以查看卡密，请刷新后核对。",
+  "Viewing these codes would exceed today's wallet outflow limit":
+    "查看这些卡密将超过钱包当日转出额度。",
+  "This voucher was already redeemed": "该卡密已被兑换。",
+  "This voucher is frozen for review": "该卡密已冻结，等待审核。",
+  "Too many incorrect voucher codes; try again in an hour":
+    "卡密输错次数过多，请一小时后再试。",
+  "Selling is suspended": "你的出售资格已暂停。",
 };
+/** Coded refusals that carry figures worth showing. */
+function codedErrorText(
+  e: ApiError,
+  t: (en: string, zh: string) => string,
+): string | undefined {
+  if (e.code === "VOUCHER_REVEAL_LIMIT") {
+    const left = e.details?.remainingMinor;
+    return typeof left === "number"
+      ? t(
+          `Viewing these codes would exceed today's wallet outflow limit; ${money(left)} is left today. Choose fewer cards.`,
+          `查看这些卡密将超过钱包当日转出额度（今日还剩 ${money(left)}），请少选几张。`,
+        )
+      : undefined;
+  }
+  if (e.code === "VOUCHER_CODE_UNAVAILABLE")
+    return t(
+      "A selected card is no longer unused, so its code cannot be shown. Refresh and review.",
+      "所选卡片中有一张已不是未使用状态，无法显示卡密，请刷新后核对。",
+    );
+  return undefined;
+}
 const orderDone: Record<string, [string, string]> = {
   paid: ["Payment declared", "已声明付款"],
   cancel: ["Order cancelled", "订单已取消"],
@@ -122,40 +147,34 @@ function successText(
     );
   switch (command.action) {
     case "issue":
-      return t(
-        `Issued ${faceLabel(command.faceMinor)} × ${command.quantity}`,
-        `已制卡 ${faceLabel(command.faceMinor)} × ${command.quantity} 张`,
-      );
-    case "prepareExport":
+      return command.listMultiplierBps
+        ? t(
+            `Issued and listed ${faceLabel(command.faceMinor)} × ${command.quantity}`,
+            `已制卡并挂售 ${faceLabel(command.faceMinor)} × ${command.quantity} 张`,
+          )
+        : t(
+            `Issued ${faceLabel(command.faceMinor)} × ${command.quantity}`,
+            `已制卡 ${faceLabel(command.faceMinor)} × ${command.quantity} 张`,
+          );
+    case "revealCodes":
     case "buy":
       return "";
-    case "activateExport":
-      return t("Codes activated", "卡密已启用");
-    case "cancelExport":
-      return t("Export draft voided", "已作废导出草稿");
     case "savePayment":
       return t("Payment setup saved", "收款设置已保存");
-    case "publish":
+    case "listCards":
       return t(
-        `Listed ${faceLabel(command.faceMinor)} × ${command.quantity}`,
-        `已挂售 ${faceLabel(command.faceMinor)} × ${command.quantity} 张`,
+        `Listed ${command.cardIds.length} card(s) at ${multiplierText(command.multiplierBps)}`,
+        `已按 ${multiplierText(command.multiplierBps)} 挂售 ${command.cardIds.length} 张`,
       );
-    case "reprice":
+    case "repriceCards":
       return t(
-        `Multiplier set to ${multiplierText(command.multiplierBps)}`,
-        `倍率已改为 ${multiplierText(command.multiplierBps)}`,
+        `Moved ${command.cardIds.length} card(s) to ${multiplierText(command.multiplierBps)}`,
+        `已将 ${command.cardIds.length} 张改为 ${multiplierText(command.multiplierBps)}`,
       );
-    case "delist":
-      return t("Delisted", "已下架");
-    case "restock":
+    case "unlistCards":
       return t(
-        `Listed ${command.quantity} more`,
-        `已追加挂售 ${command.quantity} 张`,
-      );
-    case "withdraw":
-      return t(
-        `Took ${command.quantity} back to unused`,
-        `已撤回 ${command.quantity} 张到未使用`,
+        `Took ${command.cardIds.length} card(s) back to unused`,
+        `已撤回 ${command.cardIds.length} 张到未使用`,
       );
     case "order":
       return t(...orderDone[command.operation]);
@@ -173,10 +192,33 @@ const buyingErrors: Record<string, [string, string]> = {
     "该卖家可为新买家预留的额度已满。",
   ],
   VOUCHER_BUYER_RESTRICTED: [
-    "New purchases are restricted after unpaid orders or a verified false payment.",
-    "因未付款订单或已核实的虚假付款记录，当前账户暂时无法下新单。",
+    "New purchases are restricted after a verified false payment.",
+    "因已核实的虚假付款记录，当前账户暂时无法下新单。",
   ],
 };
+/** Why the account cannot buy: too many unpaid orders pause buying until a
+ * stated time; a verified false payment until it is corrected. */
+function buyingErrorText(
+  e: ApiError,
+  t: (en: string, zh: string) => string,
+): string | undefined {
+  const until = e.details?.until;
+  const limit = e.details?.limit;
+  if (
+    e.code === "VOUCHER_BUYER_RESTRICTED" &&
+    e.details?.reason === "unpaid" &&
+    typeof until === "string" &&
+    typeof limit === "number"
+  ) {
+    const at = new Date(until).toLocaleString();
+    return t(
+      `${limit} orders were cancelled or left unpaid within 24 hours. You can buy again after ${at}.`,
+      `24 小时内已有 ${limit} 笔订单取消或超时未付款，${at} 后可再下单。`,
+    );
+  }
+  const text = e.code ? buyingErrors[e.code] : undefined;
+  return text && t(...text);
+}
 export function useVoucherActions(actor: string, admin = false) {
   const lock = React.useRef(false);
   const alive = React.useRef(true);
@@ -196,11 +238,13 @@ export function useVoucherActions(actor: string, admin = false) {
     };
   }, []);
   /** Resolves to the receipt, or undefined when the command failed (the error shows inline).
-   * `options.success` replaces the toast text; "" sends none. */
+   * `options.success` replaces the toast text; "" sends none. `options.quiet`
+   * skips the reload a write normally triggers (a single card flip changes
+   * nothing else on screen, and a reload would drop pages loaded with "more"). */
   const run = async (
     command: VoucherCommand,
     done?: (receipt: Receipt) => void,
-    options?: { success?: string },
+    options?: { success?: string; quiet?: boolean },
   ): Promise<Receipt | undefined> => {
     if (lock.current) return;
     lock.current = true;
@@ -209,10 +253,10 @@ export function useVoucherActions(actor: string, admin = false) {
     try {
       const receipt = await voucherWrite(actor, command, admin);
       // Issuing, buying and redeeming move the wallet; refresh the navbar balance.
-      if (actor) notifyMarketBalanceChanged(actor);
+      if (actor && !options?.quiet) notifyMarketBalanceChanged(actor);
       if (alive.current) {
         done?.(receipt);
-        setRevision((r) => r + 1);
+        if (!options?.quiet) setRevision((r) => r + 1);
         const text = options?.success ?? successText(command, receipt, t);
         if (text) toast.success(text);
       }
@@ -220,9 +264,15 @@ export function useVoucherActions(actor: string, admin = false) {
     } catch (e) {
       if (alive.current) {
         const message = e instanceof Error ? e.message : String(e);
-        if (e instanceof ApiError && e.code && buyingErrors[e.code])
-          setError(t(...buyingErrors[e.code]));
-        else if (e instanceof ApiError && e.status === 429)
+        const coded =
+          e instanceof ApiError &&
+          (buyingErrorText(e, t) || codedErrorText(e, t));
+        if (coded) setError(coded);
+        else if (
+          e instanceof ApiError &&
+          e.status === 429 &&
+          !(locale === "zh-CN" && errorZh[message])
+        )
           setError(
             t(
               "Too many requests. Wait a moment before trying again.",
@@ -413,9 +463,19 @@ export function useVoucherList<T>(
   id = "",
   /** `orders` only: keep the caller's buying or selling side. */
   role: "" | "buyer" | "seller" = "",
+  /** More filters (`cards`: `face`, `state`); empty values are left out. */
+  extra: Record<string, string> = {},
 ) {
   const [items, setItems] = React.useState<T[]>([]),
     [next, setNext] = React.useState<string | null>(null);
+  /** The first page as read, for what a view adds beside `items` (`summary`). */
+  const [first, setFirst] = React.useState<Record<string, unknown> | null>(
+    null,
+  );
+  // A new object each render must not reload the list; its contents do.
+  const filters = JSON.stringify(
+    Object.fromEntries(Object.entries(extra).filter(([, v]) => v)),
+  );
   const [error, setError] = React.useState(""),
     [loading, setLoading] = React.useState(true);
   const { revision, pulse } = clockOf(clock);
@@ -438,11 +498,18 @@ export function useVoucherList<T>(
       try {
         const p = await voucherRead<VoucherPage<T>>(
           view,
-          role ? { before, search, id, role } : { before, search, id },
+          {
+            before,
+            search,
+            id,
+            ...(role ? { role } : {}),
+            ...(JSON.parse(filters) as Record<string, string>),
+          },
           admin,
         );
         if (request === generation.current) {
           setItems((old) => (before ? [...old, ...p.items] : p.items));
+          if (!before) setFirst(p as unknown as Record<string, unknown>);
           setNext(p.next);
           pages.current = before ? pages.current + 1 : 1;
           if (silent) setError("");
@@ -457,7 +524,7 @@ export function useVoucherList<T>(
         }
       }
     },
-    [view, admin, search, id, role],
+    [view, admin, search, id, role, filters],
   );
   React.useEffect(() => {
     if (loaded.current !== load) {
@@ -465,6 +532,7 @@ export function useVoucherList<T>(
       pages.current = 0;
       setItems([]);
       setNext(null);
+      setFirst(null);
     }
     void load();
     return () => {
@@ -477,7 +545,7 @@ export function useVoucherList<T>(
   React.useEffect(() => {
     if (pulse) void latest.current("", true);
   }, [pulse]);
-  return { items, next, error, loading, load };
+  return { items, next, error, loading, load, first };
 }
 export function PageEnd<T>({
   list,
@@ -524,10 +592,10 @@ export function PageEnd<T>({
 }
 const statuses: Record<string, [string, string]> = {
   held: ["Unused", "未使用"],
-  listed: ["Listed", "已挂售"],
+  listed: ["On sale", "挂售中"],
   locked: ["Reserved", "订单锁定"],
   draft: ["Awaiting export activation", "待启用导出"],
-  exported: ["Bearer code active", "已导出"],
+  exported: ["Exported", "已导出"],
   redeemed: ["Redeemed", "已兑换"],
   awaiting_payment: ["Awaiting payment", "待付款"],
   paid: ["Payment declared", "买家已声明付款"],

@@ -179,7 +179,7 @@ fn scope_blocked_tx(conn: &Connection, scope: FinanceScope<'_>) -> Result<bool, 
                      (SELECT id FROM market_wallet_pending_transfers WHERE sender_user_id = ?1 OR recipient_user_id = ?1))
                  OR (c.code = 'financial_request_proof_invalid' AND c.object_id IN
                      (SELECT id FROM market_financial_request_proofs WHERE user_id=?1))
-                 OR (c.code='voucher_card_mismatch' AND c.object_id IN (SELECT v.id FROM market_voucher_cards v JOIN market_voucher_batches b ON b.id=v.batch_id WHERE v.holder=?1 OR v.redeemed_by=?1 OR b.issuer=?1))
+                 OR (c.code='voucher_card_mismatch' AND c.object_id IN (SELECT v.id FROM market_voucher_cards v JOIN market_voucher_batches b ON b.id=v.batch_id WHERE v.holder=?1 OR v.redeemed_by=?1 OR v.redeemed_from=?1 OR b.issuer=?1))
                  OR (c.code='voucher_order_mismatch' AND c.object_id IN (SELECT id FROM market_voucher_orders WHERE buyer=?1 OR seller=?1))
                  OR (c.code='voucher_batch_mismatch' AND c.object_id IN (SELECT id FROM market_voucher_batches WHERE issuer=?1))
                  OR (c.code='voucher_export_mismatch' AND c.object_id IN (SELECT id FROM market_voucher_exports WHERE holder=?1))

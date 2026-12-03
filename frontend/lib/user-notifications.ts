@@ -76,5 +76,6 @@ export function notificationHref(item: UserNotification): string {
   if (item.category === "client") return `/?focusKind=client&focusId=${encodeURIComponent(item.objectId)}&drawerKind=client&drawerId=${encodeURIComponent(item.objectId)}`;
   if (item.eventKind === "voucher_order_updated" && typeof item.payload.orderId === "string") return item.payload.role === "handler" ? financeDeskHref("vouchers",item.payload.orderId) : voucherMarketHref({ view: item.payload.role === "seller" ? "selling" : "mine", order: item.payload.orderId });
   if (item.eventKind === "voucher_seller_changed") return voucherMarketHref({ view: "selling" });
+  if (item.eventKind === "voucher_card_redeemed") return voucherMarketHref({ view: "mine" });
   return "/account/wallet/";
 }

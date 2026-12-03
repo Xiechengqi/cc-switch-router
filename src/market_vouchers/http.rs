@@ -114,6 +114,7 @@ async fn commit<T: Serialize>(
     command: &T,
     scope: &str,
     apply: impl FnOnce(&Connection, &str) -> Result<Value, AppError>,
+    failed: impl FnOnce(&Connection, &AppError, &str),
 ) -> Reply {
     let key = h
         .get("idempotency-key")
@@ -131,7 +132,16 @@ async fn commit<T: Serialize>(
     let time = crate::market_wallet::now();
     auth::require_live_session_tx(&tx, a, &time)?;
     verified(&tx, &a.user_id)?;
-    let value = apply_once(&tx, a, key, scope, command, &time, apply)?;
+    let value = match apply_once(&tx, a, key, scope, command, &time, apply) {
+        Ok(value) => value,
+        Err(error) => {
+            // Rolled back; `failed` writes on the same lock, so concurrent
+            // requests queued behind this one already see what it records.
+            drop(tx);
+            failed(&c, &error, &time);
+            return Err(error);
+        }
+    };
     tx.commit().storage()?;
     reply(value)
 }
@@ -180,86 +190,77 @@ async fn user_write(
     let ip = crate::client_meta::extract_client_metadata(&h, peer)
         .ip
         .unwrap_or_else(|| peer.ip().to_string());
-    commit(&s, &a, &h, &input, "user", |c, t| {
-        confirm(c, &a, input.risk(c, &a)?)?;
-        match &input {
-            Action::Issue {
-                face_minor,
-                quantity,
-            } => cards::issue(c, &a, *face_minor, *quantity, t),
-            Action::RedeemCard { card_id } => {
-                cards::redeem(c, &a, cards::Credential::Held(card_id), t)
-            }
-            Action::RedeemCode { code } => cards::redeem(c, &a, cards::Credential::Bearer(code), t),
-            Action::RedeemHeld {
-                face_minor,
-                quantity,
-            } => cards::redeem_held(c, &a, &pick_held(c, &a.user_id, *face_minor, *quantity)?, t),
-            Action::PrepareExport {
-                face_minor,
-                quantity,
-            } => cards::prepare(c, &a, &pick_held(c, &a.user_id, *face_minor, *quantity)?, t),
-            Action::ActivateExport { export_id, token } => {
-                cards::activate(c, &a, export_id, token, t)
-            }
-            Action::CancelExport { export_id } => cards::cancel(c, &a, export_id, t),
-            Action::SavePayment { version, payment } => {
-                orders::save_payment(c, &a, *version, payment, t)
-            }
-            Action::Publish {
-                face_minor,
-                quantity,
-                multiplier_bps,
-            } => orders::publish(
-                c,
-                &a,
-                &pick_held(c, &a.user_id, *face_minor, *quantity)?,
-                *multiplier_bps,
-                t,
-            ),
-            Action::Reprice {
-                listing_id,
-                version,
-                multiplier_bps,
-            } => orders::reprice(c, &a, listing_id, *version, *multiplier_bps, t),
-            Action::Delist {
-                listing_id,
-                version,
-            } => orders::delist(c, &a, listing_id, *version, t),
-            Action::Restock {
-                listing_id,
-                version,
-                quantity,
-            } => {
-                let face = orders::own_listing(c, &a, listing_id, *version)?;
-                orders::restock(
-                    c,
-                    &a,
-                    listing_id,
-                    *version,
-                    &pick_held(c, &a.user_id, face, *quantity)?,
-                    t,
-                )
-            }
-            Action::Withdraw {
-                listing_id,
-                version,
-                quantity,
-            } => orders::withdraw(c, &a, listing_id, *version, *quantity, t),
-            Action::Buy {
-                listing_id,
-                version,
-                quantity,
-                price_minor,
-            } => orders::buy(c, &a, listing_id, *version, *quantity, *price_minor, &ip, t),
-            Action::Order {
-                order_id,
-                version,
-                operation,
-                note,
-            } => orders::act(c, &a, order_id, *version, *operation, note.as_deref(), t),
+    let vault = &s.market_payments;
+    // A wrong code rolls its transaction back, so the attempt that counts
+    // towards the hourly limit is kept in a transaction of its own.
+    let redeeming = matches!(input, Action::RedeemCode { .. });
+    let miss = |c: &Connection, error: &AppError, time: &str| {
+        if !(redeeming && matches!(error, AppError::NotFound(_))) {
+            return;
         }
-    })
+        let saved = c.unchecked_transaction().storage().and_then(|tx| {
+            cards::record_failure(&tx, &a.user_id, &ip, time)?;
+            tx.commit().storage()
+        });
+        if let Err(error) = saved {
+            tracing::warn!(%error, "voucher redeem failure not recorded");
+        }
+    };
+    commit(
+        &s,
+        &a,
+        &h,
+        &input,
+        "user",
+        |c, t| {
+            confirm(c, &a, input.risk(c, &a)?)?;
+            match &input {
+                Action::Issue {
+                    face_minor,
+                    quantity,
+                    list_multiplier_bps,
+                } => {
+                    let batch = cards::issue(c, vault, &a, *face_minor, *quantity, t)?;
+                    match list_multiplier_bps {
+                        Some(bps) => {
+                            let ids = cards::batch_cards(c, batch["id"].as_str().unwrap_or(""))?;
+                            orders::list_cards(c, vault, &a, &ids, *bps, t)?;
+                            Ok(batch)
+                        }
+                        None => Ok(batch),
+                    }
+                }
+                Action::RedeemCode { code } => cards::redeem_code(c, vault, &a, code, &ip, t),
+                Action::RedeemCards { card_ids } => cards::redeem_cards(c, &a, card_ids, t),
+                Action::RevealCodes { card_ids } => cards::reveal(c, vault, &a, card_ids, t),
+                Action::SavePayment { version, payment } => {
+                    orders::save_payment(c, &a, *version, payment, t)
+                }
+                Action::ListCards {
+                    card_ids,
+                    multiplier_bps,
+                } => orders::list_cards(c, vault, &a, card_ids, *multiplier_bps, t),
+                Action::RepriceCards {
+                    card_ids,
+                    multiplier_bps,
+                } => orders::reprice_cards(c, &a, card_ids, *multiplier_bps, t),
+                Action::UnlistCards { card_ids } => orders::unlist_cards(c, &a, card_ids, t),
+                Action::Buy {
+                    listing_id,
+                    version,
+                    quantity,
+                    price_minor,
+                } => orders::buy(c, &a, listing_id, *version, *quantity, *price_minor, &ip, t),
+                Action::Order {
+                    order_id,
+                    version,
+                    operation,
+                    note,
+                } => orders::act(c, &a, order_id, *version, *operation, note.as_deref(), t),
+            }
+        },
+        miss,
+    )
     .await
 }
 async fn admin_write(
@@ -345,5 +346,5 @@ async fn admin_write(
                 trust::set_suspension_tx(conn, &a.user_id, user_id, *version, *suspended, reason, time)
             }
         }
-    }).await
+    }, |_, _, _| {}).await
 }

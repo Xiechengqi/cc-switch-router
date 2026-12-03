@@ -159,25 +159,63 @@ pub(super) fn set_suspension_tx(
     Ok(json!({"id": user}))
 }
 
-/// An unresolved false-payment decision, or three unpaid orders within 24
-/// hours, stops new purchases. The cooldown runs a full day from the third
-/// strike, even if earlier strikes age out sooner.
-fn restricted_tx(c: &Connection, user: &str, time: &str) -> Result<bool, AppError> {
-    c.query_row(
-        "SELECT EXISTS(SELECT 1 FROM market_financial_risk_events e WHERE e.kind=?3 AND e.subject_id=?1
-            AND NOT EXISTS(SELECT 1 FROM market_financial_risk_events r WHERE r.kind=?4 AND r.subject_id=e.subject_id AND r.object_id=e.id))
-         OR EXISTS(SELECT 1 FROM market_financial_risk_events e
-         WHERE e.subject_id=?1 AND e.kind=?5
-           AND julianday(e.created_at)>julianday(?2)-1
-           AND julianday(e.created_at)<=julianday(?2)
-           AND (SELECT COUNT(*) FROM market_financial_risk_events s
-                WHERE s.subject_id=e.subject_id AND s.kind=e.kind
-                  AND julianday(s.created_at)>julianday(e.created_at)-1
-                  AND julianday(s.created_at)<=julianday(e.created_at))>=3)",
-        params![user, time, FALSE_PAYMENT, FALSE_PAYMENT_CLEARED, UNPAID_STRIKE],
-        |r| r.get(0),
-    )
-    .storage()
+/// Unpaid strikes within 24 hours that stop new purchases, and for how long
+/// from the strike that reached the limit.
+pub(super) const UNPAID_LIMIT: i64 = 5;
+pub(super) const UNPAID_COOLDOWN_HOURS: i64 = 3;
+/// A buyer who cancels this soon after ordering (a wrong face value, a price
+/// they did not expect) has not left an order unpaid; no strike.
+pub(super) const FREE_CANCEL_MINUTES: i64 = 5;
+
+enum Restriction {
+    FalsePayment,
+    Unpaid { until: String },
+}
+
+/// An unresolved false-payment decision stops new purchases until it is
+/// corrected. Reaching the unpaid limit within 24 hours stops them for the
+/// cooldown, counted from the strike that reached it.
+fn restricted_tx(c: &Connection, user: &str, time: &str) -> Result<Option<Restriction>, AppError> {
+    let false_payment: bool = c
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM market_financial_risk_events e WHERE e.kind=?2 AND e.subject_id=?1
+                AND NOT EXISTS(SELECT 1 FROM market_financial_risk_events r WHERE r.kind=?3 AND r.subject_id=e.subject_id AND r.object_id=e.id))",
+            params![user, FALSE_PAYMENT, FALSE_PAYMENT_CLEARED],
+            |r| r.get(0),
+        )
+        .storage()?;
+    if false_payment {
+        return Ok(Some(Restriction::FalsePayment));
+    }
+    let latest: Option<String> = c
+        .query_row(
+            "SELECT e.created_at FROM market_financial_risk_events e
+             WHERE e.subject_id=?1 AND e.kind=?3
+               AND julianday(e.created_at)>julianday(?2)-?4/24.0
+               AND julianday(e.created_at)<=julianday(?2)
+               AND (SELECT COUNT(*) FROM market_financial_risk_events s
+                    WHERE s.subject_id=e.subject_id AND s.kind=e.kind
+                      AND julianday(s.created_at)>julianday(e.created_at)-1
+                      AND julianday(s.created_at)<=julianday(e.created_at))>=?5
+             ORDER BY julianday(e.created_at) DESC LIMIT 1",
+            params![
+                user,
+                time,
+                UNPAID_STRIKE,
+                UNPAID_COOLDOWN_HOURS,
+                UNPAID_LIMIT
+            ],
+            |r| r.get(0),
+        )
+        .optional()
+        .storage()?;
+    latest
+        .map(|at| {
+            Ok(Restriction::Unpaid {
+                until: (parse_time(&at)? + Duration::hours(UNPAID_COOLDOWN_HOURS)).to_rfc3339(),
+            })
+        })
+        .transpose()
 }
 /// Per-order cap and concurrent order slots, earned through redeemed purchases
 /// from several sellers on an account of some age.
@@ -199,11 +237,22 @@ pub(super) fn check_buyer_tx(
     minor: i64,
     time: &str,
 ) -> Result<(), AppError> {
-    if restricted_tx(c, user, time)? {
-        return Err(problem(
-            "VOUCHER_BUYER_RESTRICTED",
-            "New purchases are temporarily restricted",
-        ));
+    match restricted_tx(c, user, time)? {
+        Some(Restriction::FalsePayment) => {
+            return Err(AppError::coded_conflict(
+                "VOUCHER_BUYER_RESTRICTED",
+                "New purchases are restricted after a verified false payment",
+                json!({ "reason": "falsePayment" }),
+            ));
+        }
+        Some(Restriction::Unpaid { until }) => {
+            return Err(AppError::coded_conflict(
+                "VOUCHER_BUYER_RESTRICTED",
+                "New purchases are paused after too many unpaid orders",
+                json!({ "reason": "unpaid", "limit": UNPAID_LIMIT, "until": until }),
+            ));
+        }
+        None => {}
     }
     let (age,trades,peers,volume):(f64,i64,i64,i64)=c.query_row("SELECT MAX(0,COALESCE(julianday(?2)-julianday(u.created_at),0)),COUNT(DISTINCT p.order_id),COUNT(DISTINCT p.seller),COALESCE(SUM(p.minor),0)
         FROM users u LEFT JOIN market_voucher_redeemed_purchases p ON p.buyer=u.id WHERE u.id=?1 GROUP BY u.id",params![user,time],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional().storage()?.unwrap_or((0.0,0,0,0));

@@ -1,27 +1,30 @@
 "use client";
 
-/* Redeem straight into the balance from the navbar dialog: cards held on the
- * site (bought in the market, or issued and not listed) by face value, and
- * codes pasted from an exported TXT, one per line. It runs the voucher
- * market's own commands, so errors read the same and the balance above
- * refreshes after every credit.
+/* Redeem straight into the balance from the navbar dialog: unused cards held
+ * on the site (bought in the market, or issued and not listed) by face value,
+ * and pasted codes, one per line. Current codes are 8 case-sensitive letters
+ * and digits; older VC- codes still work. It runs the voucher market's own
+ * commands, so errors read the same and the balance above refreshes after
+ * every credit.
  */
 
 import * as React from "react";
 import { Button } from "@heroui/react";
 import { Ticket } from "lucide-react";
 import { useLocaleText } from "@/components/i18n/locale-provider";
-import { useVoucherActions, useVoucherView } from "@/components/dashboard/voucher-market/voucher-controls";
-import { faceLabel, money, voucherMaxBatch, type VoucherCommand, type VoucherInventoryRow } from "@/lib/market-vouchers";
+import { useVoucherActions, useVoucherList } from "@/components/dashboard/voucher-market/voucher-controls";
+import {
+  faceLabel, isVoucherCode, money, normalizeVoucherCode, voucherRead,
+  type Card, type VoucherCardPage, type VoucherCardSummary, type VoucherCommand,
+} from "@/lib/market-vouchers";
 
-const CODE = /^VC-[A-F0-9]{48}$/;
 /** Codes per submit: each is its own command, so a paste stays bounded. */
 const MAX_CODES = 20;
 
-/** Codes in a paste: any whitespace, comma or semicolon separates them. */
+/** Codes in a paste: any whitespace, comma or semicolon separates them. Case is kept. */
 function parseCodes(text: string) {
-  const codes = [...new Set(text.split(/[\s,;，；]+/).map((s) => s.toUpperCase()).filter(Boolean))];
-  return { codes, invalid: codes.find((code) => !CODE.test(code)) };
+  const codes = [...new Set(text.split(/[\s,;，；]+/).map(normalizeVoucherCode).filter(Boolean))];
+  return { codes, invalid: codes.find((code) => !isVoucherCode(code)) };
 }
 
 type Result = { cards: number; minor: number; left: number };
@@ -34,8 +37,9 @@ export function WalletVoucherRedeem({ actor, disabled, onBusyChange }: {
 }) {
   const { t } = useLocaleText();
   const work = useVoucherActions(actor);
-  const inventory = useVoucherView<{ items: VoucherInventoryRow[] }>("inventory", work);
-  const held = (inventory.data?.items ?? []).filter((row) => row.held > 0);
+  // The first page of unused cards carries the per-face summary.
+  const unused = useVoucherList<Card>("cards", work, "", false, "", "", { state: "held" });
+  const held = ((unused.first as VoucherCardPage | null)?.summary ?? []).filter((row) => row.held > 0);
   const [text, setText] = React.useState("");
   const [progress, setProgress] = React.useState<{ done: number; count: number } | null>(null);
   const [result, setResult] = React.useState<Result | null>(null);
@@ -53,27 +57,44 @@ export function WalletVoucherRedeem({ actor, disabled, onBusyChange }: {
     setResult(null);
     setProgress({ done: 0, count: commands.length });
     let done = 0;
-    let cards = 0;
     let minor = 0;
     for (const command of commands) {
       // One summary line below replaces a toast per card.
       const receipt = await work.run(command, undefined, { success: "" });
       if (!receipt) break;
       done += 1;
-      cards += command.action === "redeemHeld" ? command.quantity : 1;
       minor += receipt.creditedMinor ?? 0;
       setProgress({ done, count: commands.length });
     }
     setProgress(null);
-    if (done) setResult({ cards, minor, left: commands.length - done });
+    if (done) setResult({ cards: done, minor, left: commands.length - done });
     return done;
   }
 
-  const redeemHeld = (row: VoucherInventoryRow) => {
-    const commands: VoucherCommand[] = [];
-    for (let left = row.held; left > 0; left -= voucherMaxBatch)
-      commands.push({ action: "redeemHeld", faceMinor: row.faceMinor, quantity: Math.min(left, voucherMaxBatch) });
-    void redeem(commands);
+  /** Every unused card of one face, a page (50) per command, until none is left. */
+  const redeemHeld = async (row: VoucherCardSummary) => {
+    setResult(null);
+    work.setError("");
+    const rounds = Math.ceil(row.held / 50) + 1;
+    setProgress({ done: 0, count: row.held });
+    let cards = 0;
+    let minor = 0;
+    try {
+      for (let round = 0; round < rounds; round++) {
+        const page = await voucherRead<VoucherCardPage>("cards", { state: "held", face: String(row.faceMinor), before: "" });
+        const ids = page.items.filter((card) => card.state === "held" && !card.frozen).map((card) => card.id);
+        if (!ids.length) break;
+        const receipt = await work.run({ action: "redeemCards", cardIds: ids }, undefined, { success: "" });
+        if (!receipt) break;
+        cards += receipt.quantity ?? ids.length;
+        minor += receipt.creditedMinor ?? 0;
+        setProgress({ done: cards, count: row.held });
+      }
+    } catch (e) {
+      work.setError(e instanceof Error ? e.message : String(e));
+    }
+    setProgress(null);
+    if (cards) setResult({ cards, minor, left: 0 });
   };
 
   const submit = async (event: React.FormEvent) => {
@@ -105,7 +126,7 @@ export function WalletVoucherRedeem({ actor, disabled, onBusyChange }: {
               <span className="min-w-0 flex-1 text-sm text-slate-600">
                 {t("walletVoucher.held", { face: faceLabel(row.faceMinor), count: row.held })}
               </span>
-              <Button size="sm" variant="outline" className="h-9 shrink-0 tabular-nums" isDisabled={locked} onPress={() => redeemHeld(row)}>
+              <Button size="sm" variant="outline" className="h-9 shrink-0 tabular-nums" isDisabled={locked} onPress={() => void redeemHeld(row)}>
                 {t("walletVoucher.redeemHeld", { amount: money(row.faceMinor * row.held) })}
               </Button>
             </li>
@@ -125,9 +146,10 @@ export function WalletVoucherRedeem({ actor, disabled, onBusyChange }: {
             work.setError("");
           }}
           autoComplete="off"
-          autoCapitalize="characters"
+          autoCapitalize="off"
+          autoCorrect="off"
           spellCheck={false}
-          placeholder="VC-…"
+          placeholder={t("walletVoucher.codePlaceholder")}
           aria-invalid={Boolean(invalid) || tooMany}
           aria-describedby="wallet-quick-redeem-hint"
           className="min-h-11 w-full min-w-0 resize-y rounded-xl border border-input bg-background px-3 py-2.5 font-mono text-sm leading-6 hover:border-slate-400 placeholder:text-muted-foreground/60 aria-invalid:border-destructive disabled:cursor-not-allowed disabled:opacity-60"

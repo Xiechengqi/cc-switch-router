@@ -1,9 +1,8 @@
 "use client";
 import * as React from "react";
 import { Button, Modal } from "@heroui/react";
-import { CircleDot, Download } from "lucide-react";
+import { CircleDot } from "lucide-react";
 import {
-  downloadCodes,
   faceLabel,
   money,
   multiplierText,
@@ -13,7 +12,6 @@ import {
   voucherFaces,
   voucherUnitPrice,
   type Listing,
-  type Receipt,
   type VoucherAccess,
   type VoucherPayment,
   type VoucherPaymentProfile,
@@ -32,18 +30,16 @@ import {
   type Actions,
 } from "./voucher-controls";
 
-/* The selling dialogs: issue, payment setup, moving cards between "unused"
- * and "on sale", repricing and the two-step export. Each one runs a single
- * signed command (issue may chain a listing) and shows its own failure; a
- * success closes it and toasts. */
+/* The selling dialogs: issue (optionally listing the new cards in the same
+ * step) and the payment setup, plus the shell, summary and multiplier field
+ * the card dialogs (voucher-card-dialogs.tsx) reuse. Each runs one signed
+ * command and shows its own failure; a success closes it and toasts. */
 
 const label = "grid gap-1.5 text-sm font-medium text-slate-700";
 const hint = "text-xs font-normal text-slate-500";
-const amberNote =
-  "rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-800";
 
 /** A multiplier field's value as the seller may submit it, or null. */
-function useMultiplier(pricing: VoucherPricing, initialBps: number) {
+export function useMultiplier(pricing: VoucherPricing, initialBps: number) {
   const [value, setValue] = React.useState((initialBps / 10_000).toFixed(2));
   const parsed = parseMultiplierBps(value);
   const bps =
@@ -56,7 +52,7 @@ function useMultiplier(pricing: VoucherPricing, initialBps: number) {
 }
 
 /** The shell every selling dialog shares (the shop's buy dialog, one for one). */
-function SellingDialog({
+export function SellingDialog({
   title,
   work,
   onCancel,
@@ -136,7 +132,7 @@ function SellingDialog({
 }
 
 /** Label / value lines in a tinted box, the shop's order summary style. */
-function Summary({
+export function Summary({
   rows,
 }: {
   rows: [React.ReactNode, React.ReactNode, boolean?][];
@@ -164,7 +160,7 @@ function Summary({
  * The seller's multiplier on the face value. The price follows the live
  * USD/CNY rate, so the field shows what one card costs at today's rate.
  */
-function MultiplierField({
+export function MultiplierField({
   currency,
   face,
   pricing,
@@ -174,7 +170,8 @@ function MultiplierField({
   autoFocus,
 }: {
   currency: string;
-  face: number;
+  /** One face shows its unit price; mixed faces leave that to the caller. */
+  face?: number;
   pricing: VoucherPricing;
   value: string;
   onChange: (value: string) => void;
@@ -185,16 +182,20 @@ function MultiplierField({
   const t = useVText();
   const id = React.useId();
   const unit =
-    bps !== null ? voucherUnitPrice(face, currency, bps, pricing) : null;
+    bps !== null && face
+      ? voucherUnitPrice(face, currency, bps, pricing)
+      : null;
   const range = `${multiplierText(pricing.minMultiplierBps)}–${multiplierText(pricing.maxMultiplierBps)}`;
   const rate = pricing.usdCnyRateMicros;
   return (
     <div className="grid gap-1.5">
       <label htmlFor={id} className="text-sm font-medium text-slate-700">
-        {t(
-          `Price multiplier for ${faceLabel(face)} cards`,
-          `${faceLabel(face)} 卡密的售价倍率`,
-        )}
+        {face
+          ? t(
+              `Price multiplier for ${faceLabel(face)} cards`,
+              `${faceLabel(face)} 卡片的售价倍率`,
+            )
+          : t("Price multiplier", "售价倍率")}
       </label>
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
         <span className="relative flex w-28 items-center">
@@ -233,7 +234,7 @@ function MultiplierField({
               </strong>
               {t(" per card now", " / 张（当前）")}
             </>
-          ) : bps !== null ? (
+          ) : bps !== null && face ? (
             t("Priced once the rate updates", "汇率恢复后显示售价")
           ) : null}
         </span>
@@ -277,6 +278,13 @@ export function issueCapacity(access: VoucherAccess) {
   };
 }
 
+/** The multiplier new cards of a face start at: the seller's busiest tier for it, else the face value. */
+function defaultBps(listings: Listing[], face: number) {
+  const tiers = listings.filter((l) => l.faceMinor === face);
+  if (!tiers.length) return voucherDefaultMultiplierBps;
+  return tiers.reduce((a, b) => (b.stock > a.stock ? b : a)).multiplierBps;
+}
+
 export function IssueDialog({
   access,
   work,
@@ -290,6 +298,7 @@ export function IssueDialog({
 }: {
   access: VoucherAccess;
   work: Actions;
+  /** The seller's price tiers: offered as one-tap multipliers. */
   listings: Listing[];
   profile: VoucherPaymentProfile | null;
   initialFace?: number;
@@ -309,89 +318,52 @@ export function IssueDialog({
   );
   const [quantity, setQuantity] = React.useState(initialQuantity);
   const [listAfter, setListAfter] = React.useState(true);
-  const multiplier = useMultiplier(access.pricing, voucherDefaultMultiplierBps);
-  /** Cards already issued here whose listing step failed: retry only that. */
-  const [issued, setIssued] = React.useState(0);
+  const multiplier = useMultiplier(access.pricing, defaultBps(listings, face));
   const max = capacity.max(face);
-  const n = issued || Math.min(quantity, Math.max(1, max));
+  const n = Math.min(quantity, Math.max(1, max));
   const cost = n * face;
-  const listing = listings.find((l) => l.faceMinor === face);
-  // Listing needs the market open and, for a new face, a payment setup.
-  const canList = access.outflowsOpen && (!!listing || !!profile);
+  // Listing needs the market open and a payment setup.
+  const canList = access.outflowsOpen && !!profile;
   const selling = listAfter && canList;
-  const valid =
-    (issued ? selling : max >= 1) &&
-    (!selling || !!listing || multiplier.bps !== null);
-  const both = t(
-    `Issued and listed ${faceLabel(face)} × ${n}`,
-    `已制卡并挂售 ${faceLabel(face)} × ${n} 张`,
-  );
+  const valid = max >= 1 && (!selling || multiplier.bps !== null);
+  const tiers = [
+    ...new Set(
+      listings.filter((l) => l.faceMinor === face).map((l) => l.multiplierBps),
+    ),
+  ].sort((a, b) => a - b);
 
-  async function list() {
-    const done = await work.run(
-      listing
-        ? {
-            action: "restock",
-            listingId: listing.id,
-            version: listing.version,
-            quantity: n,
-          }
-        : {
-            action: "publish",
-            faceMinor: face,
-            quantity: n,
-            multiplierBps: multiplier.bps!,
-          },
-      onDone,
-      { success: issued ? undefined : both },
-    );
-    // The cards exist; the dialog stays open on the failure to retry listing.
-    if (!done) setIssued(n);
-  }
-
-  async function submit() {
-    if (issued) return void list();
-    const receipt = await work.run(
-      { action: "issue", faceMinor: face, quantity: n },
-      undefined,
-      // One toast for the pair, once the listing step is through.
-      selling ? { success: "" } : undefined,
-    );
-    if (!receipt) return;
-    if (selling) await list();
-    else onDone();
+  function pickFace(f: number) {
+    setFace(f);
+    // Each face starts at its own busiest tier.
+    multiplier.setValue((defaultBps(listings, f) / 10_000).toFixed(2));
   }
 
   return (
     <SellingDialog
       title={t("Issue cards", "制卡")}
       work={work}
-      onCancel={issued ? onDone : onCancel}
-      cancelLabel={issued ? t("Close", "关闭") : undefined}
-      onSubmit={() => void submit()}
+      onCancel={onCancel}
+      onSubmit={() =>
+        void work.run(
+          {
+            action: "issue",
+            faceMinor: face,
+            quantity: n,
+            ...(selling ? { listMultiplierBps: multiplier.bps! } : {}),
+          },
+          onDone,
+        )
+      }
       canSubmit={valid}
       submit={
-        issued
-          ? t("Retry listing", "重试挂售")
-          : selling
-            ? t(
-                `Issue and list · ${money(cost)}`,
-                `制卡并挂售 · 扣 ${money(cost)}`,
-              )
-            : t(`Issue · ${money(cost)}`, `制卡 · 扣 ${money(cost)}`)
+        selling
+          ? t(
+              `Issue and list · ${money(cost)}`,
+              `制卡并挂售 · 扣 ${money(cost)}`,
+            )
+          : t(`Issue · ${money(cost)}`, `制卡 · 扣 ${money(cost)}`)
       }
     >
-      {issued ? (
-        <p
-          role="status"
-          className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-800"
-        >
-          {t(
-            `Issued ${faceLabel(face)} × ${n}, but they are not on sale yet. Retry listing, or close and list them from the ledger later.`,
-            `已制卡 ${faceLabel(face)} × ${n} 张，但尚未挂售。可重试挂售，或关闭后稍后在台账中挂售。`,
-          )}
-        </p>
-      ) : null}
       <div className="grid gap-1.5">
         <span className="text-sm font-medium text-slate-700">
           {t("Face value", "面额")}
@@ -406,9 +378,9 @@ export function IssueDialog({
               type="button"
               key={f}
               aria-pressed={face === f}
-              disabled={!!issued || capacity.max(f) < 1}
+              disabled={capacity.max(f) < 1}
               className={cn(chip(face === f), "tabular-nums")}
-              onClick={() => setFace(f)}
+              onClick={() => pickFace(f)}
             >
               {faceLabel(f)}
             </button>
@@ -422,27 +394,25 @@ export function IssueDialog({
         <QuantityStepper
           value={n}
           max={max}
-          disabled={!!issued || max < 1}
+          disabled={max < 1}
           onChange={setQuantity}
           label={t("Number of cards", "张数")}
         />
       </div>
-      {issued ? null : (
-        <Summary
-          rows={[
-            [t("Debited from your balance", "扣除余额"), money(cost), true],
-            [
-              t("Left to issue afterwards", "制卡后可制卡余额"),
-              money(Math.max(0, capacity.budget - cost)),
-            ],
-            [
-              t(`Most ${faceLabel(face)} cards now`, `本面额最多`),
-              t(`${max}`, `${max} 张`),
-            ],
-          ]}
-        />
-      )}
-      {!issued && access.remainingIssueMinor < capacity.available ? (
+      <Summary
+        rows={[
+          [t("Debited from your balance", "扣除余额"), money(cost), true],
+          [
+            t("Left to issue afterwards", "制卡后可制卡余额"),
+            money(Math.max(0, capacity.budget - cost)),
+          ],
+          [
+            t(`Most ${faceLabel(face)} cards now`, `本面额最多`),
+            t(`${max}`, `${max} 张`),
+          ],
+        ]}
+      />
+      {access.remainingIssueMinor < capacity.available ? (
         <p className="text-xs text-slate-500">
           {t(
             `Your outstanding card limit leaves ${money(access.remainingIssueMinor)} to issue.`,
@@ -450,11 +420,17 @@ export function IssueDialog({
           )}
         </p>
       ) : null}
+      <p className="text-xs text-slate-500">
+        {t(
+          "Each card gets its own 8-character code now. Unused cards show it when flipped.",
+          "每张卡立即生成独立的 8 位卡密，未使用的卡片翻转即可查看。",
+        )}
+      </p>
       <div className="grid gap-2 border-t border-slate-200 pt-4">
         <button
           type="button"
           aria-pressed={selling}
-          disabled={!!issued || !canList}
+          disabled={!canList}
           className={cn(chip(selling), "justify-self-start")}
           onClick={() => setListAfter((on) => !on)}
         >
@@ -471,13 +447,13 @@ export function IssueDialog({
           <p className="text-xs text-slate-500">
             {t(
               "Listing is paused while wallet transfers are paused; the cards stay unused.",
-              "钱包暂停转出期间不能挂售，卡密会留在未使用。",
+              "钱包暂停转出期间不能挂售，卡片会留在未使用。",
             )}
           </p>
-        ) : !canList ? (
+        ) : !profile ? (
           <p className="text-xs text-slate-500">
             {t(
-              "Set up how buyers pay you to list new face values.",
+              "Set up how buyers pay you to list cards.",
               "完成收款设置后，即可制卡并直接挂售。",
             )}{" "}
             <button
@@ -488,22 +464,37 @@ export function IssueDialog({
               {t("Payment setup", "去收款设置")}
             </button>
           </p>
-        ) : selling && listing ? (
-          <p className="text-xs text-slate-500">
-            {t(
-              `The new cards join your ${faceLabel(face)} listing at ${multiplierText(listing.effectiveBps)}${listing.priceMinor !== null ? ` (${money(listing.priceMinor, listing.currency)} each now)` : ""}.`,
-              `新卡补进现有 ${faceLabel(face)} 挂售，按 ${multiplierText(listing.effectiveBps)} 出售${listing.priceMinor !== null ? `（当前每张 ${money(listing.priceMinor, listing.currency)}）` : ""}。`,
-            )}
-          </p>
-        ) : selling && profile ? (
-          <MultiplierField
-            currency={profile.currency}
-            face={face}
-            pricing={access.pricing}
-            value={multiplier.value}
-            onChange={multiplier.setValue}
-            bps={multiplier.bps}
-          />
+        ) : selling ? (
+          <>
+            <MultiplierField
+              currency={profile.currency}
+              face={face}
+              pricing={access.pricing}
+              value={multiplier.value}
+              onChange={multiplier.setValue}
+              bps={multiplier.bps}
+            />
+            {tiers.length ? (
+              <div className="flex flex-wrap items-center gap-1">
+                <span className="mr-1 text-xs text-slate-500">
+                  {t("Your current prices", "现有挂售倍率")}
+                </span>
+                {tiers.map((bps) => (
+                  <button
+                    key={bps}
+                    type="button"
+                    aria-pressed={multiplier.bps === bps}
+                    className={cn(chip(multiplier.bps === bps), "tabular-nums")}
+                    onClick={() =>
+                      multiplier.setValue((bps / 10_000).toFixed(2))
+                    }
+                  >
+                    {multiplierText(bps)}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+          </>
         ) : null}
       </div>
     </SellingDialog>
@@ -709,395 +700,6 @@ export function PaymentDialog({
           </p>
         ) : null}
       </div>
-    </SellingDialog>
-  );
-}
-
-/**
- * Put unused cards of one face on sale: restock its listing, or price a new
- * one (the payment setup must exist; the caller checks).
- */
-export function ListDialog({
-  work,
-  face,
-  unused,
-  listing,
-  profile,
-  pricing,
-  onCancel,
-  onDone,
-}: {
-  work: Actions;
-  face: number;
-  unused: number;
-  listing: Listing | undefined;
-  pricing: VoucherPricing;
-  /** Required when `listing` is missing: a new listing takes its terms. */
-  profile: VoucherPaymentProfile | null;
-  onCancel: () => void;
-  onDone: () => void;
-}) {
-  const t = useVText();
-  const max = Math.min(voucherMaxBatch, unused);
-  const [quantity, setN] = React.useState(max);
-  // The count may drop while the dialog is open (another device sold some).
-  const n = Math.min(quantity, Math.max(1, max));
-  const multiplier = useMultiplier(pricing, voucherDefaultMultiplierBps);
-  const currency = listing?.currency ?? profile?.currency ?? "USD";
-  const each = listing
-    ? listing.priceMinor
-    : multiplier.bps !== null
-      ? voucherUnitPrice(face, currency, multiplier.bps, pricing)
-      : null;
-  return (
-    <SellingDialog
-      title={
-        listing
-          ? t(
-              `Add ${faceLabel(face)} cards to sale`,
-              `追加挂售 ${faceLabel(face)}`,
-            )
-          : t(`List ${faceLabel(face)} cards`, `挂售 ${faceLabel(face)}`)
-      }
-      work={work}
-      onCancel={onCancel}
-      canSubmit={
-        max >= 1 && (!!listing || (!!profile && multiplier.bps !== null))
-      }
-      onSubmit={() =>
-        void work.run(
-          listing
-            ? {
-                action: "restock",
-                listingId: listing.id,
-                version: listing.version,
-                quantity: n,
-              }
-            : {
-                action: "publish",
-                faceMinor: face,
-                quantity: n,
-                multiplierBps: multiplier.bps!,
-              },
-          onDone,
-        )
-      }
-      submit={listing ? t("Add to sale", "追加挂售") : t("List", "挂售")}
-    >
-      <div className="grid gap-1.5">
-        <span className="text-sm font-medium text-slate-700">
-          {t("Cards to list", "挂售张数")}
-        </span>
-        <QuantityStepper
-          value={n}
-          max={max}
-          total={unused}
-          onChange={setN}
-          label={t("Cards to list", "挂售张数")}
-        />
-        <span className={hint}>
-          {t(`${unused} unused`, `未使用 ${unused} 张`)}
-          {unused > voucherMaxBatch
-            ? t(
-                `, ${voucherMaxBatch} at a time`,
-                `，每次最多 ${voucherMaxBatch} 张`,
-              )
-            : ""}
-        </span>
-      </div>
-      {listing ? null : (
-        <MultiplierField
-          autoFocus
-          currency={currency}
-          face={face}
-          pricing={pricing}
-          value={multiplier.value}
-          onChange={multiplier.setValue}
-          bps={multiplier.bps}
-        />
-      )}
-      <Summary
-        rows={[
-          [
-            t("Price per card now", "当前每张售价"),
-            each !== null ? money(each, currency) : "—",
-          ],
-          [
-            t("At today's price, in total", "按当前价全部售出可收"),
-            each !== null ? money(each * n, currency) : "—",
-            true,
-          ],
-          [
-            t("Payment method", "收款方式"),
-            listing?.method ?? profile?.method ?? "—",
-          ],
-        ]}
-      />
-    </SellingDialog>
-  );
-}
-
-/** A count of one face for one command: take back, redeem, export. */
-export function QuantityDialog({
-  work,
-  title,
-  available,
-  quantityLabel,
-  note,
-  summary,
-  submit,
-  onSubmit,
-  onCancel,
-}: {
-  work: Actions;
-  title: string;
-  available: number;
-  quantityLabel: string;
-  note?: React.ReactNode;
-  summary: (n: number) => [React.ReactNode, React.ReactNode, boolean?][];
-  submit: (n: number) => string;
-  onSubmit: (n: number) => void;
-  onCancel: () => void;
-}) {
-  const t = useVText();
-  const max = Math.min(voucherMaxBatch, available);
-  const [quantity, setN] = React.useState(max);
-  const n = Math.min(quantity, Math.max(1, max));
-  return (
-    <SellingDialog
-      title={title}
-      work={work}
-      onCancel={onCancel}
-      canSubmit={max >= 1}
-      onSubmit={() => onSubmit(n)}
-      submit={submit(n)}
-    >
-      <div className="grid gap-1.5">
-        <span className="text-sm font-medium text-slate-700">
-          {quantityLabel}
-        </span>
-        <QuantityStepper
-          value={n}
-          max={max}
-          total={available}
-          onChange={setN}
-          label={quantityLabel}
-        />
-        {available > voucherMaxBatch ? (
-          <span className={hint}>
-            {t(
-              `${voucherMaxBatch} at a time`,
-              `每次最多 ${voucherMaxBatch} 张`,
-            )}
-          </span>
-        ) : null}
-      </div>
-      {note}
-      <Summary rows={summary(n)} />
-    </SellingDialog>
-  );
-}
-
-/** A new multiplier for a listing; the price keeps following the rate. */
-export function PriceDialog({
-  work,
-  listing,
-  pricing,
-  onCancel,
-  onDone,
-}: {
-  work: Actions;
-  listing: Listing;
-  pricing: VoucherPricing;
-  onCancel: () => void;
-  onDone: () => void;
-}) {
-  const t = useVText();
-  const multiplier = useMultiplier(pricing, listing.effectiveBps);
-  const now =
-    listing.priceMinor !== null
-      ? t(
-          ` (${money(listing.priceMinor, listing.currency)} each now)`,
-          `（当前每张 ${money(listing.priceMinor, listing.currency)}）`,
-        )
-      : "";
-  return (
-    <SellingDialog
-      title={t(
-        `Price of ${faceLabel(listing.faceMinor)} cards`,
-        `修改 ${faceLabel(listing.faceMinor)} 售价倍率`,
-      )}
-      work={work}
-      onCancel={onCancel}
-      canSubmit={
-        multiplier.bps !== null && multiplier.bps !== listing.multiplierBps
-      }
-      onSubmit={() =>
-        void work.run(
-          {
-            action: "reprice",
-            listingId: listing.id,
-            version: listing.version,
-            multiplierBps: multiplier.bps!,
-          },
-          onDone,
-        )
-      }
-      submit={t("Save multiplier", "保存倍率")}
-    >
-      {listing.effectiveBps !== listing.multiplierBps ? (
-        <p role="status" className={amberNote}>
-          {t(
-            `The allowed range changed: this listing was set to ${multiplierText(listing.multiplierBps)} and now sells at ${multiplierText(listing.effectiveBps)}.`,
-            `倍率范围已调整：该挂售原设 ${multiplierText(listing.multiplierBps)}，目前按 ${multiplierText(listing.effectiveBps)} 出售。`,
-          )}
-        </p>
-      ) : null}
-      <MultiplierField
-        autoFocus
-        currency={listing.currency}
-        face={listing.faceMinor}
-        pricing={pricing}
-        value={multiplier.value}
-        onChange={multiplier.setValue}
-        bps={multiplier.bps}
-      />
-      <p className="text-xs text-slate-500">
-        {t(
-          `Now ${multiplierText(listing.effectiveBps)}${now}. Orders already placed keep their price.`,
-          `现为 ${multiplierText(listing.effectiveBps)}${now}；已下单的订单按下单时的价格成交。`,
-        )}
-      </p>
-    </SellingDialog>
-  );
-}
-
-/** Step 2 of an export: download every file, then activate the codes. */
-export function ExportDraftDialog({
-  work,
-  draft,
-  expiresAt,
-  paused,
-  onClose,
-  onActivated,
-}: {
-  work: Actions;
-  draft: Receipt;
-  expiresAt: string | undefined;
-  /** Wallet transfers are paused: activating waits until they resume. */
-  paused: boolean;
-  onClose: () => void;
-  onActivated: () => void;
-}) {
-  const t = useVText();
-  const [downloaded, setDownloaded] = React.useState<number[]>([]);
-  const files = React.useMemo(() => {
-    const groups = new Map<number, string[]>();
-    for (const { faceMinor, code } of draft.codes ?? []) {
-      const group = groups.get(faceMinor);
-      if (group) group.push(code);
-      else groups.set(faceMinor, [code]);
-    }
-    return [...groups.entries()].sort(([a], [b]) => a - b);
-  }, [draft]);
-  const saved =
-    files.length > 0 && files.every(([f]) => downloaded.includes(f));
-  const step = (n: number, on: boolean, text: string) => (
-    <li className="flex items-center gap-2">
-      <span
-        aria-hidden
-        className={cn(
-          "grid size-6 shrink-0 place-items-center rounded-full text-xs font-semibold tabular-nums",
-          on ? "bg-sky-100 text-sky-800" : "bg-slate-100 text-slate-500",
-        )}
-      >
-        {n}
-      </span>
-      <span className={on ? "font-medium text-slate-900" : "text-slate-500"}>
-        {text}
-      </span>
-    </li>
-  );
-  return (
-    <SellingDialog
-      title={t("Export cards as TXT", "导出 TXT")}
-      work={work}
-      onCancel={onClose}
-      cancelLabel={t("Later", "稍后")}
-      canSubmit={saved && !paused}
-      onSubmit={() =>
-        void work.run(
-          {
-            action: "activateExport",
-            exportId: draft.id,
-            token: draft.token!,
-          },
-          onActivated,
-        )
-      }
-      submit={t("Activate codes", "启用卡密")}
-    >
-      <ol className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
-        {step(1, !saved, t("Download the file", "下载文件"))}
-        {step(2, saved, t("Activate the codes", "启用卡密"))}
-      </ol>
-      <div className="grid gap-2">
-        {files.map(([face, codes]) => (
-          <button
-            key={face}
-            type="button"
-            className={cn(action, "justify-between")}
-            onClick={() => {
-              downloadCodes(codes, `${draft.id}-USD-${face / 100}`);
-              setDownloaded((old) =>
-                old.includes(face) ? old : [...old, face],
-              );
-            }}
-          >
-            <span className="inline-flex items-center gap-1.5">
-              <Download className="h-4 w-4" aria-hidden />
-              {faceLabel(face)} × {codes.length}
-            </span>
-            <span
-              className={
-                downloaded.includes(face)
-                  ? "text-emerald-700"
-                  : "text-slate-400"
-              }
-            >
-              {downloaded.includes(face)
-                ? t("Downloaded", "已下载")
-                : t("Download TXT", "下载 TXT")}
-            </span>
-          </button>
-        ))}
-      </div>
-      <p className="text-sm text-slate-600">
-        {t(
-          "Once active, whoever holds a code can redeem it. Keep the file safe; this page cannot show the codes again.",
-          "启用后，持有卡密的人即可兑换。请妥善保存文件，页面不会再次显示卡密。",
-        )}
-      </p>
-      {paused ? (
-        <p
-          role="status"
-          className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-800"
-        >
-          {t(
-            "Wallet transfers are paused, so the codes cannot be activated now. Keep the files; activate once transfers resume, before the deadline.",
-            "钱包暂停转出期间不能启用卡密。请保存好文件，恢复后在截止前启用。",
-          )}
-        </p>
-      ) : null}
-      {expiresAt ? (
-        <p className="text-xs text-slate-500">
-          {t("Activate by", "启用截止")} {new Date(expiresAt).toLocaleString()}
-          {t(
-            "; an unactivated draft is voided and the cards return to unused.",
-            "，逾期未启用自动作废，卡密回到未使用。",
-          )}
-        </p>
-      ) : null}
     </SellingDialog>
   );
 }

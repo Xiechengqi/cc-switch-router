@@ -65,6 +65,10 @@ const WEBHOOK_KEY_GRACE_MINUTES: i64 = 10;
 // The latter is recorded only by the guarded cutover API, never by a fixture.
 const MARKET_WALLET_CUTOVER_IMPLEMENTED: bool = true;
 
+fn voucher_code_aad(card_id: &str) -> String {
+    format!("voucher-code:v1:{card_id}")
+}
+
 fn topup_auto_close_deadline(created_at: chrono::DateTime<Utc>) -> String {
     (created_at + chrono::Duration::minutes(TOPUP_AUTO_CLOSE_MINUTES)).to_rfc3339()
 }
@@ -135,6 +139,41 @@ impl MarketPaymentsRuntime {
             reconcile_wakeup: Arc::new(tokio::sync::Notify::new()),
             instruction_lookups: Arc::new(Mutex::new(HashMap::new())),
         }
+    }
+
+    /// Voucher codes are sealed with the payment key ring, bound to their
+    /// card so a ciphertext cannot be moved to another card.
+    pub fn seal_voucher_code(
+        &self,
+        card_id: &str,
+        code: &str,
+    ) -> Result<(String, String, i64), AppError> {
+        let (ciphertext, nonce) = self.cipher.seal(code, &voucher_code_aad(card_id))?;
+        Ok((ciphertext, nonce, self.cipher.version))
+    }
+
+    pub fn open_voucher_code(
+        &self,
+        card_id: &str,
+        ciphertext: &str,
+        nonce: &str,
+        key_version: i64,
+    ) -> Result<zeroize::Zeroizing<String>, AppError> {
+        self.cipher
+            .open(ciphertext, nonce, &voucher_code_aad(card_id), key_version)
+    }
+
+    /// The keyed lookup tag stored for a new voucher code.
+    pub fn voucher_code_tag(&self, code: &str) -> Result<String, AppError> {
+        self.voucher_code_tags(code)
+            .into_iter()
+            .next()
+            .ok_or_else(|| AppError::Internal("market payment key unavailable".into()))
+    }
+
+    /// Every tag a stored voucher code may carry, one per key version.
+    pub fn voucher_code_tags(&self, code: &str) -> Vec<String> {
+        self.cipher.lookup_tags("voucher-code-lookup:v1", code)
     }
 
     /// The gateway delivers from a small set of egress addresses, often in
@@ -7840,6 +7879,7 @@ pub async fn run_service(
     });
     let voucher_task = tokio::spawn(crate::market_vouchers::run_housekeeping(
         state.store.clone(),
+        state.market_payments.clone(),
         shutdown.clone(),
     ));
     // Income settlement must not wait behind slow or unavailable payment

@@ -471,6 +471,14 @@ function OrderView({
           {t("Pay by", "付款期限")} {new Date(deadline).toLocaleString()}
         </p>
       )}
+      {!admin && buyer && awaiting && (
+        <p className="text-xs leading-5 text-slate-500">
+          {t(
+            "Cancelling within 5 minutes of ordering is free. Later cancellations and expired orders count as unpaid; 5 within 24 hours pause buying for 3 hours.",
+            "下单 5 分钟内取消不计入记录；之后取消或超时未付款计为未付款，24 小时内累计 5 笔将暂停下单 3 小时。",
+          )}
+        </p>
+      )}
       {awaiting && clock >= deadline && (
         <p
           role="status"

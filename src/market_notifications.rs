@@ -67,6 +67,12 @@ pub(crate) const KINDS: &[NotificationKind] = &[
         subject_zh: "卡密订单已更新",
     },
     NotificationKind {
+        kind: "voucher_card_redeemed",
+        mandatory: true,
+        subject_en: "Voucher redeemed by another account",
+        subject_zh: "卡密已被他人兑换",
+    },
+    NotificationKind {
         kind: "voucher_seller_changed",
         mandatory: true,
         subject_en: "Voucher selling status updated",

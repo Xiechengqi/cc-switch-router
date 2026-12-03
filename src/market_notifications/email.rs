@@ -126,6 +126,8 @@ pub(super) fn destination(item: &Claimed, dashboard: &str) -> Option<String> {
         // Sellers work under "Selling"; buyers find their orders under the shop's "Mine".
         if item.event_kind == "voucher_seller_changed" {
             url.query_pairs_mut().append_pair("view", "selling");
+        } else if item.event_kind == "voucher_card_redeemed" {
+            url.query_pairs_mut().append_pair("view", "mine");
         } else if let Some(id) = field(&item.payload, "orderId") {
             let view = if field(&item.payload, "role") == Some("seller") {
                 "selling"
@@ -262,6 +264,10 @@ pub(super) fn render(item: &Claimed, dashboard: &str) -> (String, String, String
         "voucher_order_updated" => (
             "Voucher order updated",
             "Open the order to review payment, delivery or dispute information.",
+        ),
+        "voucher_card_redeemed" => (
+            "Voucher redeemed by another account",
+            "Another account redeemed one of your vouchers with its code, and its value went to that account's wallet. If you did not share this code, review who could see your exported codes.",
         ),
         "voucher_seller_changed" => {
             if p.get("suspended").and_then(Value::as_bool) == Some(false) {

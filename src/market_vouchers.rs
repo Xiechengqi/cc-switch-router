@@ -96,34 +96,8 @@ struct SignedCommand<T> {
     actor: String,
     command: T,
 }
-/// Unused cards of one face value are interchangeable, so commands name a
-/// face and a count; the oldest unfrozen held cards are taken.
-fn pick_held(
-    c: &Connection,
-    user: &str,
-    face: i64,
-    quantity: i64,
-) -> Result<Vec<String>, AppError> {
-    if !FACES.contains(&face) || !(1..=MAX_BATCH as i64).contains(&quantity) {
-        return Err(invalid("Select between 1 and 100 cards of one face value"));
-    }
-    let ids = c
-        .prepare(
-            "SELECT id FROM market_voucher_cards
-             WHERE holder=?1 AND state='held' AND face_minor=?2 AND frozen=0 ORDER BY id LIMIT ?3",
-        )
-        .storage()?
-        .query_map(params![user, face, quantity], |r| r.get::<_, String>(0))
-        .storage()?
-        .collect::<crate::db::Result<Vec<_>>>()
-        .storage()?;
-    if ids.len() as i64 != quantity {
-        return Err(conflict(
-            "Not enough unused cards of this face value; refresh and review",
-        ));
-    }
-    Ok(ids)
-}
+/// The key ring that seals card codes and keys their lookup tags.
+type Vault = crate::market_payments::MarketPaymentsRuntime;
 /// How buyers pay a seller: one setup per seller, copied onto each of their
 /// listings so orders can snapshot it.
 #[derive(Serialize, Deserialize)]
@@ -143,67 +117,38 @@ struct Payment {
     deny_unknown_fields
 )]
 enum Action {
+    /// Issues cards from the caller's balance; with `list_multiplier_bps` the
+    /// new cards are listed at that price in the same step.
     Issue {
         face_minor: i64,
         quantity: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        list_multiplier_bps: Option<i64>,
     },
-    RedeemCard {
-        card_id: String,
-    },
-    RedeemCode {
-        code: String,
-    },
-    /// Redeems unused cards of one face value back into the wallet.
-    RedeemHeld {
-        face_minor: i64,
-        quantity: i64,
-    },
-    PrepareExport {
-        face_minor: i64,
-        quantity: i64,
-    },
-    ActivateExport {
-        export_id: String,
-        token: String,
-    },
-    CancelExport {
-        export_id: String,
-    },
+    /// Redeems a code: anyone holding it may redeem an unused or listed card.
+    RedeemCode { code: String },
+    /// Redeems the caller's own unused cards into their wallet.
+    RedeemCards { card_ids: Vec<String> },
+    /// Shows the codes of the caller's unused cards (one flip or an export).
+    RevealCodes { card_ids: Vec<String> },
     /// Creates or replaces the seller's payment setup (version 0 creates it)
     /// and copies it onto their active listings.
-    SavePayment {
-        version: i64,
-        payment: Payment,
-    },
-    /// Lists unused cards of one face value, priced at the face value (at the
-    /// live rate in CNY) times `multiplier_bps`, paid through the seller's
-    /// payment setup. A seller has at most one listing per face.
-    Publish {
-        face_minor: i64,
-        quantity: i64,
+    SavePayment { version: i64, payment: Payment },
+    /// Lists unused cards, priced at the face value (at the live rate in CNY)
+    /// times `multiplier_bps`, paid through the seller's payment setup. Each
+    /// card joins the seller's listing for its face and multiplier (a price
+    /// tier), and its code is replaced so no copy seen before stays valid.
+    ListCards {
+        card_ids: Vec<String>,
         multiplier_bps: i64,
     },
-    Reprice {
-        listing_id: String,
-        version: i64,
+    /// Moves listed cards to another price tier.
+    RepriceCards {
+        card_ids: Vec<String>,
         multiplier_bps: i64,
     },
-    Delist {
-        listing_id: String,
-        version: i64,
-    },
-    /// Adds more held cards of the same face to an active listing.
-    Restock {
-        listing_id: String,
-        version: i64,
-        quantity: i64,
-    },
-    /// Returns some unreserved cards from a listing to the seller's inventory.
-    Withdraw {
-        listing_id: String,
-        version: i64,
-        quantity: i64,
-    },
+    /// Returns listed cards that no order holds to the seller's unused cards.
+    UnlistCards { card_ids: Vec<String> },
     /// `price_minor` is the unit price the buyer saw; a rate move since then
     /// refuses the order so they review the new price.
     Buy {
@@ -444,10 +389,17 @@ impl Action {
             Self::Issue {
                 face_minor,
                 quantity,
+                ..
             } => amount_risk(face_minor.saturating_mul(*quantity), Risk::None),
-            Self::ActivateExport { export_id, .. } => {
-                let total=c.query_row("SELECT total_minor FROM market_voucher_exports WHERE id=?1 AND holder=?2 AND state='draft'",params![export_id,actor.user_id],|r|r.get(0)).optional().storage()?;
-                total.map_or(Risk::None, |n| amount_risk(n, Risk::Confirm))
+            // A bulk reveal of $500 or more needs the password; a smaller one
+            // (a single flip) only the device signature.
+            Self::RevealCodes { card_ids } => {
+                let mut total = 0_i64;
+                for card in card_ids.iter().take(MAX_BATCH) {
+                    let face: Option<i64> = c.query_row("SELECT face_minor FROM market_voucher_cards WHERE id=?1 AND holder=?2 AND state='held'",params![card,actor.user_id],|r|r.get(0)).optional().storage()?;
+                    total = total.saturating_add(face.unwrap_or(0));
+                }
+                amount_risk(total, Risk::None)
             }
             Self::Order {
                 order_id,
@@ -480,14 +432,16 @@ fn confirm(c: &Connection, a: &AuthSession, risk: Risk) -> Result<(), AppError> 
     Ok(())
 }
 
-pub(crate) fn housekeeping_tx(c: &Connection, time: &str) -> Result<(), AppError> {
-    cards::expire_exports(c, time)?;
+pub(crate) fn housekeeping_tx(c: &Connection, vault: &Vault, time: &str) -> Result<(), AppError> {
+    cards::backfill_codes(c, vault)?;
+    cards::prune_failures(c, time)?;
     trust::prune_attempts_tx(c, time)?;
     orders::expire_orders(c, time)
 }
-/// Expires drafts and unpaid orders every 30 seconds.
+/// Expires unpaid orders and gives older cards their codes every 30 seconds.
 pub(crate) async fn run_housekeeping(
     store: crate::store::AppStore,
+    vault: std::sync::Arc<Vault>,
     mut shutdown: tokio::sync::watch::Receiver<bool>,
 ) {
     let mut timer = tokio::time::interval(std::time::Duration::from_secs(30));
@@ -500,7 +454,7 @@ pub(crate) async fn run_housekeeping(
                     conn.transaction_with_behavior(crate::db::TransactionBehavior::Immediate)
                         .storage()
                         .and_then(|tx| {
-                            housekeeping_tx(&tx, &crate::market_wallet::now())?;
+                            housekeeping_tx(&tx, &vault, &crate::market_wallet::now())?;
                             tx.commit().storage()
                         })
                 };

@@ -5,7 +5,8 @@
  * Tabs match the Share and Client markets:
  *   - Shop (public): the listings. Its "Mine" filter shows the buyer's orders,
  *     their cards and the code redeem form (`?view=mine`);
- *   - Selling (`?view=selling`): sales orders, issuing, listing and exporting;
+ *   - Selling (`?view=selling`): sales orders and every card, one per tile:
+ *     issue, list, reprice, withdraw, export or redeem;
  *   - Audit (`?view=audit`): voucher orders and cases for the finance owner
  *     and dispute handlers.
  * `?order=` opens one order and `?cardOrder=` narrows the cards to one order.
@@ -298,7 +299,7 @@ function SignedInMarket({
     // A pulse picks up a wallet pause or resume while the page is open.
   }, [work.revision, work.pulse]);
 
-  // The Selling tab stays mounted while hidden (an export draft must survive);
+  // The Selling tab stays mounted while hidden (a selection survives a tab switch);
   // a pulse of 0 stops its polling, and the next real pulse refreshes it on return.
   const sellingWork = view === "selling" ? work : { ...work, pulse: 0 };
 
@@ -382,7 +383,7 @@ function SignedInMarket({
           }}
         />
       ) : null}
-      {/* Kept mounted once opened so an unsaved export draft survives a tab switch. */}
+      {/* Kept mounted once opened so a card selection survives a tab switch. */}
       {visitedSelling ? (
         <div hidden={view !== "selling"} className="grid min-w-0 gap-5">
           <VoucherOrders
@@ -402,6 +403,7 @@ function SignedInMarket({
                 access={access}
                 work={sellingWork}
                 orderFilter={view === "selling" ? linked.cardOrder : ""}
+                onClearFilter={() => choose("selling", { order: linked.order })}
               />
             ) : accessError ? (
               <p role="alert" className={errorLine}>
