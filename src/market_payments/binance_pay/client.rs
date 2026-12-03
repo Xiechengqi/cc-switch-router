@@ -132,8 +132,12 @@ struct AccountEnvelope {
     uid: serde_json::Value,
 }
 
+/// Binance omits the flags that do not apply to a key, so a missing flag is
+/// an ungranted permission. Unknown `enable*`/`permit*` flags still count as
+/// dangerous unless explicitly false, and a missing `enableReading` fails
+/// verification.
 #[derive(Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 struct ApiRestrictions {
     enable_reading: bool,
     enable_withdrawals: bool,
