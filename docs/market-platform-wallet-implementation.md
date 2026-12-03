@@ -275,7 +275,7 @@ Owner 收到的是 DujiaoPay 商户实际入金资产，Router 给出的却是 U
 
 - 订单保存建单、`order.method_selected` 和查单返回的 `gateway_chain/gateway_token_id/pay_address/payable_amount/fx_rate/gateway_expires_at`。
 - 入账前除既有身份与回执校验外还要求：`paid_source = chain`；`token_id` 属于该订单冻结的允许方式（直付订单为固定 token）且与链一致；确认数不低于官方各链最低确认数（`src/market_payments/chains.rs`）；`settled_amount` 不少于锁定的 `payable_amount`（仅 USDT/USDC/USDT0 等美元稳定币上，恰等于法币面额时视为网关以法币口径报告；TRX/ETH/BNB 不适用）。不在内置链表中的 `token_id` 无法校验链与确认数，一律进入 `paid_method_not_allowed` 核对。失败分别进入 `paid_method_not_allowed`、`paid_confirmations_low`、`paid_amount_short`、`paid_source_manual` 核对单。`settled_amount` 的确切口径须以真实商户 fixture 锁定。
-- 渠道 `order_mode = direct` 时买家选择 token，建单固定链与币；`GET /v1/market-wallet/topups/:id/payment-instructions` 每单每 5 秒最多一次认证查单，只在可付时返回地址与精确金额，站内展示二维码、倒计时与确认进度。
+- 渠道 `order_mode = direct` 时买家选择 token，建单固定链与币。报价与 token 绑定，所以表单总会预选一个：买家上次选的（`localStorage` 键 `walletTopupMethod`，只存公开的 token id），否则按 `defaultPaymentTokenId` 先 USDT 后 USDC、非以太坊主网优先；否则在买家选择前没有报价，维护费提示和支付按钮都出不来。充值方式（`walletTopupKind`）和金额（`walletTopupAmount`，改过才存）也记在浏览器里；没有记录时金额默认 $1，欠费跳转带来的金额优先。`GET /v1/market-wallet/topups/:id/payment-instructions` 每单每 5 秒最多一次认证查单，只在可付时返回地址与精确金额，站内展示二维码、倒计时与确认进度。
 - 自迁移 0152 起站内直付是 DujiaoPay 的默认模式。DujiaoPay 托管收银台返回 `X-Frame-Options: DENY`，无法嵌入弹窗，只能开新标签页；直付则在钱包页弹窗内完成。
   - 新建渠道：所填付款方式非空且都在内置链表（`token_rail`）中时，设置行写成 `direct`，否则保持 `cashier`。
   - 0152 把未归档、仍为 `cashier`、付款方式非空的 DujiaoPay 渠道改为 `direct`，并把设置 `version` 加 1，旧模式下的报价随之失效。已建的订单保留建单时的模式。Owner 仍可在渠道设置里切回托管收银台。

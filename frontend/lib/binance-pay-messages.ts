@@ -2,6 +2,7 @@
 
 export const binancePayMessagesEn = {
   "marketWallet.topupMethod.binance_pay": "Binance Pay",
+  "marketWallet.topupMethodHint.binance_pay": "Transfer in the Binance app · USDT / USDC at 1:1",
 
   // Top-up form
   "binancePay.form.currency": "Pay with",
@@ -215,6 +216,7 @@ export const binancePayMessagesEn = {
 
 export const binancePayMessagesZh: Record<keyof typeof binancePayMessagesEn, string> = {
   "marketWallet.topupMethod.binance_pay": "币安支付",
+  "marketWallet.topupMethodHint.binance_pay": "币安 App 内转账 · USDT / USDC 1:1 到账",
 
   "binancePay.form.currency": "支付币种",
   "binancePay.form.currencyBusy": "此金额正有人在付，暂不可选",

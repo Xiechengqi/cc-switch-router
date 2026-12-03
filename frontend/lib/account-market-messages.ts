@@ -2,6 +2,8 @@
 export const accountMarketMessagesEn = {
   "marketWallet.topupMethod": "Top-up method",
   "marketWallet.topupMethod.crypto": "Cryptocurrency",
+  "marketWallet.topupMethodHint.crypto": "On-chain transfer · {coins}",
+  "marketWallet.topupMethodHint.cryptoAny": "On-chain transfer in USDT, USDC and more",
 
   "walletQuick.title": "Platform balance",
   "walletQuick.available": "Available",
@@ -55,6 +57,8 @@ export const accountMarketMessagesEn = {
 export const accountMarketMessagesZh: Record<keyof typeof accountMarketMessagesEn, string> = {
   "marketWallet.topupMethod": "充值方式",
   "marketWallet.topupMethod.crypto": "加密货币",
+  "marketWallet.topupMethodHint.crypto": "链上转账 · {coins}",
+  "marketWallet.topupMethodHint.cryptoAny": "USDT、USDC 等链上转账",
 
   "walletQuick.title": "平台余额",
   "walletQuick.available": "可用余额",

@@ -9,7 +9,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { Button } from "@heroui/react";
-import { ArrowRight, CheckCircle2, CreditCard, Loader2, Ticket } from "lucide-react";
+import { ArrowRight, CheckCircle2, Coins, CreditCard, Loader2, Ticket, Wallet } from "lucide-react";
 import { CompactSelect } from "@/components/common/compact-select";
 import { InfoHint } from "@/components/common/info-hint";
 import { useLocaleText } from "@/components/i18n/locale-provider";
@@ -28,7 +28,7 @@ import {
   type BinancePayCurrency,
 } from "@/lib/binance-pay-api";
 import type { MessageKey } from "@/lib/i18n";
-import { paymentTokenLabel } from "@/lib/market-payment-tokens";
+import { defaultPaymentTokenId, paymentTokenLabel } from "@/lib/market-payment-tokens";
 import {
   createMarketWalletTopup,
   getMarketWalletChannels,
@@ -48,7 +48,7 @@ import {
   walletTopupCheckoutHref,
 } from "@/lib/market-wallet-money";
 import { voucherMarketHref } from "@/lib/dashboard-nav";
-import { topupMethodOptions } from "@/lib/topup-methods";
+import { topupMethodOptions, type TopupMethod } from "@/lib/topup-methods";
 import { quoteWalletTopup, type TopupQuote } from "@/lib/wallet-policy-api";
 import { walletErrorText } from "@/lib/wallet-errors";
 
@@ -66,6 +66,34 @@ function binanceCurrencyOf(order: Pick<MarketWalletTopup, "paymentTokenId">): Bi
  * Per tab: a refresh keeps it, other tabs never see it.
  */
 const OPEN_CASHIER_KEY = "walletOpenCashier";
+
+/**
+ * The buyer's last choices, per browser. Only public values are kept: a
+ * top-up method ("crypto"), a token id ("bsc-usdt") and an amount ("25.00").
+ */
+const TOPUP_KIND_KEY = "walletTopupKind";
+const METHOD_KEY = "walletTopupMethod";
+const AMOUNT_KEY = "walletTopupAmount";
+
+function remembered(key: string) {
+  try { return window.localStorage.getItem(key) ?? ""; } catch { return ""; }
+}
+
+function remember(key: string, value: string) {
+  try { window.localStorage.setItem(key, value); } catch { /* The default is picked again next time. */ }
+}
+
+/** Keeps an amount the buyer chose or typed, once it parses. */
+function rememberAmount(value: string) {
+  const minor = parseUsdMinor(value);
+  if (minor != null && minor > 0) remember(AMOUNT_KEY, (minor / 100).toFixed(2));
+}
+
+const TOPUP_KIND_ICON: Record<TopupMethod, { icon: typeof Coins; className: string }> = {
+  crypto: { icon: Coins, className: "bg-sky-50 text-sky-700 ring-sky-200" },
+  // Binance's own yellow, kept to the icon tile like the cashier does.
+  binance_pay: { icon: Wallet, className: "bg-[#F0B90B]/15 text-[#8A6A00] ring-[#F0B90B]/40" },
+};
 
 function storeOpenCashierId(orderId: string | null) {
   try {
@@ -165,6 +193,13 @@ export function VoucherBuyPanel({ onNavigate }: { onNavigate?: () => void }) {
       </Link>
     </div>
   );
+}
+
+/** One line under each top-up method: what the buyer pays with. */
+function topupMethodHint(method: TopupMethod, methods: readonly { tokenId: string; symbol?: string | null }[], t: ReturnType<typeof useLocaleText>["t"]) {
+  if (method === "binance_pay") return t("marketWallet.topupMethodHint.binance_pay");
+  const coins = [...new Set(methods.map((m) => (m.symbol || paymentTokenLabel(m.tokenId).symbol).toUpperCase()))];
+  return coins.length ? t("marketWallet.topupMethodHint.crypto", { coins: coins.join(" · ") }) : t("marketWallet.topupMethodHint.cryptoAny");
 }
 
 export function WalletTopupForm({
@@ -309,11 +344,14 @@ export function WalletTopupForm({
       setAmount((current) => current || suggestedAmount);
     }
   }, [suggestedAmount]);
-  // Fixed rule: start from a common amount so paying is one tap.
+  // Start from the buyer's last amount, else the default, so paying is one tap.
+  // A shortfall link's amount (above) wins over both.
   React.useEffect(() => {
     if (!bounds || suggestedAmount) return;
-    const preset = DEFAULT_TOPUP_MINOR >= bounds.min && DEFAULT_TOPUP_MINOR <= bounds.max ? DEFAULT_TOPUP_MINOR : bounds.min;
-    setAmount((current) => current || (preset / 100).toFixed(2));
+    const saved = remembered(AMOUNT_KEY);
+    const preset = saved && parseTopupMinor(saved, bounds) != null ? saved
+      : ((DEFAULT_TOPUP_MINOR >= bounds.min && DEFAULT_TOPUP_MINOR <= bounds.max ? DEFAULT_TOPUP_MINOR : bounds.min) / 100).toFixed(2);
+    setAmount((current) => current || preset);
   }, [bounds?.min, bounds?.max, suggestedAmount]);
 
   React.useEffect(() => {
@@ -334,7 +372,11 @@ export function WalletTopupForm({
     if (version !== channelReloadVersionRef.current) return;
     const options = topupMethodOptions(nextChannels);
     setChannels(nextChannels);
-    setChannelId((current) => options.some((option) => option.channel.id === current) ? current : options[0]?.channel.id || "");
+    setChannelId((current) => {
+      if (options.some((option) => option.channel.id === current)) return current;
+      const saved = options.find((option) => option.method === remembered(TOPUP_KIND_KEY));
+      return (saved ?? options[0])?.channel.id || "";
+    });
   }, []);
 
   React.useEffect(() => {
@@ -388,11 +430,16 @@ export function WalletTopupForm({
   }, [active, channelId, parsedAmount, directChannel, tokenId, methodReady, quoteFingerprint, wallet.canTopup, quoteRefresh, quoteExpired, refreshChannels, t]);
 
   React.useEffect(() => {
-    // A payment method belongs to one channel; a single method is preselected,
-    // several require an explicit choice because they settle on different chains.
-    setTokenId((current) => channelMethods.some((method) => method.tokenId === current)
-      ? current
-      : channelMethods.length === 1 ? channelMethods[0].tokenId : "");
+    // A payment method belongs to one channel. One is always selected, so the
+    // fee and the pay button show at once: the buyer's last choice, otherwise
+    // a stablecoin on a low-fee chain. The chain stays visible in the method
+    // list and again in the payment dialog, next to the address.
+    setTokenId((current) => {
+      const ids = channelMethods.map((method) => method.tokenId);
+      if (ids.includes(current)) return current;
+      const saved = remembered(METHOD_KEY);
+      return ids.includes(saved) ? saved : defaultPaymentTokenId(ids);
+    });
   }, [channelMethods]);
 
   React.useEffect(() => {
@@ -668,13 +715,33 @@ export function WalletTopupForm({
     <>
     <form className="grid min-w-0 content-start gap-4" data-topup-channel={channelId} onSubmit={submitTopup}>
       {wallet.mode === "shadow" ? <p className="text-sm text-muted-foreground">{t("marketWallet.shadow")}</p> : null}
-      {methodOptions.length > 1 ? <div className="grid min-w-0 gap-1 text-sm">
-        <span>{t("marketWallet.topupMethod")}</span>
+      {methodOptions.length > 1 ? <div className="grid min-w-0 gap-1.5 text-sm">
+        <span className="font-medium text-slate-700">{t("marketWallet.topupMethod")}</span>
         <CompactSelect
-          ariaLabel={t("marketWallet.topupMethod")} className="w-full" triggerClassName="h-11"
-          value={channelId} onChange={(value) => { setChannelId(value); idempotencyRef.current = null; }}
+          ariaLabel={t("marketWallet.topupMethod")} className="w-full" triggerClassName="min-h-14 rounded-xl py-2 pl-2.5"
+          value={channelId}
+          onChange={(value) => {
+            setChannelId(value);
+            const method = methodOptions.find((option) => option.channel.id === value)?.method;
+            if (method) remember(TOPUP_KIND_KEY, method);
+            idempotencyRef.current = null;
+          }}
           disabled={disabled}
-          options={methodOptions.map((option) => ({ value: option.channel.id, label: t(`marketWallet.topupMethod.${option.method}`) }))}
+          options={methodOptions.map((option) => {
+            const label = t(`marketWallet.topupMethod.${option.method}`);
+            const { icon: Icon, className } = TOPUP_KIND_ICON[option.method];
+            const hint = topupMethodHint(option.method, option.channel.methods ?? [], t);
+            return {
+              value: option.channel.id, label,
+              content: <span className="flex min-w-0 items-center gap-3">
+                <span className={`grid size-9 shrink-0 place-items-center rounded-lg ring-1 ring-inset ${className}`} aria-hidden="true"><Icon className="size-[18px]" /></span>
+                <span className="grid min-w-0 gap-0.5">
+                  <span className="truncate text-sm font-semibold text-slate-900">{label}</span>
+                  <span className="truncate text-xs font-normal text-slate-500">{hint}</span>
+                </span>
+              </span>,
+            };
+          })}
         />
       </div> : null}
       {selectedChannel?.canary ? <span className="flex items-center gap-1 text-xs"><WalletBadge tone="warning" pulse>{t("marketWallet.canaryBadge")}</WalletBadge><InfoHint>{t("marketWallet.canaryHelp")}</InfoHint></span> : null}
@@ -687,7 +754,7 @@ export function WalletTopupForm({
             return <button
               key={minor} type="button" aria-pressed={pressed}
               disabled={!allowed || disabled}
-              onClick={() => { setAmount((minor / 100).toFixed(2)); setAmountTouched(true); idempotencyRef.current = null; }}
+              onClick={() => { setAmount((minor / 100).toFixed(2)); rememberAmount(String(minor / 100)); setAmountTouched(true); idempotencyRef.current = null; }}
               className={`min-h-12 rounded-xl border text-base font-semibold tabular-nums transition-all duration-200 ease-out focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 motion-reduce:transition-none ${pressed
                 ? "border-accent bg-accent/5 text-accent shadow-[0_4px_14px_rgba(0,82,255,0.18)]"
                 : "border-border bg-card hover:-translate-y-0.5 hover:border-accent/30 hover:shadow-sm motion-reduce:hover:translate-y-0"}`}
@@ -702,7 +769,7 @@ export function WalletTopupForm({
           <input
             id={amountId}
             inputMode="decimal" autoComplete="off" value={amount}
-            onChange={(event) => { setAmount(event.target.value); idempotencyRef.current = null; }}
+            onChange={(event) => { setAmount(event.target.value); rememberAmount(event.target.value); idempotencyRef.current = null; }}
             onBlur={() => setAmountTouched(true)}
             aria-invalid={!!amountError} aria-describedby={amountHelpId}
             className="h-12 min-w-0 rounded-xl border border-input bg-background pl-7 pr-3 text-base tabular-nums outline-2 outline-transparent focus-visible:outline-ring aria-invalid:border-destructive disabled:cursor-not-allowed disabled:opacity-50"
@@ -728,7 +795,7 @@ export function WalletTopupForm({
               <input
                 type="radio" name={`${idPrefix}-method`} value={method.tokenId}
                 checked={tokenId === method.tokenId} disabled={disabled}
-                onChange={() => { setTokenId(method.tokenId); idempotencyRef.current = null; }}
+                onChange={() => { setTokenId(method.tokenId); remember(METHOD_KEY, method.tokenId); idempotencyRef.current = null; }}
                 className="size-4 accent-primary"
               />
               <span className="grid min-w-0">
