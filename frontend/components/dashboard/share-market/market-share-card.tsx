@@ -5,6 +5,7 @@ import { ShareTerminationRowAction } from "@/components/market/share-termination
 import { ShareProviderStatusPanel } from "@/components/dashboard/share-provider-status-panel";
 import { MarketProviderLogos } from "@/components/dashboard/share-market/market-share-identity";
 import { SubdomainCopyButton } from "@/components/dashboard/subdomain-copy-button";
+import { ViolationBadge } from "@/components/dashboard/violation-badge";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import type { ShareMarketListing, ShareMarketSeat } from "@/lib/types";
 import { formatTokenMillions } from "@/lib/token-units";
@@ -378,6 +379,8 @@ export function MarketShareCard({
             </strong>
           )}
           {listing.subdomain ? <SubdomainCopyButton subdomain={listing.subdomain} /> : null}
+          {/* The seller's public label: the card stands for the seller's account. */}
+          <ViolationBadge count={listing.violations30d} />
         </div>
         {/* Price sits where the eye lands first: it is the one number every rider compares. */}
         <strong

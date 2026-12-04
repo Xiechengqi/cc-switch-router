@@ -11,6 +11,7 @@ import { InfoHint } from "@/components/common/info-hint";
 import { RentalHistorySection } from "@/components/common/rental-history-section";
 import { ExpandableRecordTable, RecordDetailList, type RecordTableColumn } from "@/components/common/expandable-record-table";
 import { useLocaleText } from "@/components/i18n/locale-provider";
+import { ViolationBadge } from "@/components/dashboard/violation-badge";
 import { ClientTerminationDialog } from "@/components/market/client-termination-dialog";
 import { MarketWalletRenewalCard } from "@/components/dashboard/market-wallet-renewal-card";
 import { MarketServiceDisputeControl } from "@/components/dashboard/market-service-dispute-control";
@@ -146,8 +147,8 @@ function RentalSection({ view, focusKey, revision, onChanged, onTerminationOpen 
   const money = (value: string) => formatWalletUnits(value, "$", locale);
   const date = (value: string | null) => value ? new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "short" }).format(new Date(value)) : "—";
   const columns: RecordTableColumn<ClientRentalRecord>[] = [
-    { id: "client", header: t("online.clientColumn"), cell: row => <div className="grid min-w-0 gap-0.5"><span className="truncate font-medium" title={clientRentalLabel(row)}>{clientRentalLabel(row)}</span><span className="truncate text-xs text-muted-foreground md:hidden">{row.providerEmail || "—"}</span></div> },
-    { id: "provider", header: t("account.market.col.provider"), minWidth: "md", cell: row => <span className="block truncate text-muted-foreground" title={row.providerEmail || undefined}>{row.providerEmail || "—"}</span> },
+    { id: "client", header: t("online.clientColumn"), cell: row => <div className="grid min-w-0 gap-0.5"><span className="truncate font-medium" title={clientRentalLabel(row)}>{clientRentalLabel(row)}</span><span className="flex min-w-0 items-center gap-1.5 md:hidden"><span className="truncate text-xs text-muted-foreground">{row.providerEmail || "—"}</span><ViolationBadge count={row.violations30d} /></span></div> },
+    { id: "provider", header: t("account.market.col.provider"), minWidth: "md", cell: row => <span className="flex min-w-0 items-center gap-1.5"><span className="truncate text-muted-foreground" title={row.providerEmail || undefined}>{row.providerEmail || "—"}</span><ViolationBadge count={row.violations30d} /></span> },
     { id: "status", header: t("account.market.col.status"), className: "w-20 sm:w-40", cell: row => <div className="grid gap-0.5"><span className="truncate">{t(row.status === "free" ? "shareMarket.free" : `rentalAudit.status.${row.status}`)}</span>{row.attention !== "none" ? <span className="truncate text-xs text-amber-800" title={t(`rentalAudit.attention.${row.attention}`)}>{t(`rentalAudit.attention.${row.attention}`)}</span> : null}</div> },
     ...(view === "history" ? [
       { id: "ended", header: t("rentalAudit.ended"), minWidth: "lg" as const, className: "w-40", cell: (row: ClientRentalRecord) => <span className="text-muted-foreground">{date(row.endedAt)}</span> },
@@ -308,7 +309,7 @@ function RentalDetail({ id, refreshKey, onChanged, onTerminationOpen, onForbidde
             <RecordDetailList
               items={[
                 { label: t("rentalAudit.status"), value: t(row.status === "free" ? "shareMarket.free" : `rentalAudit.status.${row.status}`) },
-                { label: t("account.market.col.provider"), value: row.providerEmail || "—" },
+                { label: t("account.market.col.provider"), value: <span className="inline-flex flex-wrap items-center gap-x-1.5">{row.providerEmail || "—"}<ViolationBadge count={row.violations30d} /></span> },
                 { label: t("rentalAudit.price"), value: price(row) },
                 { label: t("rentalAudit.ended"), value: date(row.endedAt) },
               ]}
@@ -387,7 +388,7 @@ function RentalDetail({ id, refreshKey, onChanged, onTerminationOpen, onForbidde
                 items={[
                   { label: t("clientRentals.recordId"), value: <span className="break-all">{row.id}</span> },
                   { label: t("online.clientColumn"), value: <span className="break-all">{clientRentalLabel(row)}</span> },
-                  { label: t("account.market.col.provider"), value: row.providerEmail || "—" },
+                  { label: t("account.market.col.provider"), value: <span className="inline-flex flex-wrap items-center gap-x-1.5">{row.providerEmail || "—"}<ViolationBadge count={row.violations30d} /></span> },
                   { label: t("rentalAudit.created"), value: date(row.createdAt) },
                   { label: t("rentalAudit.activated"), value: date(row.activatedAt) },
                   { label: t("rentalAudit.ended"), value: date(row.endedAt) },

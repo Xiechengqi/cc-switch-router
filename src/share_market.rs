@@ -307,6 +307,13 @@ pub struct ListingView {
     pub model_health_status: crate::models::ShareModelHealthStatus,
     pub live_model_health_status: crate::models::ShareModelHealthStatus,
     pub owner_email: String,
+    /// The listing owner's account: the seller the public label belongs to.
+    #[serde(skip)]
+    pub owner_user_id: String,
+    /// Seller's counted request-moderation blocks in the last 30 days;
+    /// omitted at 0 or when the count could not be read.
+    #[serde(rename = "violations30d", skip_serializing_if = "Option::is_none")]
+    pub violations_30d: Option<i64>,
     pub status: String,
     pub share_status: String,
     pub subdomain: String,
@@ -425,6 +432,14 @@ pub struct SubscriptionView {
     pub owner_email: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub renter_email: String,
+    /// The other party's account relative to the viewer (renter for the
+    /// owner, owner for the renter); `None` for anyone else.
+    #[serde(skip)]
+    pub counterparty_user_id: Option<String>,
+    /// The counterparty's counted request-moderation blocks in the last 30
+    /// days. Only the two parties ever get it; omitted at 0.
+    #[serde(rename = "violations30d", skip_serializing_if = "Option::is_none")]
+    pub violations_30d: Option<i64>,
     pub status: String,
     pub integrity_state: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -5256,6 +5271,8 @@ fn redact_public_subscription(subscription: &mut SubscriptionView) {
     subscription.release_reason = None;
     subscription.integrity_reason = None;
     subscription.integrity_violated_at = None;
+    subscription.counterparty_user_id = None;
+    subscription.violations_30d = None;
 }
 
 fn retain_public_catalog(catalog: &mut ShareMarketCatalog) {
@@ -5460,6 +5477,14 @@ fn subscription_view(
         apps,
         subdomain: record.subdomain,
         share_online,
+        counterparty_user_id: if is_owner {
+            Some(record.renter_user_id.clone())
+        } else if is_renter {
+            Some(record.owner_user_id.clone())
+        } else {
+            None
+        },
+        violations_30d: None,
         owner_email: record.owner_email,
         renter_email: record.renter_email,
         status: record.status,
@@ -6276,6 +6301,8 @@ impl AppStore {
                 model_health_status,
                 live_model_health_status,
                 owner_email,
+                owner_user_id,
+                violations_30d: None,
                 status,
                 share_status,
                 subdomain: subdomain.clone(),
@@ -6497,6 +6524,71 @@ fn apply_listing_recommendation_mode(
     }
 }
 
+/// A public-label slot: the account whose request-moderation count goes into
+/// the paired field.
+type ViolationSlot<'a> = (&'a str, &'a mut Option<i64>);
+
+/// Slots for a page of listings: the seller on each card when `sellers`, and
+/// on every seat rental the viewer is a party to, the other party.
+fn listing_violation_slots<'a>(
+    listings: &'a mut [ListingView],
+    sellers: bool,
+    slots: &mut Vec<ViolationSlot<'a>>,
+) {
+    for listing in listings {
+        let ListingView {
+            owner_user_id,
+            violations_30d,
+            seats,
+            ..
+        } = listing;
+        if sellers {
+            slots.push((owner_user_id.as_str(), violations_30d));
+        }
+        for subscription in seats
+            .iter_mut()
+            .filter_map(|seat| seat.subscription.as_mut())
+        {
+            subscription_violation_slot(subscription, slots);
+        }
+    }
+}
+
+/// The counterparty slot of a rental; nothing when the viewer is not a party.
+fn subscription_violation_slot<'a>(
+    subscription: &'a mut SubscriptionView,
+    slots: &mut Vec<ViolationSlot<'a>>,
+) {
+    let SubscriptionView {
+        counterparty_user_id,
+        violations_30d,
+        ..
+    } = subscription;
+    if let Some(account) = counterparty_user_id.as_deref() {
+        slots.push((account, violations_30d));
+    }
+}
+
+/// Fills every slot from one batched count read. A failed read leaves the
+/// slots empty (logged), so the response still goes out, without labels.
+/// Runs before the ETag is hashed, so a count change revalidates the page.
+async fn fill_violation_slots(state: &ServerState, slots: Vec<ViolationSlot<'_>>, surface: &str) {
+    if slots.is_empty() {
+        return;
+    }
+    let counts = {
+        let conn = state.store.conn.lock().await;
+        crate::request_moderation::store::violations_30d_or_empty(
+            &conn,
+            slots.iter().map(|(account, _)| account.to_string()),
+            surface,
+        )
+    };
+    for (account, slot) in slots {
+        *slot = counts.get(account).copied().filter(|count| *count > 0);
+    }
+}
+
 async fn list_catalog(
     State(state): State<ServerState>,
     headers: HeaderMap,
@@ -6518,6 +6610,11 @@ async fn list_catalog(
         .await
         .market_provider_recommendation_mode;
     apply_listing_recommendation_mode(&mut catalog, mode);
+    // Guests and signed-in buyers get the same seller count and nothing else:
+    // public seat rentals were redacted above, so only sellers have slots.
+    let mut slots = Vec::new();
+    listing_violation_slots(&mut catalog.listings, true, &mut slots);
+    fill_violation_slots(&state, slots, "share catalog").await;
     private_etag_json(&headers, &catalog)
 }
 
@@ -6527,7 +6624,7 @@ async fn list_my_listings(
 ) -> Result<Response, AppError> {
     let session = require_session(&state, &headers).await?;
     let active_subdomains = state.proxy.active_subdomains().await;
-    let catalog = state
+    let mut catalog = state
         .store
         .share_market_catalog_with_scope(
             Some(&session),
@@ -6535,6 +6632,10 @@ async fn list_my_listings(
             ShareMarketCatalogScope::Owner,
         )
         .await?;
+    // The seller's own listings: label each renter, not the seller.
+    let mut slots = Vec::new();
+    listing_violation_slots(&mut catalog.listings, false, &mut slots);
+    fill_violation_slots(&state, slots, "share owner listings").await;
     private_etag_json(
         &headers,
         &ShareMarketOwnedListings {
@@ -6557,7 +6658,7 @@ async fn list_my_rented_listings(
     let session = require_session(&state, &headers).await?;
     let active_subdomains = state.proxy.active_subdomains().await;
     let share_ids = query.share_id.map(|id| [id]);
-    let catalog = state
+    let mut catalog = state
         .store
         .share_market_catalog_filtered(
             Some(&session),
@@ -6566,6 +6667,9 @@ async fn list_my_rented_listings(
             share_ids.as_ref().map(|ids| ids.as_slice()),
         )
         .await?;
+    let mut slots = Vec::new();
+    listing_violation_slots(&mut catalog.listings, true, &mut slots);
+    fill_violation_slots(&state, slots, "share rented listings").await;
     private_etag_json(
         &headers,
         &ShareMarketOwnedListings {
@@ -6581,7 +6685,7 @@ async fn list_my_subscriptions(
 ) -> Result<Response, AppError> {
     let session = require_session(&state, &headers).await?;
     let active_subdomains = state.proxy.active_subdomains().await;
-    let page = state
+    let mut page = state
         .store
         .share_market_subscriptions_page(
             &session,
@@ -6590,6 +6694,12 @@ async fn list_my_subscriptions(
             query.limit.unwrap_or(5).clamp(1, 50),
         )
         .await?;
+    // The buyer's rental records: label each seller.
+    let mut slots = Vec::new();
+    for subscription in &mut page.subscriptions {
+        subscription_violation_slot(subscription, &mut slots);
+    }
+    fill_violation_slots(&state, slots, "share subscriptions").await;
     private_etag_json(&headers, &page)
 }
 

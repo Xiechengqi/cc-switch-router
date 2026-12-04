@@ -2661,6 +2661,10 @@ pub struct ShareUserLimitStatusRow {
     pub percent: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resets_at: Option<String>,
+    /// The account's site-wide counted request-moderation blocks in the last
+    /// 30 days. Filled for Share managers (owner, admin) only; omitted at 0.
+    #[serde(rename = "violations30d", skip_serializing_if = "Option::is_none")]
+    pub violations_30d: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize)]

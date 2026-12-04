@@ -9805,6 +9805,7 @@ impl AppStore {
                     .zip(tokens_used)
                     .map(|(limit, used)| ((used as f64 / limit as f64) * 100.0).clamp(0.0, 9999.0));
                 ShareUserLimitStatusRow {
+                    violations_30d: None,
                     email: grant.email,
                     role: if grant.role.eq_ignore_ascii_case("owner") {
                         "owner".into()
@@ -14380,6 +14381,8 @@ impl AppStore {
             // Plan §10.5: capture sessions and their samples live 30 days
             // after they end.
             crate::agent_audit::store::cleanup(&tx, Utc::now())?;
+            // Moderation evidence lives 30 days, events 90 days.
+            crate::request_moderation::store::cleanup(&tx, Utc::now())?;
 
             tx.commit()
                 .map_err(|e| AppError::Internal(format!("commit cleanup tx failed: {e}")))?;

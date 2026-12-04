@@ -137,6 +137,7 @@ pub enum SettingsPanel {
     EmailHealth,
     TelegramHealth,
     BarkHealth,
+    RequestModeration,
 }
 
 /// One tab inside a category: field groups in display order, then panels.
@@ -203,6 +204,13 @@ pub const SETTINGS_SECTIONS: &[SettingsSection] = &[
         "Announcement & links",
         &["Dashboard"],
         &[SettingsPanel::Announcement],
+    ),
+    section(
+        "request_moderation",
+        SettingsCategory::SiteAccess,
+        "Request moderation",
+        &[],
+        &[SettingsPanel::RequestModeration],
     ),
     section(
         "login",

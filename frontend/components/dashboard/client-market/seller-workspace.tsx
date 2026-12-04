@@ -14,6 +14,7 @@ import { ClockAlert, Pause, PencilLine, Play, RotateCcw, Undo2 } from "lucide-re
 import { ExpandableRecordTable, RecordDetailList, type RecordTableColumn } from "@/components/common/expandable-record-table";
 import { MarketPagination } from "@/components/dashboard/share-market/market-pagination";
 import { useLocaleText } from "@/components/i18n/locale-provider";
+import { ViolationBadge } from "@/components/dashboard/violation-badge";
 import { ClientOnlineHeatmap } from "@/components/dashboard/client-online-heatmap";
 import { ClientTerminationHostAction } from "@/components/market/client-termination-host-action";
 import type { ClientTerminationHostSummary } from "@/lib/client-termination";
@@ -219,7 +220,10 @@ export function SellerWorkspace({
       cell: (row) => (
         <div className="grid min-w-0 gap-0.5">
           <span className="truncate font-medium" title={nameOf(row)}>{nameOf(row)}</span>
-          <span className="truncate text-xs text-muted-foreground md:hidden">{row.tenantEmail || "—"}</span>
+          <span className="flex min-w-0 items-center gap-1.5 md:hidden">
+            <span className="truncate text-xs text-muted-foreground">{row.tenantEmail || "—"}</span>
+            <ViolationBadge count={row.violations30d} />
+          </span>
         </div>
       ),
     },
@@ -227,7 +231,12 @@ export function SellerWorkspace({
       id: "tenant",
       header: t("clientMarket.seller.tenant"),
       minWidth: "md",
-      cell: (row) => <span className="block truncate text-muted-foreground" title={row.tenantEmail || undefined}>{row.tenantEmail || "—"}</span>,
+      cell: (row) => (
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate text-muted-foreground" title={row.tenantEmail || undefined}>{row.tenantEmail || "—"}</span>
+          <ViolationBadge count={row.violations30d} />
+        </span>
+      ),
     },
     {
       id: "ended",
@@ -277,6 +286,7 @@ export function SellerWorkspace({
         detail={rented ? (
           <>
             <span>{item.tenantEmail ? t("clientMarket.shop.tenantLine", { email: item.tenantEmail }) : t("clientMarket.shop.rentedOut")}</span>
+            <ViolationBadge count={item.violations30d} />
             {item.expiresAt ? <span>{t("clientMarket.shop.expires", { date: date(item.expiresAt) })}</span> : null}
             {billed(item)}
             {item.incomeUnits != null ? <span>{t("clientMarket.seller.incomeLine", { amount: income(item) })}</span> : null}
@@ -411,7 +421,7 @@ export function SellerWorkspace({
                       <div className="grid gap-3">
                         <RecordDetailList items={[
                           { label: t("online.clientColumn"), value: <span className="break-all">{row.label}</span> },
-                          { label: t("clientMarket.seller.tenant"), value: row.tenantEmail || "—" },
+                          { label: t("clientMarket.seller.tenant"), value: <span className="inline-flex flex-wrap items-center gap-x-1.5">{row.tenantEmail || "—"}<ViolationBadge count={row.violations30d} /></span> },
                           { label: t("rentalAudit.price"), value: price(row.cyclePriceMinor) },
                           { label: t("rentalAudit.activated"), value: date(row.startedAt) },
                           { label: t("rentalAudit.ended"), value: date(row.endedAt) },

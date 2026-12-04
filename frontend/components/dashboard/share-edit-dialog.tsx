@@ -8,6 +8,7 @@ import { ShareEditFormBody, useShareEditForm } from "@/components/dashboard/shar
 import { ShareEditStatusBanner } from "@/components/dashboard/share-edit/share-edit-section";
 import { ShareClientBansPanel } from "@/components/dashboard/share-edit/share-client-bans-panel";
 import { ShareRecentErrorsPanel } from "@/components/dashboard/share-edit/share-recent-errors-panel";
+import { ShareModerationEvents } from "@/components/dashboard/share-moderation-events";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import type { ShareView } from "@/lib/types";
 
@@ -77,6 +78,7 @@ export function ShareEditDialog({
                       shareName={liveShare.subdomain || liveShare.shareName}
                       t={t}
                     />
+                    <ShareModerationEvents key={liveShare.shareId} shareId={liveShare.shareId} />
                   </div>
                 ) : null}
               </Modal.Body>

@@ -47,6 +47,7 @@ import {
   useMarketValueQuotaReadiness,
   useQuotaActor,
 } from "@/components/dashboard/share-market/seat-value-quota";
+import { ViolationBadge } from "@/components/dashboard/violation-badge";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import { getMarketTrialPolicy, type MarketTrialPolicy } from "@/lib/market-trial-policy";
 import {
@@ -1505,7 +1506,12 @@ const renderSeatActions = (listing: ShareMarketListing, seat: ShareMarketSeat) =
                 <td className="px-2 py-2 text-slate-500">
                   <div className="grid gap-1">
                     <span>{seatStatusLabel(seat, t)}</span>
-                    {seat.subscription?.renterEmail ? <span className="break-all text-[11px]">{seat.subscription.renterEmail}</span> : null}
+                    {seat.subscription?.renterEmail ? (
+                      <span className="flex min-w-0 flex-wrap items-center gap-x-1.5">
+                        <span className="break-all text-[11px]">{seat.subscription.renterEmail}</span>
+                        <ViolationBadge count={seat.subscription.violations30d} />
+                      </span>
+                    ) : null}
                     {attention ? renderSeatStatusDetails(seat, "rose") : null}
                   </div>
                 </td>

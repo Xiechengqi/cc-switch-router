@@ -53,23 +53,38 @@ pub(super) fn list_tx(
     let page = i64::from(requested_page).min(total_pages);
     let mut statement = conn
         .prepare(&format!(
-            "{FACTS}SELECT {COLUMNS} FROM records WHERE {PREDICATE}
+            "{FACTS}SELECT {COLUMNS},buyer_user_id FROM records WHERE {PREDICATE}
              ORDER BY COALESCE(ended_at,created_at) DESC,id DESC LIMIT ?2 OFFSET ?3"
         ))
         .map_err(db_error("prepare Share seller history"))?;
-    let mut rows = statement
+    // The buyer account stays server-side: it only keys the public label.
+    let (mut rows, buyers): (Vec<Value>, Vec<Option<String>>) = statement
         .query_map(
             params![provider, LIST_PAGE_SIZE, (page - 1) * LIST_PAGE_SIZE],
-            record_row,
+            |r| Ok((record_row(r)?, r.get::<_, Option<String>>(27)?)),
         )
         .map_err(db_error("query Share seller history"))?
         .collect::<crate::db::Result<Vec<_>>>()
-        .map_err(db_error("read Share seller history"))?;
+        .map_err(db_error("read Share seller history"))?
+        .into_iter()
+        .unzip();
     attach_money(conn, &mut rows)?;
+    let violations = crate::request_moderation::store::violations_30d_or_empty(
+        conn,
+        buyers.iter().flatten().cloned(),
+        "share seller history",
+    );
     let items = rows
         .iter()
-        .map(seller_record)
-        .collect::<Result<Vec<_>, _>>()?;
+        .zip(&buyers)
+        .map(|(row, buyer)| {
+            let mut record = seller_record(row)?;
+            if let Some(count) = buyer.as_ref().and_then(|id| violations.get(id)) {
+                record["violations30d"] = json!(count);
+            }
+            Ok(record)
+        })
+        .collect::<Result<Vec<_>, AppError>>()?;
     Ok(
         json!({"items":items,"total":total,"page":page,"pageSize":LIST_PAGE_SIZE,
         "totalPages":total_pages,"serverNow":Utc::now().to_rfc3339()}),

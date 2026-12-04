@@ -226,6 +226,8 @@ function grantToLimitStatusRow(
       : liveRow.tokensUsed,
     windowStartsAt: livePeriodMatches ? liveRow?.windowStartsAt : undefined,
     resetsAt: livePeriodMatches ? liveRow?.resetsAt : undefined,
+    // Site-wide label of the account, independent of this Share's policy.
+    violations30d: liveRow?.violations30d,
   };
 }
 

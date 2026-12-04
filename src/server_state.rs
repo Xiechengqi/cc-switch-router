@@ -55,6 +55,8 @@ pub struct ServerState {
     pub market_wallet_controls: Arc<Mutex<()>>,
     /// Independent encrypted DujiaoPay credentials and signed API client.
     pub market_payments: Arc<crate::market_payments::MarketPaymentsRuntime>,
+    /// Request moderation rules, guard model and counters.
+    pub request_moderation: Arc<crate::request_moderation::ModerationRuntime>,
     /// In-memory rolling tracker of proxy traffic by user origin. Drives the dashboard
     /// "demand" overlay and burst-arc animation; not persisted across restarts.
     pub recent_traffic: RecentTraffic,

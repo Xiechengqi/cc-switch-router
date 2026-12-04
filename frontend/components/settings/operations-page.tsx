@@ -1,6 +1,6 @@
 "use client";
 
-import { BellRing, FileClock, Fingerprint, Landmark, ScrollText, ServerCog } from "lucide-react";
+import { BellRing, FileClock, Fingerprint, Landmark, ScrollText, ServerCog, ShieldAlert } from "lucide-react";
 import * as React from "react";
 import { useAuth } from "@/components/auth/auth-provider";
 import { InfoHint } from "@/components/common/info-hint";
@@ -10,9 +10,10 @@ import { AgentDetectionPanel } from "@/components/settings/agent-detection-panel
 import { ClientNotificationDeliveriesPanel } from "@/components/settings/client-notification-deliveries-panel";
 import { LogsPanel } from "@/components/settings/logs-panel";
 import { MarketFinanceDesk } from "@/components/settings/market-finance-desk";
+import { RequestModerationPanel } from "@/components/settings/request-moderation-panel";
 import { VersionPanel } from "@/components/settings/version-panel";
 
-type OperationsSection = "service" | "finance" | "logs" | "deliveries" | "agentDetection" | "audit";
+type OperationsSection = "service" | "finance" | "logs" | "deliveries" | "agentDetection" | "requestModeration" | "audit";
 
 const ITEMS = [
   { id: "service" as const, icon: ServerCog, label: "operations.service" as const },
@@ -20,6 +21,7 @@ const ITEMS = [
   { id: "logs" as const, icon: ScrollText, label: "operations.logs" as const },
   { id: "deliveries" as const, icon: BellRing, label: "operations.deliveries" as const },
   { id: "agentDetection" as const, icon: Fingerprint, label: "operations.agentDetection" as const },
+  { id: "requestModeration" as const, icon: ShieldAlert, label: "operations.requestModeration" as const },
   { id: "audit" as const, icon: FileClock, label: "operations.audit" as const },
 ];
 
@@ -93,6 +95,7 @@ export function OperationsPage() {
           {active === "logs" ? <LogsPanel /> : null}
           {active === "deliveries" ? <ClientNotificationDeliveriesPanel /> : null}
           {active === "agentDetection" ? <AgentDetectionPanel /> : null}
+          {active === "requestModeration" ? <RequestModerationPanel /> : null}
           {active === "audit" ? <AdminAuditPanel /> : null}
         </div>
       </section>

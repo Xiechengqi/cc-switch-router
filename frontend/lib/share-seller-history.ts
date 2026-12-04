@@ -22,6 +22,8 @@ export type ShareSellerHistoryRecord = {
   releaseReason: string | null;
   /** Provider net earnings plus termination compensation; null when unknown. */
   incomeUnits: string | null;
+  /** The buyer's counted request-moderation blocks in the last 30 days; absent at 0. */
+  violations30d?: number;
 };
 export type ShareSellerHistoryPage = {
   items: ShareSellerHistoryRecord[];
@@ -40,7 +42,8 @@ function validRecord(v: unknown): v is ShareSellerHistoryRecord {
   return isObject(v) && typeof v.id === "string" && typeof v.shareId === "string"
     && ["shareName", "shareSubdomain", "appType", "buyerEmail", "activatedAt", "endedAt", "pricingModel", "releaseReason"].every((key) => nullableText(v[key]))
     && ["seatPosition", "dailyRateMinor", "cyclePriceMinor"].every((key) => nullableInteger(v[key]))
-    && (v.incomeUnits === null || (typeof v.incomeUnits === "string" && /^-?\d+$/.test(v.incomeUnits)));
+    && (v.incomeUnits === null || (typeof v.incomeUnits === "string" && /^-?\d+$/.test(v.incomeUnits)))
+    && (v.violations30d === undefined || count(v.violations30d));
 }
 
 export function parseShareSellerHistoryPage(v: unknown): ShareSellerHistoryPage {

@@ -15,6 +15,7 @@ import {
 } from "@/components/dashboard/account-usage-shared";
 import { ProviderUsageInstallations } from "@/components/dashboard/provider-usage-installations";
 import { UsageCardSettings } from "@/components/dashboard/usage-card-settings";
+import { AccountModerationEvents } from "@/components/dashboard/account-moderation-events";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import { getMyUsageConsumer, getMyUsageProvider } from "@/lib/api";
 import { useCachedResource } from "@/lib/cached-resource";
@@ -96,6 +97,7 @@ export function AccountUsagePage() {
         </div>
       ) : !usage.error || usage.refreshing ? <AccountInlineLoading label={t("account.usage.loading")} /> : null}
 
+      {view === "consumer" ? <AccountModerationEvents /> : null}
       {view === "consumer" ? <UsageCardSettings /> : null}
     </div>
   );

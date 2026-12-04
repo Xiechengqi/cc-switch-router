@@ -10,6 +10,7 @@ import { ClientOnlineHeatmap } from "@/components/dashboard/client-online-heatma
 import { drawerDialogClassName } from "@/components/dashboard/share-dashboard-utils";
 import { MarketPagination } from "@/components/dashboard/share-market/market-pagination";
 import { ClientTerminationHostAction } from "@/components/market/client-termination-host-action";
+import { ViolationBadge } from "@/components/dashboard/violation-badge";
 import type { ClientTerminationHostSummary } from "@/lib/client-termination";
 import { providerRankingHref } from "@/lib/dashboard-nav";
 import { clientDisplayName, type OnlineListing } from "@/lib/online-client-market";
@@ -285,6 +286,7 @@ function ClientDetailDrawer({
                     <p className="flex min-w-0 items-center gap-2 text-sm">
                       <UserRound className="size-4 shrink-0 text-muted-foreground" aria-hidden />
                       <span className="min-w-0 break-all font-medium">{listing.sellerEmail}</span>
+                      <ViolationBadge count={listing.violations30d} />
                     </p>
                     {listing.providerId ? (
                       <Link className="w-fit text-sm text-accent hover:underline" href={providerRankingHref(listing.providerId)}>

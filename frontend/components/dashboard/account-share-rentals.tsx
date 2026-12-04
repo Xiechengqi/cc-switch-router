@@ -32,6 +32,7 @@ import {
   useShareMarketRentalActions,
 } from "@/components/dashboard/share-market/rental-controls";
 import { needsRentalAttention, partitionShareMarketSubscriptions, rentalShareLabel } from "@/components/dashboard/share-market/subscription-utils";
+import { ViolationBadge } from "@/components/dashboard/violation-badge";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import { trialHours, walletLifecycleKey } from "@/lib/client-checkout";
 import { shareMarketHref } from "@/lib/dashboard-nav";
@@ -206,7 +207,15 @@ function RentalDetail({
         { label: t("account.market.detail.service"), value: `${started} · ${rentalTermText(subscription, locale, t)}` },
         ...(subscription.releasedAt ? [{ label: t("account.market.detail.expires"), value: formatDateTime(subscription.releasedAt, locale) }] : []),
         ...(trial ? [{ label: t("account.market.detail.trial"), value: trial }] : []),
-        { label: t("account.market.col.provider"), value: <span className="break-all">{subscription.ownerEmail}</span> },
+        {
+          label: t("account.market.col.provider"),
+          value: (
+            <span className="inline-flex flex-wrap items-center gap-x-1.5">
+              <span className="break-all">{subscription.ownerEmail}</span>
+              <ViolationBadge count={subscription.violations30d} />
+            </span>
+          ),
+        },
         { label: t("account.share.updated"), value: formatDateTime(subscription.updatedAt, locale) },
       ]} />
       <StatusDetails subscription={subscription} t={t} />
@@ -305,7 +314,10 @@ export function AccountShareRentals({
             <span className="min-w-0 truncate font-medium" title={rentalShareLabel(subscription)}>{rentalShareLabel(subscription)}</span>
             <OnlineDot online={subscription.shareOnline} />
           </span>
-          <span className="truncate text-xs text-muted-foreground md:hidden">{subscription.ownerEmail}</span>
+          <span className="flex min-w-0 items-center gap-1.5 md:hidden">
+            <span className="truncate text-xs text-muted-foreground">{subscription.ownerEmail}</span>
+            <ViolationBadge count={subscription.violations30d} />
+          </span>
         </div>
       ),
     },
@@ -313,7 +325,12 @@ export function AccountShareRentals({
       id: "provider",
       header: t("account.market.col.provider"),
       minWidth: "md",
-      cell: (subscription) => <span className="block truncate text-muted-foreground" title={subscription.ownerEmail}>{subscription.ownerEmail}</span>,
+      cell: (subscription) => (
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate text-muted-foreground" title={subscription.ownerEmail}>{subscription.ownerEmail}</span>
+          <ViolationBadge count={subscription.violations30d} />
+        </span>
+      ),
     },
     {
       id: "status",

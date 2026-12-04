@@ -9,6 +9,7 @@ import { Button } from "@heroui/react";
 import { ExpandableRecordTable, RecordDetailList, type RecordTableColumn } from "@/components/common/expandable-record-table";
 import { RentalHistorySection } from "@/components/common/rental-history-section";
 import { MarketPagination } from "@/components/dashboard/share-market/market-pagination";
+import { ViolationBadge } from "@/components/dashboard/violation-badge";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import { formatWalletUnits } from "@/lib/market-wallet-money";
 import {
@@ -57,7 +58,10 @@ export function ShareSellerRentalHistory({ revision = "" }: { revision?: string 
       cell: (row) => (
         <div className="grid min-w-0 gap-0.5">
           <span className="truncate font-medium" title={shareSellerHistoryLabel(row)}>{shareSellerHistoryLabel(row)}</span>
-          <span className="truncate text-xs text-muted-foreground md:hidden">{row.buyerEmail || "—"}</span>
+          <span className="flex min-w-0 items-center gap-1.5 md:hidden">
+            <span className="truncate text-xs text-muted-foreground">{row.buyerEmail || "—"}</span>
+            <ViolationBadge count={row.violations30d} />
+          </span>
         </div>
       ),
     },
@@ -65,7 +69,12 @@ export function ShareSellerRentalHistory({ revision = "" }: { revision?: string 
       id: "tenant",
       header: t("clientMarket.seller.tenant"),
       minWidth: "md",
-      cell: (row) => <span className="block truncate text-muted-foreground" title={row.buyerEmail || undefined}>{row.buyerEmail || "—"}</span>,
+      cell: (row) => (
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate text-muted-foreground" title={row.buyerEmail || undefined}>{row.buyerEmail || "—"}</span>
+          <ViolationBadge count={row.violations30d} />
+        </span>
+      ),
     },
     {
       id: "ended",
@@ -107,7 +116,15 @@ export function ShareSellerRentalHistory({ revision = "" }: { revision?: string 
                 <RecordDetailList
                   items={[
                     { label: t("account.market.col.share"), value: <span className="break-all">{shareSellerHistoryLabel(row)}</span> },
-                    { label: t("clientMarket.seller.tenant"), value: row.buyerEmail || "—" },
+                    {
+                      label: t("clientMarket.seller.tenant"),
+                      value: (
+                        <span className="inline-flex flex-wrap items-center gap-x-1.5">
+                          <span className="break-all">{row.buyerEmail || "—"}</span>
+                          <ViolationBadge count={row.violations30d} />
+                        </span>
+                      ),
+                    },
                     { label: t("rentalAudit.activated"), value: date(row.activatedAt) },
                     { label: t("rentalAudit.ended"), value: date(row.endedAt) },
                     { label: t("clientMarket.seller.income"), value: income(row) },

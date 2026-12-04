@@ -97,27 +97,57 @@ fn list_tx(conn: &Connection, buyer: &str, q: &PersonalQuery) -> Result<Value, A
     }
     let mut statement = conn
         .prepare(&format!(
-            "{facts}SELECT {COLUMNS} FROM records WHERE {predicate}
+            "{facts}SELECT {COLUMNS},provider_user_id FROM records WHERE {predicate}
         ORDER BY {priority} DESC,created_at DESC,id DESC LIMIT ?3 OFFSET ?4"
         ))
         .map_err(db_error("prepare personal rentals"))?;
-    let mut rows = statement
+    let (mut rows, providers): (Vec<Value>, Vec<Option<String>>) = statement
         .query_map(
             params![buyer, view, LIST_PAGE_SIZE, (page - 1) * LIST_PAGE_SIZE],
-            record_row,
+            record_with_provider,
         )
         .map_err(db_error("query personal rentals"))?
         .collect::<crate::db::Result<Vec<_>>>()
-        .map_err(db_error("read personal rentals"))?;
+        .map_err(db_error("read personal rentals"))?
+        .into_iter()
+        .unzip();
     attach_money(conn, &mut rows)?;
+    let violations = crate::request_moderation::store::violations_30d_or_empty(
+        conn,
+        providers.iter().flatten().map(String::as_str),
+        "client-buyer-rentals",
+    );
     let items = rows
         .iter()
-        .map(buyer_record)
-        .collect::<Result<Vec<_>, _>>()?;
+        .zip(&providers)
+        .map(|(row, provider)| {
+            let mut record = buyer_record(row)?;
+            attach_violations(&mut record, provider.as_deref(), &violations);
+            Ok(record)
+        })
+        .collect::<Result<Vec<_>, AppError>>()?;
     Ok(
         json!({"items":items,"view":view,"total":total,"page":page,"pageSize":LIST_PAGE_SIZE,
         "totalPages":pages,"focusedId":focused_id,"serverNow":Utc::now().to_rfc3339()}),
     )
+}
+
+/// The shared record row plus the provider account it belongs to. The account
+/// id only keys the public violation label and is never serialized.
+fn record_with_provider(r: &crate::db::Row<'_>) -> crate::db::Result<(Value, Option<String>)> {
+    Ok((record_row(r)?, r.get::<_, Option<String>>(32)?))
+}
+
+/// Public label: the provider's blocked requests in the last 30 days, omitted
+/// at 0 or when the count read failed.
+fn attach_violations(
+    record: &mut Value,
+    provider: Option<&str>,
+    violations: &std::collections::HashMap<String, i64>,
+) {
+    if let Some(count) = provider.and_then(|id| violations.get(id)) {
+        record["violations30d"] = json!(count);
+    }
 }
 
 /// An allow-list, not removal of a few known secrets from an evolving admin DTO.
@@ -229,18 +259,24 @@ fn detail_tx(
         ));
     }
     let facts = facts(ReadScope::Buyer);
-    let record = conn
+    let (record, provider) = conn
         .query_row(
-            &format!("{facts}SELECT {COLUMNS} FROM records WHERE id=?2"),
+            &format!("{facts}SELECT {COLUMNS},provider_user_id FROM records WHERE id=?2"),
             params![actor.user_id, id],
-            record_row,
+            record_with_provider,
         )
         .optional()
         .map_err(db_error("read personal rental detail"))?
         .ok_or_else(|| AppError::NotFound("rental record not found".into()))?;
     // Ownership has been proven before reading any money, periods, or events.
     let detail = detail::record_detail_tx(conn, record, q)?;
-    let record = buyer_record(&detail["record"])?;
+    let mut record = buyer_record(&detail["record"])?;
+    let violations = crate::request_moderation::store::violations_30d_or_empty(
+        conn,
+        provider.as_deref(),
+        "client-buyer-rental-detail",
+    );
+    attach_violations(&mut record, provider.as_deref(), &violations);
     let rental = if record["group"] == "current" {
         conn.query_row(
             "SELECT r.id,c.id,c.paid_started_at IS NOT NULL,EXISTS(SELECT 1 FROM market_service_disputes d WHERE d.contract_id=c.id AND d.status='open'),

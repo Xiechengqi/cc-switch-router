@@ -1179,6 +1179,8 @@ export type ShareUserLimitStatusRow = {
   resetsAt?: string | null;
   /** UI only: the enforced Token limit is not known yet (a USD policy is scheduled, no live row). */
   limitUnknown?: boolean;
+  /** Site-wide counted request-moderation blocks in the last 30 days; Share managers only, absent at 0. */
+  violations30d?: number;
 };
 
 export type ShareUserLimitStatusResponse = {
@@ -1690,7 +1692,8 @@ export type SettingsPanelId =
   | "wallet_vouchers"
   | "email_health"
   | "telegram_health"
-  | "bark_health";
+  | "bark_health"
+  | "request_moderation";
 
 export type SettingsSection = {
   id: string;
@@ -3283,6 +3286,8 @@ export type ShareMarketSubscription = {
   shareOnline?: boolean;
   ownerEmail: string;
   renterEmail?: string;
+  /** The other party's counted request-moderation blocks in the last 30 days (owner for the renter, renter for the owner); absent at 0. */
+  violations30d?: number;
   status: string;
   integrityState: "compatible" | "violated" | "remediating" | "terminated" | string;
   integrityReason?: string;
@@ -3455,6 +3460,8 @@ export type ShareMarketListing = {
   modelHealthStatus?: ShareModelHealthStatus;
   liveModelHealthStatus?: ShareModelHealthStatus;
   ownerEmail: string;
+  /** The seller's counted request-moderation blocks in the last 30 days; public, absent at 0. */
+  violations30d?: number;
   status: string;
   shareStatus: string;
   subdomain?: string;

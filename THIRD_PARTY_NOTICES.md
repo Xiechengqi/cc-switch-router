@@ -14,6 +14,18 @@ hash; no build, test or runtime reads another checkout or fetches icon URLs.
 Historical MIT-licensed icon collection adaptations retain
 Copyright (c) 2025 Jason Young; this attribution does not add a technical input.
 
+Some built-in request moderation rules in `src/request_moderation/builtin.rs`
+are adapted from two MIT-licensed projects, and each adapted rule names its
+source in its `source` field:
+- **codex2api:** the Chinese and English action-plus-target patterns come from
+  `security/promptfilter/patterns.go`. The project declares the MIT License in
+  its README and ships no separate copyright line.
+- **LiteLLM:** the English signal words come from the
+  `litellm_content_filter` category lists. Copyright (c) 2023 Berri AI.
+
+The patterns were rewritten as TokenSwitch rule definitions (normalized text,
+proximity and exclusion terms), and no code was copied.
+
 ```text
 MIT License
 

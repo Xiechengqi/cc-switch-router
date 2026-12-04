@@ -15,6 +15,7 @@ import {
   shareProviderLogoEntries,
 } from "@/components/dashboard/share-provider-logo";
 import { shareEditPendingLabel } from "@/components/dashboard/share-edit/share-edit-section";
+import { ViolationBadge } from "@/components/dashboard/violation-badge";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import {
   getShareImageGenerationRequestLogs,
@@ -1542,6 +1543,8 @@ export function ShareUserLimitsTable({
                     >
                       {roleLabels[roleTag]}
                     </Chip>
+                    {/* Site-wide label; the server sends it to Share managers only. */}
+                    <ViolationBadge count={row.violations30d} />
                     {renderEmailMeta?.(row)}
                   </div>
                 </td>

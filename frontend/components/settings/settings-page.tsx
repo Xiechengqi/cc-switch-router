@@ -29,6 +29,7 @@ import { CompactSelect } from "@/components/common/compact-select";
 import { InfoHint } from "@/components/common/info-hint";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import { AlertChannelsPanel } from "@/components/settings/alert-channels-panel";
+import { RequestModerationSettings } from "@/components/settings/request-moderation-settings";
 import { EmailChannelPanel } from "@/components/settings/email-channel-panel";
 import { AnnouncementPanel } from "@/components/settings/announcement-panel";
 import { FederationPanel } from "@/components/settings/federation-panel";
@@ -634,6 +635,8 @@ function SettingsWorkspace() {
         return <AlertChannelsPanel channel="telegram" refreshToken={settingsRevision} />;
       case "bark_health":
         return <AlertChannelsPanel channel="bark" refreshToken={settingsRevision} />;
+      case "request_moderation":
+        return <RequestModerationSettings active={activeSectionId === "request_moderation" && !searching} />;
     }
   }
 

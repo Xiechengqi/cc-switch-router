@@ -13,6 +13,8 @@ export type ClientRentalRecord = Pick<AuditRecord,
   "trialSecondsRemaining" | "renewalPolicy"> & {
     group: ClientRentalView; periodEnd: string | null; expiresAt: string | null;
     freeDurationDays: number | null; contractStatus: string | null; money: ClientRentalMoney | null;
+    /** Provider account's blocked requests in the last 30 days; omitted at 0. */
+    violations30d?: number;
   };
 export type ClientRentalPage = {
   items: ClientRentalRecord[]; view: ClientRentalView; total: number; page: number;
@@ -75,7 +77,8 @@ function validRecord(v: unknown): v is ClientRentalRecord {
     || !AUDIT_STATUSES.includes(v.status as ClientRentalRecord["status"]) || !AUDIT_ATTENTION.includes(v.attention as ClientRentalRecord["attention"])
     || !["not_required", "verified", "failed", "pending", "unknown"].includes(v.cleanupStatus as string)
     || !["order_snapshot", "historical_record"].includes(v.provenance as string)
-    || (v.group === "history") !== ["ended", "activation_failed"].includes(v.status as string)) return false;
+    || (v.group === "history") !== ["ended", "activation_failed"].includes(v.status as string)
+    || (v.violations30d !== undefined && !(integer(v.violations30d) && v.violations30d > 0))) return false;
   if (v.money === null) return true;
   return object(v.money) && CLIENT_RENTAL_MONEY_FIELDS.every(k => units(v.money && (v.money as Record<string, unknown>)[k]))
     && BigInt(v.money.chargedUnits as string) - BigInt(v.money.returnedUnits as string) === BigInt(v.money.netUnits as string);

@@ -9,6 +9,7 @@ import { useClientChat } from "@/components/chat/client-chat";
 import { ProviderContactsList } from "@/components/common/provider-contacts";
 import { MarketAccessDialog } from "@/components/common/seller-approval-dialog";
 import { ShareProviderStatusPanel } from "@/components/dashboard/share-provider-status-panel";
+import { ViolationBadge } from "@/components/dashboard/violation-badge";
 import { MARKET_SHARE_CARD_GRID_CLASS, MarketShareCardMetric, listingCardId, listingUptimeValue } from "./market-share-card";
 import { MarketProviderLogos } from "./market-share-identity";
 import { ShareModelHealthHeatmap } from "@/components/dashboard/share-model-health-heatmap";
@@ -406,7 +407,10 @@ export function ShareMarketBuyerCatalog({
                   </details>
                   <section className="grid min-w-0 gap-2 border-t border-border pt-4">
                     <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-600">{t("shareMarket.catalog.seller")}</h3>
-                    <span className="break-all text-sm text-slate-700">{detail.ownerEmail}</span>
+                    <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+                      <span className="break-all text-sm text-slate-700">{detail.ownerEmail}</span>
+                      <ViolationBadge count={detail.violations30d} />
+                    </span>
                     <ProviderContactsList contacts={detail.contacts} />
                     <Button size="sm" variant="outline" className="h-9 w-fit" onPress={() => void chat.openClientChat(detail.installationId)}>
                       <MessageCircle className="size-4" aria-hidden />{t("marketApproval.openChat")}

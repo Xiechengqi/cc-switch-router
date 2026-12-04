@@ -8,6 +8,7 @@ import { clientOperationalSummary, operationalStateLabel } from "@/components/da
 import { formatAgeDaysOrHours } from "@/components/dashboard/share-dashboard-utils";
 import { CountryFlag } from "@/components/common/country-flag";
 import { useLocaleText } from "@/components/i18n/locale-provider";
+import { ViolationBadge } from "@/components/dashboard/violation-badge";
 import { formatUsdMoney } from "@/lib/market-money";
 import { clientDisplayName, type OnlineListing } from "@/lib/online-client-market";
 import type { DashboardClient, OperationalState } from "@/lib/types";
@@ -460,6 +461,7 @@ export function ClientOfferCard({
             {listingHost(listing)}
           </span>
         ) : null}
+        <ViolationBadge count={listing.violations30d} className="w-fit" />
       </div>
       <ClientReliability listing={listing} showProbe />
       <footer className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2.5">

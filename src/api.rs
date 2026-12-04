@@ -330,6 +330,7 @@ pub fn router(state: ServerState) -> Router {
         .merge(crate::market_platform_contracts::router())
         .merge(crate::market_service_disputes::router())
         .merge(crate::agent_detect::policy::router())
+        .merge(crate::request_moderation::api::router())
         .merge(crate::agent_audit::api::router())
         .merge(crate::market_providers::router())
         .merge(crate::client_logs::router())
@@ -7494,6 +7495,21 @@ async fn share_user_limit_status(
 ) -> Result<Json<crate::models::ShareUserLimitStatusResponse>, AppError> {
     let visibility = share_email_visibility(&state, &headers, &share_id).await?;
     let mut status = state.store.share_user_limit_status(&share_id).await?;
+    // Authorized-user labels are for the Share's managers (owner, admin)
+    // only; everyone else keeps the plain public numbers.
+    if visibility.reveal_all && !status.rows.is_empty() {
+        let conn = state.store.conn.lock().await;
+        let counts = crate::request_moderation::store::violations_30d_by_email_or_empty(
+            &conn,
+            status.rows.iter().map(|row| row.email.as_str()),
+            "share authorized users",
+        );
+        for row in &mut status.rows {
+            row.violations_30d = counts
+                .get(&row.email.trim().to_ascii_lowercase())
+                .copied();
+        }
+    }
     for row in &mut status.rows {
         visibility.mask_string(&mut row.email);
     }

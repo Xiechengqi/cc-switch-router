@@ -1614,8 +1614,18 @@ async fn listings(
         }
         _ => HashMap::new(),
     };
+    // Public label (§展示与权限): the seller account's blocked requests in the
+    // last 30 days, one batched read for the page, omitted at 0.
+    let violations = crate::request_moderation::store::violations_30d_or_empty(
+        &c,
+        rows.iter().map(|(_, offer)| offer.seller.as_str()),
+        "client-market-catalog",
+    );
     let mut listings = Vec::with_capacity(rows.len());
     for (mut item, offer) in rows {
+        if let Some(count) = violations.get(&offer.seller) {
+            item["violations30d"] = json!(count);
+        }
         let (action, reason) = buyer_eligibility(
             &c,
             viewer.as_ref(),
@@ -1701,6 +1711,12 @@ struct SellerItem {
     /// of the platform fee plus any termination compensation. Same figures
     /// as the Owner audit. `None` for free rentals.
     income_units: Option<String>,
+    /// The tenant account; only keys the public violation label.
+    #[serde(skip)]
+    tenant_user_id: Option<String>,
+    /// The tenant's blocked requests in the last 30 days, omitted at 0.
+    #[serde(rename = "violations30d", skip_serializing_if = "Option::is_none")]
+    violations_30d: Option<i64>,
 }
 
 const SELLER_HISTORY_PAGE_SIZE: i64 = 5;
@@ -1817,7 +1833,7 @@ fn seller_items(
                       JOIN market_platform_periods p ON p.contract_id=k.id AND p.sequence=k.current_period_sequence
                      WHERE k.product_kind='client_host' AND k.product_ref=r.id),r.activated_at) END,
                 (SELECT k.id FROM market_platform_contracts k WHERE k.product_kind='client_host' AND k.product_ref=r.id),
-                l.seller_id=r.seller_id AND l.unlist_pending=1, 0
+                l.seller_id=r.seller_id AND l.unlist_pending=1, 0, r.buyer_id
            FROM online_client_leases r JOIN online_client_quotes q ON q.id=r.quote_id
            JOIN online_client_listings l ON l.installation_id=r.installation_id
           WHERE {SELLER_RENTAL_SCOPE}
@@ -1826,7 +1842,8 @@ fn seller_items(
                 l.cycle_price_minor, NULL, NULL, l.updated_at, l.installation_id,NULL,
                 l.title, l.paused_at IS NOT NULL, NULL, NULL, 0, NULL, NULL, NULL, NULL, NULL, l.unlist_pending=1,
                 EXISTS(SELECT 1 FROM online_client_operations o WHERE o.installation_id=l.installation_id AND o.sequence=l.sequence
-                  AND (l.state='locking' OR (l.unlist_pending=1 AND json_extract(o.request_json,'$.action.operation')='unlist')))
+                  AND (l.state='locking' OR (l.unlist_pending=1 AND json_extract(o.request_json,'$.action.operation')='unlist'))),
+                NULL
            FROM online_client_listings l LEFT JOIN online_client_supply inventory ON inventory.installation_id=l.installation_id
            LEFT JOIN installation_client_tunnels t ON t.installation_id=l.installation_id
           WHERE l.seller_id=?1 AND (?2 IS NULL OR l.installation_id=?2) AND (?3 IS NULL OR ?3='current')
@@ -1871,6 +1888,8 @@ fn seller_items(
                     unavailable_seconds: None,
                     settled_through: None,
                     income_units: None,
+                    tenant_user_id: row.get(21)?,
+                    violations_30d: None,
                 })
             },
         )
@@ -1902,6 +1921,20 @@ fn seller_items(
                 .market()?;
             item.income_units = Some(income.to_string());
         }
+    }
+    let violations = crate::request_moderation::store::violations_30d_or_empty(
+        conn,
+        items
+            .iter()
+            .filter_map(|item| item.tenant_user_id.as_deref()),
+        "client-seller-rentals",
+    );
+    for item in items.iter_mut() {
+        item.violations_30d = item
+            .tenant_user_id
+            .as_ref()
+            .and_then(|id| violations.get(id))
+            .copied();
     }
     Ok(items)
 }

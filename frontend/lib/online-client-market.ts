@@ -54,6 +54,8 @@ export type OnlineListing = {
   /** Seller's public title; the card falls back to `label`. */
   title?: string | null;
   sellerEmail?: string;
+  /** Seller account's blocked requests in the last 30 days; omitted at 0. */
+  violations30d?: number;
 };
 
 export type OnlineListingSyncStatus = {
@@ -175,6 +177,8 @@ export type OnlineSellerItem = {
   settledThrough?: string | null;
   /** Earned so far (wallet units): rent net of the platform fee plus compensation. */
   incomeUnits?: string | null;
+  /** Tenant account's blocked requests in the last 30 days; omitted at 0. */
+  violations30d?: number;
 };
 
 export type OnlineQuote = {

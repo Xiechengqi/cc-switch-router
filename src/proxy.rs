@@ -2226,6 +2226,49 @@ async fn gateway_proxy_handler_inner(
             Err(error) => return error.into_response(),
         }
     }
+    // Request moderation: judged and recorded, but a Gateway request belongs
+    // to no user, so it never counts toward anyone's violations.
+    if method == axum::http::Method::POST && state.request_moderation.is_on() {
+        let decoded = match inspect_proxy_request_body(
+            &state,
+            &body_context,
+            &parts.headers,
+            &body_bytes,
+            &forwarded_path,
+            "gateway_moderation",
+        )
+        .await
+        {
+            Ok(decoded) => decoded,
+            Err(error) => return body_context.error_response(&error, false),
+        };
+        let model = extract_user_model_request_model(&request_app, &forwarded_path, &decoded);
+        if let Some(blocked) = crate::request_moderation::hook::check(
+            &state.request_moderation,
+            &state.store,
+            crate::request_moderation::hook::Ingested {
+                request_id: &body_context.request_id,
+                ingress: crate::request_moderation::Ingress::Gateway,
+                app: &request_app,
+                method: method.as_str(),
+                path: &forwarded_path,
+                content_type: parts
+                    .headers
+                    .get(header::CONTENT_TYPE)
+                    .and_then(|value| value.to_str().ok()),
+                body: &decoded,
+                model: model.as_deref(),
+                user_id: None,
+                gateway_id: Some(gateway.id.as_str()),
+                share_id: Some(share_id.as_str()),
+                share_name: None,
+            },
+        )
+        .await
+        {
+            return blocked;
+        }
+    }
     if state.store.share_has_requested_model_blocks(&share_id) {
         let decoded = match inspect_proxy_request_body(
             &state,
@@ -2852,6 +2895,37 @@ async fn user_model_proxy_handler_inner(
         }
     };
 
+    // Request moderation, once per request before any route is picked; the
+    // marker stops every candidate's direct handler from judging it again.
+    let moderation_blocked = if state.request_moderation.is_on() {
+        parts
+            .extensions
+            .insert(crate::request_moderation::hook::Moderated);
+        crate::request_moderation::hook::check(
+            &state.request_moderation,
+            &state.store,
+            crate::request_moderation::hook::Ingested {
+                request_id: &body_context.request_id,
+                ingress: crate::request_moderation::Ingress::Unified,
+                app: &app_type,
+                method: method.as_str(),
+                path: &path,
+                content_type: parts
+                    .headers
+                    .get(header::CONTENT_TYPE)
+                    .and_then(|value| value.to_str().ok()),
+                body: &decoded,
+                model: Some(requested_model.as_str()),
+                user_id: Some(&principal.user_id),
+                gateway_id: None,
+                share_id: None,
+                share_name: None,
+            },
+        )
+        .await
+    } else {
+        None
+    };
     drop(decoded);
     let traffic_start = |route: Option<&UserModelRouteResolution>| {
         crate::model_route_traffic::ModelRouteTrafficStart {
@@ -2881,6 +2955,13 @@ async fn user_model_proxy_handler_inner(
             );
         }
     };
+    if let Some(blocked) = moderation_blocked {
+        record_rejection(
+            StatusCode::BAD_REQUEST,
+            crate::request_moderation::hook::BLOCKED_CODE,
+        );
+        return blocked;
+    }
     let resolution = match state
         .store
         .resolve_agent_model_route(
@@ -4589,6 +4670,7 @@ async fn proxy_handler_inner(state: ServerState, peer: SocketAddr, req: Request)
     // User-facing credentials terminate at the router. The client only sees
     // the internal share secret registered with this tunnel route.
     let mut api_user_email = None;
+    let mut api_user_id: Option<String> = None;
     if !skips_share_edge_auth {
         if let Some(share_id) = route.share_id.as_deref() {
             let Some(user_token) = crate::api::extract_router_api_token(&parts.headers) else {
@@ -4646,6 +4728,7 @@ async fn proxy_handler_inner(state: ServerState, peer: SocketAddr, req: Request)
             {
                 Ok(true) => {
                     api_user_email = Some(principal.email.clone());
+                    api_user_id = Some(principal.user_id.clone());
                 }
                 Ok(false) => {
                     return simple_response(StatusCode::FORBIDDEN, "share-not-authorized-for-user");
@@ -4705,6 +4788,85 @@ async fn proxy_handler_inner(state: ServerState, peer: SocketAddr, req: Request)
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone();
         return client_banned_response(remaining, "share", Some(&capture));
+    }
+    // Request moderation (docs/router-request-moderation-plan.md): after the
+    // caller, ACL and bans are settled, before model blocks, permits and the
+    // upstream send. A unified-API candidate was already judged there.
+    if route.is_share()
+        && !skips_share_edge_auth
+        && !is_health_check_request
+        && method == axum::http::Method::POST
+        && parts
+            .extensions
+            .get::<crate::request_moderation::hook::Moderated>()
+            .is_none()
+        && state.request_moderation.is_on()
+    {
+        // Every POST, not only the paths `infer_share_request_app` knows:
+        // image edits and video submits are inference too. Non-inference
+        // operations are skipped by the extractor itself.
+        let app_type = infer_share_request_app(&path).unwrap_or_else(|| "codex".to_string());
+        let body_bytes = match read_proxy_request_body(
+            &state,
+            &body_context,
+            &parts.headers,
+            body,
+            &path,
+            "moderation",
+        )
+        .await
+        {
+            Ok(body) => body,
+            Err(error) => return body_context.error_response(&error, false),
+        };
+        let decoded = match inspect_proxy_request_body(
+            &state,
+            &body_context,
+            &parts.headers,
+            &body_bytes,
+            &path,
+            "moderation",
+        )
+        .await
+        {
+            Ok(bytes) => bytes,
+            Err(error) => return body_context.error_response(&error, false),
+        };
+        let model = extract_user_model_request_model(&app_type, &path, &decoded);
+        let ingress = if is_image_generation_submit_path(&path)
+            || matches!(path.trim_start_matches('/'), "v1/images/edits" | "images/edits")
+        {
+            crate::request_moderation::Ingress::Image
+        } else {
+            crate::request_moderation::Ingress::Share
+        };
+        if let Some(blocked) = crate::request_moderation::hook::check(
+            &state.request_moderation,
+            &state.store,
+            crate::request_moderation::hook::Ingested {
+                request_id: &body_context.request_id,
+                ingress,
+                app: &app_type,
+                method: method.as_str(),
+                path: &path,
+                content_type: parts
+                    .headers
+                    .get(header::CONTENT_TYPE)
+                    .and_then(|value| value.to_str().ok()),
+                body: &decoded,
+                model: model.as_deref(),
+                user_id: api_user_id.as_deref(),
+                gateway_id: None,
+                share_id: route.share_id.as_deref(),
+                share_name: route.share_name.as_deref(),
+            },
+        )
+        .await
+        {
+            return blocked;
+        }
+        drop(decoded);
+        body = Body::from(body_bytes);
     }
     if route.is_share()
         && !is_health_check_request
@@ -9292,6 +9454,7 @@ mod tests {
             ),
             market_wallet_controls: Arc::new(Mutex::new(())),
             market_payments: Arc::new(crate::market_payments::MarketPaymentsRuntime::for_test()),
+            request_moderation: Arc::new(crate::request_moderation::ModerationRuntime::for_test()),
             recent_traffic: RecentTraffic::new(),
             abuse: Arc::new(crate::abuse::AbuseTracker::new()),
             share_abuse: Arc::new(crate::abuse::ShareAbuseTracker::new([])),

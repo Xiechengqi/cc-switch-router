@@ -526,6 +526,10 @@ const MIGRATIONS: &[(i64, &str)] = &[
         153,
         include_str!("../schema/0153_voucher_market_cleanup.sql"),
     ),
+    (
+        154,
+        include_str!("../schema/0154_request_moderation.sql"),
+    ),
 ];
 
 pub fn apply(conn: &Connection) -> Result<(), AppError> {

@@ -34,6 +34,10 @@ import { clientMarketShopMessagesEn, clientMarketShopMessagesZh } from "@/lib/cl
 import { agentDetectionMessagesEn, agentDetectionMessagesZh } from "@/lib/agent-detection-messages";
 import { modelHubAgentMessagesEn, modelHubAgentMessagesZh } from "@/lib/model-hub-agent-messages";
 import { binancePayMessagesEn, binancePayMessagesZh } from "@/lib/binance-pay-messages";
+import { requestModerationMessagesEn, requestModerationMessagesZh } from "@/lib/request-moderation-messages";
+import { requestModerationSettingsMessagesEn, requestModerationSettingsMessagesZh } from "@/lib/request-moderation-settings-messages";
+import { requestModerationOpsMessagesEn, requestModerationOpsMessagesZh } from "@/lib/request-moderation-ops-messages";
+import { requestModerationRulesMessagesEn, requestModerationRulesMessagesZh } from "@/lib/request-moderation-rules-messages";
 
 export const LOCALE_STORAGE_KEY = "tokenswitch_router_locale_v1";
 export const SUPPORTED_LOCALES = ["en", "zh-CN"] as const;
@@ -3257,6 +3261,10 @@ export const messages = {
     ...agentDetectionMessagesEn,
     ...modelHubAgentMessagesEn,
     ...binancePayMessagesEn,
+    ...requestModerationMessagesEn,
+    ...requestModerationSettingsMessagesEn,
+    ...requestModerationOpsMessagesEn,
+    ...requestModerationRulesMessagesEn,
   },
   "zh-CN": {
     "dashboard.grantMedia.title": "媒体生成与工具",
@@ -6402,6 +6410,10 @@ export const messages = {
     ...agentDetectionMessagesZh,
     ...modelHubAgentMessagesZh,
     ...binancePayMessagesZh,
+    ...requestModerationMessagesZh,
+    ...requestModerationSettingsMessagesZh,
+    ...requestModerationOpsMessagesZh,
+    ...requestModerationRulesMessagesZh,
   },
 } as const;
 

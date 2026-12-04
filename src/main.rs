@@ -78,6 +78,8 @@ mod registration_admission;
 mod route_breaker;
 mod scheduling_signals;
 mod schema;
+mod request_moderation;
+mod secret_ring;
 mod secure_file;
 mod server_logs;
 mod server_state;
@@ -293,6 +295,24 @@ async fn main() -> Result<()> {
         )
         .context("configure platform wallet payments failed")?,
     );
+    // Same rule as payments: a fresh key may be generated only while nothing
+    // sealed with the old one exists.
+    let request_moderation_secrets_exist = {
+        let conn = store.conn.lock().await;
+        crate::request_moderation::store::secrets_exist(&conn)
+    };
+    let request_moderation = Arc::new(crate::request_moderation::ModerationRuntime::new(
+        crate::secret_ring::SecretRing::load(
+            &crate::request_moderation::KEY_RING,
+            &config.data_dir,
+            request_moderation_secrets_exist,
+        )
+        .context("configure request moderation key failed")?,
+    ));
+    if let Err(error) = request_moderation.start(&store).await {
+        // Moderation stays off (empty snapshot) rather than blocking startup.
+        tracing::error!(%error, "request moderation failed to load; moderation is off");
+    }
     if let Err(error) = store.sync_value_tariff_from_catalog().await {
         tracing::warn!(%error, "USD quota tariff could not be derived from model prices at startup");
     }
@@ -326,6 +346,7 @@ async fn main() -> Result<()> {
         )),
         market_wallet_controls: Arc::new(Mutex::new(())),
         market_payments,
+        request_moderation: request_moderation.clone(),
         recent_traffic: RecentTraffic::new(),
         abuse: Arc::new(AbuseTracker::new()),
         share_abuse,
@@ -585,6 +606,11 @@ async fn main() -> Result<()> {
             #[allow(unreachable_code)]
             Ok(())
         },
+    );
+    let request_moderation_task = spawn_background_task(
+        "request moderation",
+        background_shutdown_rx.clone(),
+        crate::request_moderation::run_flusher(request_moderation.clone(), state.store.clone()),
     );
     let agent_capture_task = spawn_background_task(
         "Agent capture writer",
@@ -1053,6 +1079,7 @@ async fn main() -> Result<()> {
         ("Share request watchdog", share_request_watchdog_task),
         ("Agent detection policy", agent_detect_task),
         ("Agent capture writer", agent_capture_task),
+        ("request moderation", request_moderation_task),
         ("IP blacklist logger", ip_blacklist_log_task),
         ("route health probe", probe_task),
         ("Share runtime refresh", runtime_task),
