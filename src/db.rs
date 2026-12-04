@@ -90,15 +90,26 @@ impl DatabaseRuntime {
         }
     }
 
-    fn run<F, T>(&self, future: F) -> Result<T>
+    fn run<F, T>(&self, mode: ConnectionMode, future: F) -> Result<T>
     where
         F: Future<Output = Result<T>> + Send + 'static,
         T: Send + 'static,
     {
         let (sender, receiver) = mpsc::sync_channel(1);
-        self.handle.spawn(async move {
+        let publish = async move {
             let _ = sender.send(future.await);
-        });
+        };
+        match mode {
+            ConnectionMode::Local => {
+                // libsql's local futures call SQLite synchronously. Busy waits
+                // must leave a worker available to commit the holder's transaction.
+                let handle = self.handle.clone();
+                self.handle.spawn_blocking(move || handle.block_on(publish));
+            }
+            ConnectionMode::TursoReplica => {
+                self.handle.spawn(publish);
+            }
+        }
         receive_without_blocking_tokio(receiver)
             .map_err(|error| Error::Runtime(format!("database task stopped: {error}")))?
     }
@@ -135,7 +146,7 @@ pub fn initialize_sqlite_runtime() -> Result<()> {
     static INITIALIZED: OnceLock<std::result::Result<(), String>> = OnceLock::new();
     match INITIALIZED.get_or_init(|| {
         database_runtime()
-            .run(async move {
+            .run(ConnectionMode::Local, async move {
                 let database = libsql::Builder::new_local(":memory:").build().await?;
                 drop(database);
                 Ok(())
@@ -203,7 +214,9 @@ impl DatabaseSyncHandle {
         }
         let database = self.database.clone();
         let result = database_runtime()
-            .run(async move { Ok(database.sync().await?.frames_synced()) })
+            .run(self.mode, async move {
+                Ok(database.sync().await?.frames_synced())
+            })
             .map_err(|error| classify_error(self.mode, error));
         match &result {
             Ok(frames_synced) => self.health.record_sync_success(*frames_synced),
@@ -347,7 +360,7 @@ impl fmt::Debug for Connection {
 impl Connection {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref().to_path_buf();
-        database_runtime().run(async move {
+        database_runtime().run(ConnectionMode::Local, async move {
             let database = libsql::Builder::new_local(path).build().await?;
             Self::from_database(database, ConnectionMode::Local, 0)
         })
@@ -355,7 +368,7 @@ impl Connection {
 
     #[cfg(test)]
     pub fn open_in_memory() -> Result<Self> {
-        database_runtime().run(async move {
+        database_runtime().run(ConnectionMode::Local, async move {
             let database = libsql::Builder::new_local(":memory:").build().await?;
             Self::from_database(database, ConnectionMode::Local, 0)
         })
@@ -368,7 +381,7 @@ impl Connection {
     ) -> Result<Self> {
         let path = path.as_ref().to_path_buf();
         database_runtime()
-            .run(async move {
+            .run(ConnectionMode::TursoReplica, async move {
                 let database = libsql::Builder::new_remote_replica(path, url, auth_token)
                     .read_your_writes(true)
                     .build()
@@ -433,7 +446,7 @@ impl Connection {
         let params = into_libsql_params(params)?;
         let sql = sql.to_string();
         let connection = self.inner.clone();
-        let result = database_runtime().run(async move {
+        let result = database_runtime().run(self.mode, async move {
             let changed = connection.execute(&sql, params).await?;
             usize::try_from(changed)
                 .map_err(|_| Error::Runtime("affected row count overflow".into()))
@@ -444,7 +457,7 @@ impl Connection {
     pub fn execute_batch(&self, sql: &str) -> Result<()> {
         let sql = sql.to_string();
         let connection = self.inner.clone();
-        let result = database_runtime().run(async move {
+        let result = database_runtime().run(self.mode, async move {
             connection.execute_batch(&sql).await?;
             Ok(())
         });
@@ -476,7 +489,7 @@ impl Connection {
         let params = into_libsql_params(params)?;
         let sql = sql.to_string();
         let connection = self.inner.clone();
-        let result = database_runtime().run(async move {
+        let result = database_runtime().run(self.mode, async move {
             let mut rows = connection.query(&sql, params).await?;
             let column_count = usize::try_from(rows.column_count())
                 .map_err(|_| Error::Runtime("negative database column count".into()))?;
@@ -502,7 +515,7 @@ impl Connection {
         let params = into_libsql_params(params)?;
         let sql = sql.to_string();
         let connection = self.inner.clone();
-        let result = database_runtime().run(async move {
+        let result = database_runtime().run(self.mode, async move {
             let mut rows = connection.query(&sql, params).await?;
             let column_count = usize::try_from(rows.column_count())
                 .map_err(|_| Error::Runtime("negative database column count".into()))?;
@@ -535,8 +548,9 @@ impl Connection {
         behavior: TransactionBehavior,
     ) -> Result<Transaction<'_>> {
         let connection = self.inner.clone();
-        let transaction = database_runtime()
-            .run(async move { Ok(connection.transaction_with_behavior(behavior).await?) });
+        let transaction = database_runtime().run(self.mode, async move {
+            Ok(connection.transaction_with_behavior(behavior).await?)
+        });
         let transaction = self.track_remote_operation(transaction)?;
         let transaction_connection = Connection {
             inner: transaction.deref().clone(),
@@ -625,7 +639,7 @@ impl Transaction<'_> {
             .ok_or_else(|| Error::Runtime("transaction already completed".into()))?;
         let mode = self.connection.mode;
         let health = self.connection.health.clone();
-        let result = database_runtime().run(async move {
+        let result = database_runtime().run(mode, async move {
             transaction.commit().await?;
             Ok(())
         });
@@ -654,7 +668,7 @@ impl Drop for Transaction<'_> {
         let Some(transaction) = self.inner.take() else {
             return;
         };
-        let _ = database_runtime().run(async move {
+        let _ = database_runtime().run(self.connection.mode, async move {
             transaction.rollback().await?;
             Ok(())
         });
@@ -1035,6 +1049,60 @@ mod tests {
             0
         );
         assert!(connection.health_handle().snapshot().available);
+    }
+
+    #[test]
+    fn waiting_local_writers_leave_the_lock_holder_able_to_commit() {
+        let connection = crate::test_support::database().unwrap();
+        connection
+            .pragma_update(None, "journal_mode", "WAL")
+            .unwrap();
+        let path: String = connection
+            .query_row(
+                "SELECT file FROM pragma_database_list WHERE name='main'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let contenders: [Connection; 2] = std::array::from_fn(|_| {
+            let contender = Connection::open(&path).unwrap();
+            contender
+                .pragma_update(None, "busy_timeout", 5_000_i64)
+                .unwrap();
+            contender
+        });
+
+        let writer = connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .unwrap();
+        let (started, ready) = mpsc::channel();
+        let waiters = contenders.map(|contender| {
+            let started = started.clone();
+            thread::spawn(move || {
+                database_runtime().run(ConnectionMode::Local, async move {
+                    // Signal from the executor immediately before SQLite waits.
+                    started.send(()).unwrap();
+                    let transaction = contender
+                        .inner
+                        .transaction_with_behavior(TransactionBehavior::Immediate)
+                        .await?;
+                    transaction.commit().await?;
+                    Ok(())
+                })
+            })
+        });
+        for _ in &waiters {
+            ready
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap();
+        }
+        writer.commit().unwrap();
+        for waiter in waiters {
+            waiter
+                .join()
+                .unwrap()
+                .expect("contender acquired the write lock");
+        }
     }
 
     #[test]
