@@ -30,6 +30,7 @@ import {
 } from "@/lib/market-vouchers";
 import { replaceCurrentSearch } from "@/lib/url-search";
 import { useMarketTabPreference } from "@/lib/use-market-tab-preference";
+import { usePersistentState } from "@/lib/use-persistent-state";
 import { cn } from "@/lib/utils";
 import {
   Feedback,
@@ -57,7 +58,10 @@ type Choose = (
 ) => void;
 type Tab = "shop" | "selling" | "audit";
 
-function linkedFrom(params: URLSearchParams, fallback: Tab): Linked {
+function linkedFrom(
+  params: URLSearchParams,
+  fallback: VoucherMarketView,
+): Linked {
   return {
     view: voucherMarketView(params.get("view") ?? fallback),
     order: params.get("order") || "",
@@ -70,11 +74,20 @@ export function VoucherMarketPage() {
   const { session, loading: authLoading } = useAuth();
   const searchParams = useSearchParams();
   const query = searchParams.toString();
-  const { remembered, remember, hydrated } = useMarketTabPreference("voucher");
+  const { remembered, remember, hydrated: tabHydrated } =
+    useMarketTabPreference("voucher");
+  // Under Shop, "All" or "Mine": remembered apart from the top-level tab, so
+  // a reload or a trip to Selling comes back to the same one.
+  const [shopMine, rememberShopMine, mineHydrated] = usePersistentState(
+    "tokenswitch_router_voucher_shop_mine_v1",
+    false,
+  );
+  const hydrated = tabHydrated && mineHydrated;
   const actor = session?.authenticated ? session.user?.id || "" : "";
   const [selection, setSelection] = React.useState<{ query: string; linked: Linked } | null>(null);
+  const shopView: VoucherMarketView = actor && shopMine === true ? "mine" : "shop";
   const fallback = actor && !query && (remembered === "selling" || remembered === "audit")
-    ? remembered : "shop";
+    ? remembered : shopView;
   const linked = selection?.query === query ? selection.linked : linkedFrom(searchParams, fallback);
   const choose = React.useCallback<Choose>((view, link = {}) => {
     const next: Linked = {
@@ -99,7 +112,14 @@ export function VoucherMarketPage() {
   }, [query]);
   const chooseTab = (tab: Tab) => {
     remember(tab === "shop" ? "catalog" : tab);
-    choose(tab);
+    choose(tab === "shop" ? shopView : tab);
+  };
+  // Only the switch itself is remembered; an order link opening Mine is a
+  // visit, not a preference.
+  const chooseShopMine = (mine: boolean) => {
+    rememberShopMine(mine);
+    remember("catalog");
+    choose(mine ? "mine" : "shop");
   };
 
   const intro = t(
@@ -127,6 +147,7 @@ export function VoucherMarketPage() {
           linked={linked}
           choose={choose}
           chooseTab={chooseTab}
+          chooseShopMine={chooseShopMine}
           intro={intro}
         />
       ) : (
@@ -285,6 +306,7 @@ function SignedInMarket({
   linked,
   choose,
   chooseTab,
+  chooseShopMine,
   intro,
 }: {
   actor: string;
@@ -293,6 +315,8 @@ function SignedInMarket({
   linked: Linked;
   choose: Choose;
   chooseTab: (tab: Tab) => void;
+  /** Shop's "All" / "Mine" switch, remembered in the browser. */
+  chooseShopMine: (mine: boolean) => void;
   intro: string;
 }) {
   const t = useVText();
@@ -422,7 +446,7 @@ function SignedInMarket({
           mine={{
             selected: view === "mine",
             count: waiting.buying,
-            onChange: (mine) => choose(mine ? "mine" : "shop"),
+            onChange: chooseShopMine,
             view: (
               <VoucherMine
                 work={mineWork}
