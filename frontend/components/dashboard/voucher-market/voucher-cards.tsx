@@ -1,7 +1,7 @@
 "use client";
 import * as React from "react";
 import { Button } from "@heroui/react";
-import { X } from "lucide-react";
+import { History, X } from "lucide-react";
 import {
   faceLabel,
   money,
@@ -17,10 +17,12 @@ import {
 } from "@/lib/market-vouchers";
 import { cn } from "@/lib/utils";
 import {
-  actionButton,
   chip,
+  Count,
   emptyState,
-  PageEnd,
+  heading,
+  ScrollEnd,
+  useAutoLoad,
   useVoucherErrorText,
   useVoucherList,
   useVText,
@@ -35,14 +37,17 @@ import {
 } from "./voucher-card-dialogs";
 import { VOUCHER_CARD_GRID } from "./voucher-shop";
 
-/* Every card the caller holds (or held), one per tile. The Selling tab and
- * "My cards" share it: selling adds listing, repricing and withdrawing;
- * both can export (reveal) unused codes and redeem them into the balance.
- * Codes live only in this component's memory and are dropped as soon as a
- * card stops being unused. */
+/* Every card the caller holds (or held), one per tile, in a box of its own
+ * height that loads the next page as it scrolls. The Selling tab and "My
+ * cards" share it: selling adds state and face filters, listing, repricing
+ * and withdrawing; "My cards" shows the cards in hand with their state on
+ * each card, and a "History" toggle for used ones. Both can export (reveal)
+ * unused codes and redeem them into the balance. Codes live only in this
+ * component's memory and are dropped as soon as a card stops being unused. */
 
-/** `frozen` is a filter, not a state: frozen cards keep theirs (unused or on sale). */
-type StateFilter = "" | VoucherCardState | "frozen";
+/** `frozen` and `spent` (redeemed or exported) are filters, not states:
+ * frozen cards keep theirs (unused or on sale). */
+type StateFilter = "" | VoucherCardState | "frozen" | "spent";
 const stateTabs: [StateFilter, [string, string]][] = [
   ["", ["In hand", "全部在库"]],
   ["held", ["Unused", "未使用"]],
@@ -58,9 +63,14 @@ type Dialog = {
   cards: Card[];
 };
 
+/** The cards' scroll box: about three rows, never more than most of the screen. */
+const SCROLL_BOX =
+  "-m-1.5 max-h-[min(44rem,72dvh)] overflow-y-auto overscroll-y-contain p-1.5";
+
 export function VoucherCardGrid({
   mode,
   work,
+  headingId,
   orderFilter = "",
   onClearFilter,
   access,
@@ -70,6 +80,8 @@ export function VoucherCardGrid({
 }: {
   mode: "selling" | "mine";
   work: Actions;
+  /** "My cards": the id its section is labelled by (the grid draws the heading). */
+  headingId?: string;
   /** Only the cards bought in this order. */
   orderFilter?: string;
   onClearFilter?: () => void;
@@ -84,10 +96,15 @@ export function VoucherCardGrid({
   const selling = mode === "selling";
   const [face, setFace] = React.useState(0);
   const [state, setState] = React.useState<StateFilter>("");
+  /** "My cards": redeemed and exported cards in place of the ones in hand. */
+  const [history, setHistory] = React.useState(false);
+  const shownState: StateFilter = selling ? state : history ? "spent" : "";
   const list = useVoucherList<Card>("cards", work, orderFilter, false, "", "", {
-    face: face ? String(face) : "",
-    state,
+    face: selling && face ? String(face) : "",
+    state: orderFilter ? "" : shownState,
   });
+  const scroller = React.useRef<HTMLDivElement>(null);
+  const sentinel = useAutoLoad(list, scroller);
   const summary = (list.first as VoucherCardPage | null)?.summary ?? [];
   const [picked, setPicked] = React.useState<ReadonlySet<string>>(new Set());
   const [flipped, setFlipped] = React.useState<ReadonlySet<string>>(new Set());
@@ -100,15 +117,19 @@ export function VoucherCardGrid({
    * writes: they never wait for, block or clear the page's busy and error. */
   const revealing = React.useRef(new Set<string>());
 
-  // An order's cards show in full: face and state filters would hide some.
+  // An order's cards show in full: face, state and history would hide some.
   React.useEffect(() => {
     if (!orderFilter) return;
     setFace(0);
     setState("");
+    setHistory(false);
   }, [orderFilter]);
 
-  // A new filter starts a new selection.
-  React.useEffect(() => setPicked(new Set()), [face, state, orderFilter]);
+  // A new filter starts a new selection, at the top of the box.
+  React.useEffect(() => {
+    setPicked(new Set());
+    scroller.current?.scrollTo({ top: 0 });
+  }, [face, state, history, orderFilter]);
 
   // A code only stays on screen while its card is unused.
   React.useEffect(() => {
@@ -137,7 +158,7 @@ export function VoucherCardGrid({
       return next;
     });
   }
-  function pickPage() {
+  function pickAll() {
     setPicked(
       new Set(
         list.items
@@ -245,12 +266,39 @@ export function VoucherCardGrid({
     const s = summary.find((x) => x.faceMinor === f);
     return s ? s.held + s.listed + s.locked + s.frozen : 0;
   };
-  const filtered = !!face || !!state;
+  const inHand = totals.held + totals.listed + totals.locked + totals.frozen;
+  const filtered = selling ? !!face || !!state : history;
   const marketOpen = !access || access.outflowsOpen;
+  const pickable = list.items.some(canPick);
+  const firstLoad = list.loading && !list.items.length && !list.error;
 
-  return (
-    <div className="grid min-w-0 gap-3">
-      <div className="grid min-w-0 gap-2">
+  const orderChip = orderFilter ? (
+    <span className="inline-flex h-9 shrink-0 items-center gap-1 rounded-lg bg-sky-100 pl-2.5 text-xs font-semibold text-sky-800">
+      {t(`Order …${orderFilter.slice(-8)}`, `订单 …${orderFilter.slice(-8)}`)}
+      <button
+        type="button"
+        aria-label={t("Show all cards", "显示全部卡片")}
+        className="inline-flex h-9 w-8 items-center justify-center rounded-lg hover:bg-sky-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        onClick={onClearFilter}
+      >
+        <X className="h-3.5 w-3.5" aria-hidden />
+      </button>
+    </span>
+  ) : null;
+  const pickAllButton = pickable ? (
+    <Button
+      size="sm"
+      variant="ghost"
+      className="h-9 shrink-0 outline-offset-[-2px]! outline-ring!"
+      onPress={pickAll}
+    >
+      {t("Select all", "全选")}
+    </Button>
+  ) : null;
+
+  const toolbar = selling ? (
+    <div className="grid min-w-0 gap-1.5">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
         <div
           className="-m-1 flex min-w-0 items-center gap-1 overflow-x-auto p-1"
           role="group"
@@ -292,136 +340,192 @@ export function VoucherCardGrid({
             );
           })}
         </div>
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <div
-            className="-m-1 flex min-w-0 flex-1 items-center gap-1 overflow-x-auto p-1"
-            role="group"
-            aria-label={t("Face value", "面额")}
+        <span aria-hidden className="hidden h-5 w-px bg-slate-200 lg:block" />
+        <div
+          className="-m-1 flex min-w-0 flex-1 items-center gap-1 overflow-x-auto p-1"
+          role="group"
+          aria-label={t("Face value", "面额")}
+        >
+          <button
+            type="button"
+            aria-pressed={!face}
+            className={chip(!face)}
+            onClick={() => setFace(0)}
           >
+            {t("All faces", "全部面额")}
+          </button>
+          {voucherFaces.map((f) => (
             <button
+              key={f}
               type="button"
-              aria-pressed={!face}
-              className={chip(!face)}
-              onClick={() => setFace(0)}
+              aria-pressed={face === f}
+              className={cn(chip(face === f), "tabular-nums")}
+              onClick={() => setFace(f)}
             >
-              {t("All faces", "全部面额")}
+              {faceLabel(f)}
+              {perFace(f) ? (
+                <span
+                  className={face === f ? "text-sky-600" : "text-slate-400"}
+                >
+                  {perFace(f)}
+                </span>
+              ) : null}
             </button>
-            {voucherFaces.map((f) => (
-              <button
-                key={f}
-                type="button"
-                aria-pressed={face === f}
-                className={cn(chip(face === f), "tabular-nums")}
-                onClick={() => setFace(f)}
-              >
-                {faceLabel(f)}
-                {perFace(f) ? (
-                  <span
-                    className={face === f ? "text-sky-600" : "text-slate-400"}
-                  >
-                    {perFace(f)}
-                  </span>
-                ) : null}
-              </button>
-            ))}
-          </div>
-          {orderFilter ? (
-            <span className="inline-flex h-9 shrink-0 items-center gap-1 rounded-lg bg-sky-100 pl-2.5 text-xs font-semibold text-sky-800">
-              {t(
-                `Order …${orderFilter.slice(-8)}`,
-                `订单 …${orderFilter.slice(-8)}`,
-              )}
-              <button
-                type="button"
-                aria-label={t("Show all cards", "显示全部卡片")}
-                className="inline-flex h-9 w-8 items-center justify-center rounded-lg hover:bg-sky-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                onClick={onClearFilter}
-              >
-                <X className="h-3.5 w-3.5" aria-hidden />
-              </button>
-            </span>
-          ) : null}
-          <Button
-            size="sm"
-            variant="outline"
-            className={actionButton}
-            isDisabled={!list.items.some(canPick)}
-            onPress={pickPage}
-          >
-            {t("Select page", "全选本页")}
-          </Button>
+          ))}
         </div>
-        {summary.length ? (
-          <p className="text-xs tabular-nums text-slate-500">
-            {t(
-              `Unused ${totals.held} · ${money(totals.heldMinor)} redeemable`,
-              `未使用 ${totals.held} 张 · 可兑 ${money(totals.heldMinor)}`,
-            )}
-            {totals.listed
-              ? t(
-                  ` · On sale ${totals.listed} (${money(totals.listedMinor)})`,
-                  ` · 挂售中 ${totals.listed} 张（${money(totals.listedMinor)}）`,
-                )
-              : ""}
-            {totals.locked
-              ? t(
-                  ` · Reserved ${totals.locked}`,
-                  ` · 订单锁定 ${totals.locked} 张`,
-                )
-              : ""}
-            {totals.frozen
-              ? t(` · Frozen ${totals.frozen}`, ` · 已冻结 ${totals.frozen} 张`)
-              : ""}
-          </p>
-        ) : null}
+        {orderChip}
+        {pickAllButton}
       </div>
+      {summary.length ? (
+        <p className="text-xs tabular-nums text-slate-500">
+          {t(
+            `Unused ${totals.held} · ${money(totals.heldMinor)} redeemable`,
+            `未使用 ${totals.held} 张 · 可兑 ${money(totals.heldMinor)}`,
+          )}
+          {totals.listed
+            ? t(
+                ` · On sale ${totals.listed} (${money(totals.listedMinor)})`,
+                ` · 挂售中 ${totals.listed} 张（${money(totals.listedMinor)}）`,
+              )
+            : ""}
+          {totals.locked
+            ? t(
+                ` · Reserved ${totals.locked}`,
+                ` · 订单锁定 ${totals.locked} 张`,
+              )
+            : ""}
+          {totals.frozen
+            ? t(` · Frozen ${totals.frozen}`, ` · 已冻结 ${totals.frozen} 张`)
+            : ""}
+        </p>
+      ) : null}
+    </div>
+  ) : (
+    <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+      <h3 id={headingId} className={heading}>
+        {history ? t("Used cards", "已用完的卡片") : t("My cards", "我的卡密")}
+        {history || orderFilter ? null : <Count value={inHand} />}
+      </h3>
+      {!history && !orderFilter && totals.held ? (
+        <span className="whitespace-nowrap text-xs tabular-nums text-slate-500">
+          {t("Redeemable", "可兑")}{" "}
+          <span className="font-medium text-slate-700">
+            {money(totals.heldMinor)}
+          </span>
+        </span>
+      ) : null}
+      {orderChip}
+      <div className="ml-auto flex shrink-0 items-center gap-1.5">
+        {pickAllButton}
+        {orderFilter ? null : (
+          <button
+            type="button"
+            aria-pressed={history}
+            title={t("Redeemed and exported cards", "已兑换和已导出的卡片")}
+            className={chip(history)}
+            onClick={() => setHistory((on) => !on)}
+          >
+            <History className="size-3.5" aria-hidden />
+            {t("History", "历史")}
+          </button>
+        )}
+      </div>
+    </div>
+  );
 
-      {!list.loading && !list.error && !list.items.length ? (
+  const empty = !list.loading && !list.error && !list.items.length;
+  const emptyText: [string, string][] = orderFilter
+    ? [
+        ["This order has no cards to show.", "这笔订单没有可显示的卡片。"],
+        [
+          "Clear the order filter to see every card.",
+          "清除订单筛选可查看全部卡片。",
+        ],
+      ]
+    : filtered
+      ? selling
+        ? [
+            ["No cards match these filters.", "没有符合筛选的卡片。"],
+            ["Clear a filter to see more.", "清除筛选可查看更多。"],
+          ]
+        : [
+            ["No used cards yet.", "还没有已兑换或已导出的卡片。"],
+            [
+              "Cards you redeem or export move here.",
+              "兑换或导出后的卡片会出现在这里。",
+            ],
+          ]
+      : selling
+        ? [
+            ["No cards yet.", "还没有卡片。"],
+            [
+              "Issue cards from your balance; each one shows up here.",
+              "用余额制卡后，每张卡都会出现在这里。",
+            ],
+          ]
+        : [
+            ["You hold no cards yet.", "你还没有卡密。"],
+            [
+              "Buy one under “All”, or redeem a code above.",
+              "在「全部」里购买，或在上方输入卡密兑换。",
+            ],
+          ];
+
+  return (
+    <div className="grid min-w-0 gap-3">
+      {toolbar}
+
+      {empty ? (
         <div className={emptyState}>
-          {filtered || orderFilter
-            ? t("No cards match these filters.", "没有符合筛选的卡片。")
-            : selling
-              ? t("No cards yet.", "还没有卡片。")
-              : t("You hold no cards yet.", "你还没有卡片。")}
-          <p className="mt-1 text-xs text-slate-400">
-            {filtered || orderFilter
-              ? t("Clear a filter to see more.", "清除筛选可查看更多。")
-              : selling
-                ? t(
-                    "Issue cards from your balance; each one shows up here.",
-                    "用余额制卡后，每张卡都会出现在这里。",
-                  )
-                : t(
-                    "Cards you buy in the shop show up here.",
-                    "在选购中买到的卡片会出现在这里。",
-                  )}
-          </p>
+          {t(...emptyText[0])}
+          <p className="mt-1 text-xs text-slate-400">{t(...emptyText[1])}</p>
         </div>
       ) : (
-        <ul className={VOUCHER_CARD_GRID} aria-label={t("Cards", "卡片")}>
-          {list.items.map((card) => (
-            <li key={card.id} className="min-w-0">
-              <VoucherCard
-                card={card}
-                flipped={flipped.has(card.id)}
-                onFlip={() => flip(card)}
-                selected={picked.has(card.id) && canPick(card)}
-                selectable={canPick(card) && (picked.has(card.id) || !full)}
-                onSelect={(on) => pick(card.id, on)}
-                code={codes.get(card.id) ?? { kind: "idle" }}
-                onRetryCode={() => void fetchCode(card.id)}
-              />
-            </li>
-          ))}
-        </ul>
+        <div ref={scroller} className={SCROLL_BOX}>
+          {firstLoad ? (
+            <ul className={VOUCHER_CARD_GRID} aria-hidden>
+              {Array.from({ length: 4 }, (_, i) => (
+                <li
+                  key={i}
+                  className="aspect-[8/5] min-h-[11.5rem] animate-pulse rounded-[var(--radius-voucher-card)] bg-slate-100 motion-reduce:animate-none"
+                />
+              ))}
+            </ul>
+          ) : (
+            <ul className={VOUCHER_CARD_GRID} aria-label={t("Cards", "卡片")}>
+              {list.items.map((card) => (
+                <li key={card.id} className="min-w-0">
+                  <VoucherCard
+                    card={card}
+                    flipped={flipped.has(card.id)}
+                    onFlip={() => flip(card)}
+                    selected={picked.has(card.id) && canPick(card)}
+                    selectable={picked.has(card.id) || !full}
+                    onSelect={
+                      canPick(card) ? (on) => pick(card.id, on) : undefined
+                    }
+                    code={codes.get(card.id) ?? { kind: "idle" }}
+                    onRetryCode={() => void fetchCode(card.id)}
+                  />
+                </li>
+              ))}
+            </ul>
+          )}
+          <ScrollEnd
+            list={list}
+            sentinel={sentinel}
+            noun={(n) => t(`All ${n} cards shown`, `已显示全部 ${n} 张`)}
+          />
+        </div>
       )}
-      <PageEnd list={list} />
 
       {chosen.length ? (
         <div
           role="region"
           aria-label={t("Selected cards", "已选卡片")}
-          className="sticky bottom-3 z-30 flex min-w-0 flex-wrap items-center gap-2 rounded-xl border border-slate-300 bg-white/95 p-2 shadow-lg backdrop-blur"
+          // Above the pinned site footer, which publishes its height.
+          style={{ bottom: "calc(var(--app-footer-h, 0px) + 0.75rem)" }}
+          className="sticky z-30 flex min-w-0 flex-wrap items-center gap-2 rounded-xl border border-slate-300 bg-white/95 p-2 shadow-lg backdrop-blur"
         >
           <span className="px-1.5 text-sm tabular-nums text-slate-700">
             {t(

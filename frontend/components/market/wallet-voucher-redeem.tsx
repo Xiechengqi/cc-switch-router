@@ -2,7 +2,7 @@
 
 /* Redeem straight into the balance, in the navbar dialog and on the balance
  * page: unused cards held on the site (bought in the market, or issued and not
- * listed) by face value, and pasted codes, one per line. A link to the voucher
+ * listed) by face value, and codes typed or pasted into the shared chip field. A link to the voucher
  * market's shop sits at the end, for people who have no code yet. Current codes are 8 case-sensitive letters
  * and digits; older VC- codes still work. It runs the voucher market's own
  * commands, so errors read the same; the card list and the balance above
@@ -15,14 +15,15 @@ import { Button } from "@heroui/react";
 import { ArrowRight, Ticket } from "lucide-react";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import { useVoucherActions, useVoucherList } from "@/components/dashboard/voucher-market/voucher-controls";
+import {
+  useVoucherCodeEntry, useVoucherCodeRedeem, VoucherCodeField, type VoucherRedeemResult,
+} from "@/components/dashboard/voucher-market/voucher-code-field";
 import { voucherMarketHref } from "@/lib/dashboard-nav";
 import { notifyMarketBalanceChanged } from "@/lib/market-balance-events";
 import {
-  faceLabel, money, parseVoucherCodes, voucherRead, VOUCHER_CODES_PER_SUBMIT as MAX_CODES,
-  type Card, type VoucherCardPage, type VoucherCardSummary, type VoucherCommand,
+  faceLabel, money, voucherRead, VOUCHER_CODES_PER_SUBMIT as MAX_CODES,
+  type Card, type VoucherCardPage, type VoucherCardSummary,
 } from "@/lib/market-vouchers";
-
-type Result = { cards: number; minor: number; left: number };
 
 export function WalletVoucherRedeem({ actor, disabled = false, onBusyChange, embedded = false, onNavigate }: {
   actor: string;
@@ -44,14 +45,16 @@ export function WalletVoucherRedeem({ actor, disabled = false, onBusyChange, emb
   // The first page of unused cards carries the per-face summary.
   const unused = useVoucherList<Card>("cards", work, "", false, "", "", { state: "held" });
   const held = ((unused.first as VoucherCardPage | null)?.summary ?? []).filter((row) => row.held > 0);
-  const [text, setText] = React.useState("");
+  const entry = useVoucherCodeEntry();
+  const codeRun = useVoucherCodeRedeem(work, entry);
+  /** Redeeming the held cards of one face. */
   const [progress, setProgress] = React.useState<{ done: number; count: number } | null>(null);
-  const [result, setResult] = React.useState<Result | null>(null);
-  const busy = progress !== null || work.busy;
+  const [heldResult, setHeldResult] = React.useState<VoucherRedeemResult | null>(null);
+  const result = codeRun.result ?? heldResult;
+  const busy = progress !== null || codeRun.running || work.busy;
   const locked = busy || disabled;
-  const { codes, invalid } = parseVoucherCodes(text);
-  const tooMany = codes.length > MAX_CODES;
-  const canRedeem = codes.length > 0 && !invalid && !tooMany && !locked;
+  const { codes, invalid, tooMany } = entry;
+  const canRedeem = entry.ready && !locked;
 
   React.useEffect(() => { onBusyChange?.(busy); }, [busy, onBusyChange]);
   React.useEffect(() => () => onBusyChange?.(false), [onBusyChange]);
@@ -63,29 +66,10 @@ export function WalletVoucherRedeem({ actor, disabled = false, onBusyChange, emb
     if (actor) notifyMarketBalanceChanged(actor);
   };
 
-  /** Runs the commands in order and stops at the first refusal, whose error stays shown. */
-  async function redeem(commands: VoucherCommand[]) {
-    setResult(null);
-    setProgress({ done: 0, count: commands.length });
-    let done = 0;
-    let minor = 0;
-    for (const command of commands) {
-      // One summary line below replaces a toast per card.
-      const receipt = await work.run(command, undefined, { success: "", quiet: true });
-      if (!receipt) break;
-      done += 1;
-      minor += receipt.creditedMinor ?? 0;
-      setProgress({ done, count: commands.length });
-    }
-    setProgress(null);
-    settle(done);
-    if (done) setResult({ cards: done, minor, left: commands.length - done });
-    return done;
-  }
-
   /** Every unused card of one face, a page (50) per command, until none is left. */
   const redeemHeld = async (row: VoucherCardSummary) => {
-    setResult(null);
+    setHeldResult(null);
+    codeRun.reset();
     work.setError("");
     const rounds = Math.ceil(row.held / 50) + 1;
     setProgress({ done: 0, count: row.held });
@@ -110,15 +94,15 @@ export function WalletVoucherRedeem({ actor, disabled = false, onBusyChange, emb
     }
     setProgress(null);
     settle(cards);
-    if (cards) setResult({ cards, minor, left: 0 });
+    if (cards) setHeldResult({ cards, minor, left: 0 });
   };
 
-  const submit = async (event: React.FormEvent) => {
+  const submit = (event: React.FormEvent) => {
     event.preventDefault();
     if (!canRedeem) return;
-    const done = await redeem(codes.map((code) => ({ action: "redeemCode", code })));
-    // Redeemed codes leave the box; the refused one and the rest stay to retry.
-    setText(codes.slice(done).join("\n"));
+    setHeldResult(null);
+    // Redeemed codes leave the field; the refused one and the rest stay to retry.
+    void codeRun.submit();
   };
 
   const hint = invalid
@@ -147,31 +131,29 @@ export function WalletVoucherRedeem({ actor, disabled = false, onBusyChange, emb
       ) : null}
       <form className="grid min-w-0 gap-2" onSubmit={(event) => void submit(event)}>
         <label htmlFor={codesId} className="text-sm text-slate-600">{t("walletVoucher.codeLabel")}</label>
-        <textarea
+        <VoucherCodeField
+          entry={entry}
           id={codesId}
-          rows={2}
-          value={text}
+          label={t("walletVoucher.codeLabel")}
+          describedBy={hintId}
+          placeholder={t("walletVoucher.codePlaceholder")}
           disabled={locked}
-          onChange={(event) => {
-            setText(event.target.value);
-            setResult(null);
+          current={codeRun.progress?.current ?? null}
+          failed={codeRun.failed}
+          onEdit={() => {
+            codeRun.reset();
+            setHeldResult(null);
             work.setError("");
           }}
-          autoComplete="off"
-          autoCapitalize="off"
-          autoCorrect="off"
-          spellCheck={false}
-          placeholder={t("walletVoucher.codePlaceholder")}
-          aria-invalid={Boolean(invalid) || tooMany}
-          aria-describedby={hintId}
-          className="min-h-11 w-full min-w-0 resize-y rounded-xl border border-input bg-background px-3 py-2.5 font-mono text-sm leading-6 hover:border-slate-400 placeholder:text-muted-foreground/60 aria-invalid:border-destructive disabled:cursor-not-allowed disabled:opacity-60"
         />
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
           <p id={hintId} className={`min-w-0 flex-1 basis-48 text-xs leading-5 ${invalid || tooMany ? "text-destructive" : "text-muted-foreground"}`}>
             {hint}
           </p>
           <Button type="submit" variant="primary" className="min-h-11 w-full sm:w-auto" isDisabled={!canRedeem}>
-            {progress
+            {codeRun.progress
+              ? t("walletVoucher.redeeming", { done: codeRun.progress.done + 1, count: codeRun.progress.count })
+              : progress
               ? t("walletVoucher.redeeming", { done: progress.done, count: progress.count })
               : codes.length > 1 && !invalid && !tooMany
                 ? t("walletVoucher.redeemCodesMany", { count: codes.length })

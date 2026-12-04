@@ -412,6 +412,16 @@ fn a_shown_code_redeems_for_anyone_and_a_replay_never_repeats_it() {
     assert_eq!(told, 1);
     let history = own_cards(&c, &seller, "redeemed", 0);
     assert_eq!(history["items"][0]["redeemedByOther"], json!(true));
+    // "spent" lists redeemed and exported cards together, and nothing in hand.
+    let spent = own_cards(&c, &seller, "spent", 0);
+    assert_eq!(spent["items"][0]["id"], json!(card));
+    assert!(
+        own_cards(&c, &seller, "", 0)["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|item| item["id"] != json!(card))
+    );
     assert_eq!(audit::audit_tx(&c, AT).unwrap(), 0);
 }
 #[test]

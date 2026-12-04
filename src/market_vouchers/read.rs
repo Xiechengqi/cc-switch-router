@@ -17,8 +17,11 @@ pub(super) struct Query {
     state: String,
 }
 /// "held" and "listed" leave frozen cards out; "frozen" is the caller's frozen
-/// unused or listed cards.
-const CARD_STATES: [&str; 6] = ["held", "listed", "locked", "frozen", "redeemed", "exported"];
+/// unused or listed cards; "spent" is "redeemed" and "exported" together (the
+/// buyer's history under "My cards").
+const CARD_STATES: [&str; 7] = [
+    "held", "listed", "locked", "frozen", "redeemed", "exported", "spent",
+];
 fn json_rows<P: Params>(c: &Connection, sql: &str, args: P) -> Result<Vec<Value>, AppError> {
     let rows = c
         .prepare(sql)
@@ -276,6 +279,8 @@ fn own_cards(
                 ELSE v.holder=?1 OR v.redeemed_by=?1 OR v.redeemed_from=?1 END
             WHEN 'redeemed' THEN v.state='redeemed' AND (v.redeemed_by=?1 OR v.redeemed_from=?1)
             WHEN 'exported' THEN v.state='exported' AND EXISTS(SELECT 1 FROM market_voucher_exports x WHERE x.id=v.export_id AND x.holder=?1)
+            WHEN 'spent' THEN (v.state='redeemed' AND (v.redeemed_by=?1 OR v.redeemed_from=?1))
+                OR (v.state='exported' AND EXISTS(SELECT 1 FROM market_voucher_exports x WHERE x.id=v.export_id AND x.holder=?1))
             WHEN 'frozen' THEN v.holder=?1 AND v.frozen=1 AND v.state IN('held','listed')
             ELSE v.holder=?1 AND v.state=?4 AND (?4='locked' OR v.frozen=0) END
          ORDER BY v.id DESC LIMIT 51"

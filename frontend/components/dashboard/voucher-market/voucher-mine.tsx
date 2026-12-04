@@ -1,25 +1,21 @@
 "use client";
-/* The shop's "Mine" tab: what the buyer has here. Their orders (unpaid ones
- * first), every card they hold as its own card (flip an unused one for its
- * code, or select several to export or redeem), and a form to redeem any
- * code. Issuing and listing live under the Selling tab. */
+/* The shop's "Mine" tab: what the buyer has here, top to bottom. A field to
+ * redeem codes (the one thing anyone with a code comes for), their orders
+ * (only once there are any; unpaid ones first), and every card they hold as
+ * its own card, its state on its face (flip an unused one for its code, or
+ * select several to export or redeem). Issuing and listing live under the
+ * Selling tab. */
 import * as React from "react";
 import { Button } from "@heroui/react";
-import { notifyMarketBalanceChanged } from "@/lib/market-balance-events";
-import {
-  money,
-  parseVoucherCodes,
-  VOUCHER_CODES_PER_SUBMIT,
-} from "@/lib/market-vouchers";
+import { money, VOUCHER_CODES_PER_SUBMIT } from "@/lib/market-vouchers";
 import { cn } from "@/lib/utils";
-import {
-  errorLine,
-  field,
-  heading,
-  useVText,
-  type Actions,
-} from "./voucher-controls";
+import { errorLine, heading, useVText, type Actions } from "./voucher-controls";
 import { VoucherCardGrid } from "./voucher-cards";
+import {
+  useVoucherCodeEntry,
+  useVoucherCodeRedeem,
+  VoucherCodeField,
+} from "./voucher-code-field";
 import { VoucherOrders, type VoucherWaiting } from "./voucher-orders";
 
 export function VoucherMine({
@@ -45,10 +41,13 @@ export function VoucherMine({
 }) {
   const cardsRef = React.useRef<HTMLElement>(null);
   return (
-    <div className="grid min-w-0 gap-5">
+    // Sections after the first get a rule; orders render nothing until there are some.
+    <div className="grid min-w-0 gap-5 [&>*+*]:border-t [&>*+*]:border-slate-200 [&>*+*]:pt-5">
+      <RedeemForm work={work} />
       <VoucherOrders
         work={work}
         role="buyer"
+        hideEmpty
         initialId={order}
         onSelect={onOrder}
         onInventory={(orderId) => {
@@ -69,12 +68,10 @@ export function VoucherMine({
         orderFilter={cardOrder}
         onClearFilter={() => onCards("")}
       />
-      <RedeemForm work={work} />
     </div>
   );
 }
 
-/** Held cards, summed per face value, with the single cards folded away. */
 /** The cards the buyer holds; a link from an order narrows them to it. */
 function MyCards({
   ref,
@@ -87,18 +84,15 @@ function MyCards({
   orderFilter: string;
   onClearFilter: () => void;
 }) {
-  const t = useVText();
   return (
     <section
       ref={ref}
       aria-labelledby="voucher-mine-cards"
-      className="grid scroll-mt-4 gap-2 border-t border-slate-200 pt-5"
+      className="grid scroll-mt-4 gap-3"
     >
-      <h3 id="voucher-mine-cards" className={heading}>
-        {t("My cards", "我的卡密")}
-      </h3>
       <VoucherCardGrid
         mode="mine"
+        headingId="voucher-mine-cards"
         work={work}
         orderFilter={orderFilter}
         onClearFilter={onClearFilter}
@@ -111,160 +105,117 @@ function MyCards({
 const REDEEM_SCOPE = "redeem";
 
 /**
- * Pasted codes, one command each, in order. Each runs quietly; the cards and
- * the balance reload once at the end. The first refusal stops the run, and it
- * and the codes after it stay in the box to fix or retry.
+ * Codes typed or pasted as chips, redeemed one by one into the balance. The
+ * first refusal stops the run; it and the codes after it stay to fix or retry.
  */
 function RedeemForm({ work }: { work: Actions }) {
   const t = useVText();
   const hintId = React.useId();
-  const [text, setText] = React.useState("");
-  const [progress, setProgress] = React.useState<{
-    done: number;
-    count: number;
-  } | null>(null);
-  const [result, setResult] = React.useState<{
-    cards: number;
-    minor: number;
-  } | null>(null);
-  // Current codes are case-sensitive: parsing never changes their case.
-  const { codes, invalid } = parseVoucherCodes(text);
-  const tooMany = codes.length > VOUCHER_CODES_PER_SUBMIT;
-  const busy = progress !== null || work.busy;
-  const canRedeem = codes.length > 0 && !invalid && !tooMany && !busy;
+  const entry = useVoucherCodeEntry();
+  const run = useVoucherCodeRedeem(work, entry, REDEEM_SCOPE);
+  const busy = run.running || work.busy;
   const error = work.errorScope === REDEEM_SCOPE ? work.error : "";
+  const many = entry.codes.length > 1 && entry.ready;
 
-  const submit = async () => {
-    if (!canRedeem) return;
-    setResult(null);
-    setProgress({ done: 0, count: codes.length });
-    let done = 0;
-    let minor = 0;
-    for (const code of codes) {
-      const receipt = await work.run(
-        { action: "redeemCode", code },
-        undefined,
-        {
-          success: "",
-          quiet: true,
-          scope: REDEEM_SCOPE,
-        },
-      );
-      if (!receipt) break;
-      done += 1;
-      minor += receipt.creditedMinor ?? 0;
-      setProgress({ done, count: codes.length });
-    }
-    setProgress(null);
-    setText(codes.slice(done).join("\n"));
-    if (!done) return;
-    setResult({ cards: done, minor });
-    work.refresh();
-    if (work.actor) notifyMarketBalanceChanged(work.actor);
-  };
-
-  const hint = invalid
+  const hint = entry.invalid
     ? t(
-        `Not a voucher code: ${invalid.length > 14 ? `${invalid.slice(0, 12)}…` : invalid}`,
-        `卡密格式不对：${invalid.length > 14 ? `${invalid.slice(0, 12)}…` : invalid}`,
+        `Not a voucher code: ${entry.invalid.length > 14 ? `${entry.invalid.slice(0, 12)}…` : entry.invalid}. A code is 8 letters and digits, or an older VC- code.`,
+        `「${entry.invalid.length > 14 ? `${entry.invalid.slice(0, 12)}…` : entry.invalid}」不是卡密：卡密为 8 位字母和数字，或 VC- 开头的旧格式。`,
       )
-    : tooMany
+    : entry.tooMany
       ? t(
           `Up to ${VOUCHER_CODES_PER_SUBMIT} codes at a time.`,
           `每次最多 ${VOUCHER_CODES_PER_SUBMIT} 个卡密。`,
         )
       : t(
-          "One or more 8-character codes (letters are case-sensitive) or older VC- codes, one per line. Their value goes into your balance at once; each code works once.",
-          "一行一个，可粘贴多个 8 位卡密（区分大小写）或旧格式的 VC- 卡密，面额立即兑入你的余额；每个卡密只能兑换一次。",
+          `Case-sensitive. Paste several at once (up to ${VOUCHER_CODES_PER_SUBMIT}); each works once and its face value reaches your balance at once.`,
+          `区分大小写，可一次粘贴多个（最多 ${VOUCHER_CODES_PER_SUBMIT} 个）；每个卡密只能兑换一次，面额立即到账。`,
         );
 
   return (
     <section
       aria-labelledby="voucher-redeem-heading"
-      className="grid gap-2 border-t border-slate-200 pt-5"
+      className="grid min-w-0 gap-2"
     >
       <h3 id="voucher-redeem-heading" className={heading}>
         {t("Redeem codes", "兑换卡密")}
       </h3>
       <form
-        className="grid min-w-0 max-w-xl gap-2"
+        className="grid min-w-0 max-w-2xl gap-1.5"
         onSubmit={(e) => {
           e.preventDefault();
-          void submit();
+          void run.submit();
         }}
       >
-        <label className="min-w-0">
-          <span className="sr-only">{t("Voucher codes", "卡密")}</span>
-          <textarea
-            className={cn(
-              field,
-              "resize-y font-mono leading-6 aria-invalid:border-rose-400",
-            )}
-            rows={2}
-            autoComplete="off"
-            autoCapitalize="off"
-            autoCorrect="off"
-            spellCheck={false}
-            value={text}
-            disabled={busy}
-            aria-invalid={!!invalid || tooMany}
-            aria-describedby={hintId}
-            onChange={(e) => {
-              setText(e.target.value);
-              setResult(null);
-              if (error) work.setError("");
-            }}
-            placeholder={t(
-              "8-character codes, one per line",
-              "8 位卡密，一行一个",
-            )}
-          />
-        </label>
-        <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
-          <p
-            id={hintId}
-            className={cn(
-              "min-w-0 flex-1 basis-60 text-xs leading-5",
-              invalid || tooMany ? "text-rose-700" : "text-slate-500",
-            )}
-          >
-            {hint}
-          </p>
-          <Button
-            type="submit"
-            size="sm"
-            variant="primary"
-            className="h-9 shrink-0 tabular-nums"
-            isDisabled={!canRedeem}
-          >
-            {progress
-              ? t(
-                  `Redeeming ${progress.done}/${progress.count}…`,
-                  `兑换中 ${progress.done}/${progress.count}…`,
-                )
-              : codes.length > 1 && !invalid && !tooMany
+        <VoucherCodeField
+          entry={entry}
+          label={t("Voucher codes", "卡密")}
+          describedBy={hintId}
+          placeholder={t(
+            "Enter or paste a code, e.g. AbCd2345",
+            "输入或粘贴卡密，如 AbCd2345",
+          )}
+          disabled={busy}
+          current={run.progress?.current ?? null}
+          failed={run.failed}
+          onEdit={() => {
+            run.reset();
+            if (error) work.setError("");
+          }}
+          action={
+            <Button
+              type="submit"
+              size="sm"
+              variant="primary"
+              className="h-9 shrink-0 tabular-nums outline-offset-[-2px]! outline-ring!"
+              isDisabled={!entry.ready || busy}
+            >
+              {run.progress
                 ? t(
-                    `Redeem ${codes.length} codes`,
-                    `兑换 ${codes.length} 个卡密`,
+                    `Redeeming ${run.progress.done + 1}/${run.progress.count}…`,
+                    `兑换中 ${run.progress.done + 1}/${run.progress.count}…`,
                   )
-                : t("Redeem to my balance", "兑换到我的余额")}
-          </Button>
-        </div>
+                : many
+                  ? t(
+                      `Redeem ${entry.codes.length}`,
+                      `兑换 ${entry.codes.length} 个`,
+                    )
+                  : t("Redeem", "兑换")}
+            </Button>
+          }
+        />
+        <p
+          id={hintId}
+          className={cn(
+            "px-1 text-xs leading-5",
+            entry.invalid || entry.tooMany ? "text-rose-700" : "text-slate-500",
+          )}
+        >
+          {hint}
+        </p>
       </form>
       {error ? (
-        <p role="alert" className={cn(errorLine, "max-w-xl break-words")}>
-          {error}
+        <p role="alert" className={cn(errorLine, "max-w-2xl break-words")}>
+          {run.failed
+            ? t(`${run.failed}: ${error}`, `${run.failed}：${error}`)
+            : error}
         </p>
       ) : null}
-      {result ? (
+      {run.result ? (
         <p
           role="status"
-          className="max-w-xl rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm text-emerald-800"
+          className="max-w-2xl rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm text-emerald-800"
         >
           {t(
-            `Redeemed ${result.cards} code(s): ${money(result.minor)} added to your balance.`,
-            `已兑换 ${result.cards} 个卡密，${money(result.minor)} 已入账余额。`,
+            `Redeemed ${run.result.cards} code(s): ${money(run.result.minor)} added to your balance.`,
+            `已兑换 ${run.result.cards} 个卡密，${money(run.result.minor)} 已入账余额。`,
           )}
+          {run.result.left
+            ? t(
+                ` ${run.result.left} left in the field.`,
+                ` 剩余 ${run.result.left} 个留在输入框中。`,
+              )
+            : null}
         </p>
       ) : null}
     </section>

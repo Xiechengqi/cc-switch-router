@@ -424,10 +424,29 @@ export function isVoucherCode(code: string) {
 }
 /** Codes per redeem submit: each is its own command, so a paste stays bounded. */
 export const VOUCHER_CODES_PER_SUBMIT = 20;
-/** Codes in a paste: any whitespace, comma or semicolon separates them. Case is
- * kept; duplicates drop. `invalid` is the first one not shaped like a code. */
+/** What separates codes in a paste: whitespace, commas and semicolons. */
+export const VOUCHER_CODE_SEPARATOR = /[\s,;，；]+/;
+/**
+ * The codes in a piece of text, in order. Cards show a code as `AbCd 2345`,
+ * so two 4-character halves that make a code join up again; everything else
+ * splits at whitespace, commas and semicolons. Case is kept for current
+ * codes; duplicates are left in (see `parseVoucherCodes`).
+ */
+export function splitVoucherCodes(text: string) {
+  const parts = text.split(VOUCHER_CODE_SEPARATOR).map(normalizeVoucherCode).filter(Boolean);
+  const out: string[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    const pair = parts[i] + (parts[i + 1] ?? "");
+    if (parts[i].length === 4 && parts[i + 1]?.length === 4 && voucherCodePattern.test(pair)) {
+      out.push(pair);
+      i++;
+    } else out.push(parts[i]);
+  }
+  return out;
+}
+/** Codes in a paste, without duplicates. `invalid` is the first one not shaped like a code. */
 export function parseVoucherCodes(text: string) {
-  const codes = [...new Set(text.split(/[\s,;，；]+/).map(normalizeVoucherCode).filter(Boolean))];
+  const codes = [...new Set(splitVoucherCodes(text))];
   return { codes, invalid: codes.find((code) => !isVoucherCode(code)) };
 }
 /** Saves text as a file (codes as TXT or JSON); nothing is kept in the browser. */

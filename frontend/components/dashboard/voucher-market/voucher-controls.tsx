@@ -1,6 +1,6 @@
 "use client";
 import * as React from "react";
-import { Check, Copy, Minus, Plus } from "lucide-react";
+import { Check, Copy, Loader2, Minus, Plus } from "lucide-react";
 import { Button, toast } from "@heroui/react";
 import { notifyMarketBalanceChanged } from "@/lib/market-balance-events";
 import { ApiError } from "@/lib/api";
@@ -647,6 +647,91 @@ export function LoadMore({
     >
       {list.loadingMore ? t("Loading…", "加载中…") : t("Load more", "加载更多")}
     </Button>
+  );
+}
+/**
+ * Infinite scroll for a list inside its own scroll box (`root`): returns the
+ * ref for a sentinel after the last item. When the sentinel nears the bottom
+ * of the box, the next page loads; once it lands, a sentinel still in view
+ * loads the one after. A failed page stops here until `retry`.
+ */
+export function useAutoLoad(
+  list: Pick<
+    ReturnType<typeof useVoucherList<unknown>>,
+    "next" | "loading" | "error" | "load"
+  >,
+  root: React.RefObject<HTMLElement | null>,
+) {
+  const sentinel = React.useRef<HTMLDivElement>(null);
+  const { next, loading, error, load } = list;
+  React.useEffect(() => {
+    const node = sentinel.current;
+    if (!node || !next || loading || error) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) void load(next);
+      },
+      { root: root.current, rootMargin: "0px 0px 320px 0px" },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [next, loading, error, load, root]);
+  return sentinel;
+}
+/**
+ * The foot of an infinitely scrolling list: "Loading…" while a page reads,
+ * the error with Retry when one failed, and "All N shown" at the end of a
+ * list long enough to have scrolled.
+ */
+export function ScrollEnd<T>({
+  list,
+  sentinel,
+  noun,
+}: {
+  list: ReturnType<typeof useVoucherList<T>>;
+  sentinel: React.Ref<HTMLDivElement>;
+  /** "All 120 cards shown": the count and noun at the end, or nothing. */
+  noun?: (count: number) => string;
+}) {
+  const t = useVText();
+  return (
+    <>
+      <div ref={sentinel} aria-hidden className="h-px" />
+      {list.error ? (
+        <div
+          role="alert"
+          className={cn(
+            errorLine,
+            "flex flex-wrap items-center justify-between gap-2",
+          )}
+        >
+          <span className="min-w-0 break-words">{list.error}</span>
+          <Button
+            size="sm"
+            variant="outline"
+            className={actionButton}
+            onPress={list.retry}
+          >
+            {t("Retry", "重试")}
+          </Button>
+        </div>
+      ) : list.loadingMore ? (
+        <p
+          role="status"
+          className="flex items-center justify-center gap-2 py-3 text-xs text-slate-500"
+        >
+          <Loader2
+            className="size-3.5 animate-spin motion-reduce:animate-none"
+            aria-hidden
+          />
+          {t("Loading more…", "正在加载更多…")}
+        </p>
+      ) : !list.next && !list.loading && noun && list.items.length > 12 ? (
+        <p className="py-3 text-center text-xs text-slate-400">
+          {noun(list.items.length)}
+        </p>
+      ) : null}
+    </>
   );
 }
 const statuses: Record<string, [string, string]> = {
