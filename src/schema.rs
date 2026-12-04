@@ -522,6 +522,10 @@ const MIGRATIONS: &[(i64, &str)] = &[
         152,
         include_str!("../schema/0152_dujiaopay_direct_default.sql"),
     ),
+    (
+        153,
+        include_str!("../schema/0153_voucher_market_cleanup.sql"),
+    ),
 ];
 
 pub fn apply(conn: &Connection) -> Result<(), AppError> {

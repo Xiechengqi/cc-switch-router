@@ -120,7 +120,10 @@ pub(super) fn assign_code(c: &Connection, vault: &Vault, card: &str) -> Result<(
         if code_card(c, &tags)?.is_some() {
             continue;
         }
-        let tag = vault.voucher_code_tag(&code)?;
+        // The first tag is the current key's, the one new codes are stored under.
+        let tag = tags
+            .first()
+            .ok_or_else(|| AppError::Internal("market payment key unavailable".into()))?;
         let (cipher, nonce, key) = vault.seal_voucher_code(card, &code)?;
         let count = c
             .execute(
@@ -180,53 +183,71 @@ pub(super) fn reveal(
 ) -> Result<Value, AppError> {
     selection(ids)?;
     safe(c, &a.user_id)?;
+    let list = serde_json::to_string(ids).map_err(|_| invalid("Invalid card list"))?;
+    let rows = c
+        .prepare(
+            "SELECT id,face_minor,code_cipher IS NOT NULL,code_revealed_at IS NULL FROM market_voucher_cards
+             WHERE id IN(SELECT value FROM json_each(?1)) AND holder=?2 AND state='held' AND frozen=0",
+        )
+        .storage()?
+        .query_map(params![list, a.user_id], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                (r.get::<_, i64>(1)?, r.get::<_, bool>(2)?, r.get::<_, bool>(3)?),
+            ))
+        })
+        .storage()?
+        .collect::<crate::db::Result<std::collections::HashMap<_, _>>>()
+        .storage()?;
     let mut fresh = 0i64;
-    let mut cards = Vec::with_capacity(ids.len());
     for card in ids {
-        let row = c
-            .query_row(
-                "SELECT face_minor,code_cipher IS NOT NULL,code_revealed_at IS NULL FROM market_voucher_cards
-                 WHERE id=?1 AND holder=?2 AND state='held' AND frozen=0",
-                params![card, a.user_id],
-                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, bool>(1)?, r.get::<_, bool>(2)?)),
+        let &(face, coded, unseen) = rows.get(card).ok_or_else(|| {
+            AppError::coded_conflict(
+                "VOUCHER_CODE_UNAVAILABLE",
+                "Only unused cards show their code",
+                json!({"cardId": card}),
             )
-            .optional()
-            .storage()?
-            .ok_or_else(|| {
-                AppError::coded_conflict(
-                    "VOUCHER_CODE_UNAVAILABLE",
-                    "Only unused cards show their code",
-                    json!({"cardId": card}),
-                )
-            })?;
-        if !row.1 {
+        })?;
+        if !coded {
             assign_code(c, vault, card)?;
         }
-        if row.2 {
-            fresh += row.0;
+        if unseen {
+            fresh += face;
         }
-        cards.push((card, row.0));
     }
     if fresh > 0 {
         reveal_budget(c, &a.user_id, fresh, time)?;
     }
-    let mut codes = Vec::with_capacity(cards.len());
-    for (card, face) in cards {
-        let (cipher, nonce, key): (String, String, i64) = c
-            .query_row(
-                "SELECT code_cipher,code_nonce,code_key_version FROM market_voucher_cards WHERE id=?1",
-                params![card],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .storage()?;
-        let code = vault.open_voucher_code(card, &cipher, &nonce, key)?;
-        c.execute(
-            "UPDATE market_voucher_cards SET code_revealed_at=COALESCE(code_revealed_at,?2) WHERE id=?1",
-            params![card, time],
+    let sealed = c
+        .prepare(
+            "SELECT id,code_cipher,code_nonce,code_key_version FROM market_voucher_cards
+             WHERE id IN(SELECT value FROM json_each(?1))",
         )
+        .storage()?
+        .query_map(params![list], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                (
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, i64>(3)?,
+                ),
+            ))
+        })
+        .storage()?
+        .collect::<crate::db::Result<std::collections::HashMap<_, _>>>()
         .storage()?;
-        codes.push(json!({"cardId": card, "faceMinor": face, "code": code.as_str()}));
+    let mut codes = Vec::with_capacity(ids.len());
+    for card in ids {
+        let (cipher, nonce, key) = sealed.get(card).ok_or_else(missing)?;
+        let code = vault.open_voucher_code(card, cipher, nonce, *key)?;
+        codes.push(json!({"cardId": card, "faceMinor": rows[card].0, "code": code.as_str()}));
     }
+    c.execute(
+        "UPDATE market_voucher_cards SET code_revealed_at=COALESCE(code_revealed_at,?2) WHERE id IN(SELECT value FROM json_each(?1))",
+        params![list, time],
+    )
+    .storage()?;
     let reveal = id();
     record(
         c,
@@ -242,17 +263,13 @@ pub(super) fn reveal(
 /// The shared daily outflow budget, without the single-transfer cap: codes
 /// may be viewed in bulk, and each card's value counts once.
 fn reveal_budget(c: &Connection, user: &str, minor: i64, time: &str) -> Result<(), AppError> {
-    transferable(c)?;
-    let policy = crate::market_wallet_policy::policy_tx(c)?;
-    let ordinary:i64=c.query_row("SELECT COALESCE(SUM(amount_units),0) FROM market_wallet_transfer_commitments WHERE sender_user_id=?1 AND date(created_at)>=date(?2)",params![user,time],|r|r.get(0)).storage()?;
-    let remaining = units_from_minor(policy.transfer_daily_max_minor)?
-        .saturating_sub(ordinary)
-        .saturating_sub(outgoing_units_tx(c, user, time)?);
+    let policy = transferable(c)?;
+    let remaining = outflow_remaining(c, &policy, user, time)?;
     if units_from_minor(minor)? > remaining {
         return Err(AppError::coded_conflict(
             "VOUCHER_REVEAL_LIMIT",
             "Viewing these codes would exceed today's wallet outflow limit",
-            json!({"remainingMinor": remaining.max(0) / 86400}),
+            json!({"remainingMinor": crate::market_common::floor_minor_units(remaining)}),
         ));
     }
     Ok(())
@@ -287,17 +304,22 @@ pub(super) fn redeem_cards(
 ) -> Result<Value, AppError> {
     selection(ids)?;
     safe(c, &a.user_id)?;
+    let list = serde_json::to_string(ids).map_err(|_| invalid("Invalid card list"))?;
+    let mut cards = c
+        .prepare(&format!(
+            "{FOUND} WHERE id IN(SELECT value FROM json_each(?1)) AND holder=?2 AND state='held' AND frozen=0"
+        ))
+        .storage()?
+        .query_map(params![list, a.user_id], found)
+        .storage()?
+        .map(|f| f.map(|f| (f.id.clone(), f)))
+        .collect::<crate::db::Result<std::collections::HashMap<_, _>>>()
+        .storage()?;
+    // Each credit keeps the wallet reconciled, so one check covers the batch.
+    crate::market_wallet::reconcile_wallet_tx(c, &a.user_id)?;
     let mut credited = 0i64;
     for card in ids {
-        let f = c
-            .query_row(
-                &format!("{FOUND} WHERE id=?1 AND holder=?2 AND state='held' AND frozen=0"),
-                params![card, a.user_id],
-                found,
-            )
-            .optional()
-            .storage()?
-            .ok_or_else(missing)?;
+        let f = cards.remove(card).ok_or_else(missing)?;
         credited += redeem(c, a, &f, time)?;
     }
     let redemption = id();
@@ -434,6 +456,7 @@ pub(super) fn redeem_code(
             true,
         )?;
     }
+    crate::market_wallet::reconcile_wallet_tx(c, &a.user_id)?;
     let credited = redeem(c, a, &f, time)?;
     if let (true, Some(holder)) = (other, f.holder.as_deref()) {
         enqueue_user_notification_tx(
@@ -453,11 +476,11 @@ pub(super) fn redeem_code(
 
 /// Credits the card's face value to the caller and closes the card. A listed
 /// card leaves its listing, which closes once it has nothing left to sell.
+/// The caller reconciles the caller's wallet first, once per request.
 fn redeem(c: &Connection, a: &AuthSession, f: &Found, time: &str) -> Result<i64, AppError> {
     if audit::card_broken(c, &f.id)? {
         return Err(conflict("Voucher funding needs reconciliation"));
     }
-    crate::market_wallet::reconcile_wallet_tx(c, &a.user_id)?;
     let result = crate::market_wallet::credit_wallet_from_liability_tx(
         c,
         &a.user_id,
@@ -484,7 +507,7 @@ fn redeem(c: &Connection, a: &AuthSession, f: &Found, time: &str) -> Result<i64,
     changed(redeemed, 1)?;
     record(c, "card", &f.id, "redeem", Some(a), "", time)?;
     if let Some(listing) = &f.listing {
-        orders::close_if_empty(c, a, listing, time)?;
+        listings::close_if_empty(c, a, listing, time)?;
     }
     Ok(f.face)
 }

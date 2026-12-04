@@ -18,17 +18,17 @@ pub(super) fn card_broken(c: &Connection, card: &str) -> Result<bool, AppError> 
         AND COALESCE((SELECT buyer FROM deliveries ORDER BY id DESC LIMIT 1),b.issuer)=
             COALESCE(v.holder,(SELECT x.holder FROM market_voucher_exports x WHERE x.id=v.export_id),v.redeemed_from,v.redeemed_by)
         AND (v.state!='redeemed' OR EXISTS(SELECT 1 FROM market_voucher_events e JOIN market_financial_request_proofs p ON p.id=e.proof_id AND p.user_id=v.redeemed_by WHERE e.object_kind='card' AND e.object_id=v.id AND e.action='redeem' AND e.actor=v.redeemed_by AND e.created_at=v.redeemed_at))
-        AND EXISTS(SELECT 1 FROM market_journal_postings p WHERE p.journal_id=j.id AND p.account_kind='wallet_available' AND p.subject_id=b.issuer AND p.signed_units=v.face_minor*86400)
-        AND EXISTS(SELECT 1 FROM market_journal_postings p WHERE p.journal_id=j.id AND p.account_kind='voucher_outstanding' AND p.subject_id=v.id AND p.signed_units=-v.face_minor*86400)
-        AND (SELECT COALESCE(SUM(signed_units),0) FROM market_journal_postings WHERE account_kind='voucher_outstanding' AND subject_id=v.id)=CASE WHEN v.state='redeemed' THEN 0 ELSE -v.face_minor*86400 END
+        AND EXISTS(SELECT 1 FROM market_journal_postings p WHERE p.journal_id=j.id AND p.account_kind='wallet_available' AND p.subject_id=b.issuer AND p.signed_units=v.face_minor*?2)
+        AND EXISTS(SELECT 1 FROM market_journal_postings p WHERE p.journal_id=j.id AND p.account_kind='voucher_outstanding' AND p.subject_id=v.id AND p.signed_units=-v.face_minor*?2)
+        AND (SELECT COALESCE(SUM(signed_units),0) FROM market_journal_postings WHERE account_kind='voucher_outstanding' AND subject_id=v.id)=CASE WHEN v.state='redeemed' THEN 0 ELSE -v.face_minor*?2 END
         AND (v.state!='redeemed' OR EXISTS(SELECT 1 FROM market_journal_transactions j2 JOIN market_journal_seals s2 ON s2.journal_id=j2.id AND s2.posting_count=2
-          JOIN market_journal_postings p ON p.journal_id=j2.id AND p.account_kind='wallet_available' AND p.subject_id=v.redeemed_by AND p.signed_units=-v.face_minor*86400
-          JOIN market_journal_postings l ON l.journal_id=j2.id AND l.account_kind='voucher_outstanding' AND l.subject_id=v.id AND l.signed_units=v.face_minor*86400
+          JOIN market_journal_postings p ON p.journal_id=j2.id AND p.account_kind='wallet_available' AND p.subject_id=v.redeemed_by AND p.signed_units=-v.face_minor*?2
+          JOIN market_journal_postings l ON l.journal_id=j2.id AND l.account_kind='voucher_outstanding' AND l.subject_id=v.id AND l.signed_units=v.face_minor*?2
           WHERE j2.id=v.redeemed_journal AND j2.source_kind='voucher' AND j2.source_id=v.id AND j2.action='redeem'))
         AND (v.listing_id IS NULL OR EXISTS(SELECT 1 FROM market_voucher_listings l WHERE l.id=v.listing_id AND l.seller=v.holder AND l.face_minor=v.face_minor AND (l.active OR v.state='locked')))
         AND (v.order_id IS NULL OR EXISTS(SELECT 1 FROM market_voucher_order_items i JOIN market_voucher_orders o ON o.id=i.order_id WHERE i.card_id=v.id AND o.id=v.order_id AND o.listing_id=v.listing_id AND o.state IN('awaiting_payment','paid','disputed')))
         AND (v.export_id IS NULL OR EXISTS(SELECT 1 FROM market_voucher_exports x WHERE x.id=v.export_id AND EXISTS(SELECT 1 FROM market_voucher_export_items i WHERE i.export_id=x.id AND i.card_id=v.id) AND ((v.state='draft' AND x.state='draft' AND x.holder=v.holder) OR (v.state IN('exported','redeemed') AND x.state='active'))))
-        )",params![card],|r|r.get(0)).storage()
+        )",params![card,crate::market_common::MONEY_UNITS_PER_MINOR],|r|r.get(0)).storage()
 }
 pub(super) fn order_broken(c: &Connection, id: &str) -> Result<bool, AppError> {
     c.query_row("SELECT NOT EXISTS(SELECT 1 FROM market_voucher_orders o WHERE o.id=?1

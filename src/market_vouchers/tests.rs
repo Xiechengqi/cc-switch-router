@@ -89,13 +89,22 @@ fn payment_version(c: &Connection, a: &AuthSession) -> i64 {
     )
     .unwrap()
 }
+/// Saves the seller's payment setup, checked as the HTTP handler checks it.
+fn save_payment(
+    c: &Connection,
+    a: &AuthSession,
+    version: i64,
+    payment: &Payment,
+) -> Result<Value, AppError> {
+    listings::save_payment(c, a, version, &payment.validated()?, AT)
+}
 /// Lists one card at half its face value, creating the seller's USD payment
 /// setup first.
 fn listing(c: &Connection, a: &AuthSession, card: &str) -> String {
     if payment_version(c, a) == 0 {
-        orders::save_payment(c, a, 0, &payment("USD"), AT).unwrap();
+        save_payment(c, a, 0, &payment("USD")).unwrap();
     }
-    orders::list_cards(c, vault(), a, &[card.into()], 5_000, AT).unwrap()["id"]
+    listings::list_cards(c, vault(), a, &[card.into()], 5_000, AT).unwrap()["id"]
         .as_str()
         .unwrap()
         .into()
@@ -236,7 +245,7 @@ fn discounted_sale_reserves_across_midnight_and_credits_only_on_redemption() {
             .contains("Reference account A")
     );
     // A card reserved by an order neither moves price tiers nor shows a code.
-    assert!(orders::reprice_cards(&c, &seller, std::slice::from_ref(&card), 15_000, AT).is_err());
+    assert!(listings::reprice_cards(&c, &seller, std::slice::from_ref(&card), 15_000, AT).is_err());
     let detail = view(&c, &buyer, "order", &oid, AT).unwrap();
     assert_eq!(detail["priceMinor"], 500);
     assert_eq!(detail["multiplierBps"], 5_000);
@@ -485,7 +494,7 @@ fn unpaid_orders_release_stock_without_reviving_old_claims() {
     let item = listing(&c, &seller, &card);
     let oid = buy(&c, &buyer, &item);
     assert!(view(&c, &buyer, "order", &oid, later).unwrap()["instructions"].is_null());
-    assert!(orders::unlist_cards(&c, &seller, std::slice::from_ref(&card), AT).is_err());
+    assert!(listings::unlist_cards(&c, &seller, std::slice::from_ref(&card), AT).is_err());
     orders::expire_orders(&c, later).unwrap();
     assert_eq!(state(&c, &card), "listed");
     orders::act(
@@ -509,7 +518,7 @@ fn unpaid_orders_release_stock_without_reviving_old_claims() {
         later,
     )
     .unwrap();
-    orders::unlist_cards(&c, &seller, std::slice::from_ref(&card), later).unwrap();
+    listings::unlist_cards(&c, &seller, std::slice::from_ref(&card), later).unwrap();
     redeem_own(&c, &seller, &card, later).unwrap();
     assert_eq!(balance(&c, &buyer), 0);
     assert!(!audit::order_broken(&c, &oid).unwrap());
@@ -684,6 +693,39 @@ fn public_listings_show_terms_but_never_payment_details() {
     assert!(own.iter().all(|item| item["mine"] == json!(true)));
     assert!(read::public_listings(&c, None, &query(json!({"face":200})), AT).is_err());
 
+    // One listing by ID ignores the face filter; one off the market is empty.
+    let small_id = one_face["items"][0]["id"].as_str().unwrap().to_owned();
+    let one =
+        read::public_listings(&c, None, &query(json!({"id":small_id,"face":10_000})), AT).unwrap();
+    assert_eq!(one["items"].as_array().unwrap().len(), 1);
+    assert_eq!(one["items"][0]["id"], json!(small_id));
+    assert_eq!(one["items"][0]["purchasable"], json!(true));
+    let none = read::public_listings(&c, None, &query(json!({"id":"missing"})), AT).unwrap();
+    assert!(none["items"].as_array().unwrap().is_empty());
+    assert!(read::public_listings(&c, None, &query(json!({"id":"x".repeat(101)})), AT).is_err());
+    // A card that would not fit the seller's outflow cap stays listed but is
+    // not purchasable; the cap itself is never shown.
+    c.execute(
+        "UPDATE market_wallet_policy SET transfer_max_minor=5000",
+        [],
+    )
+    .unwrap();
+    let capped = read::public_listings(&c, None, &query(json!({})), AT).unwrap();
+    let purchasable = |face: i64| {
+        capped["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["faceMinor"] == json!(face))
+            .unwrap()["purchasable"]
+            .clone()
+    };
+    assert_eq!(
+        (purchasable(100), purchasable(10_000)),
+        (json!(true), json!(false))
+    );
+    assert!(!capped.to_string().contains("Remaining"));
+
     // Pausing wallet transfers is the voucher market's emergency stop.
     c.execute("UPDATE market_wallet_policy SET transfers_paused=1", [])
         .unwrap();
@@ -701,7 +743,7 @@ fn price_tiers_group_cards_and_unlisting_leaves_reserved_cards() {
     let other = issue(&c, &seller, 1000);
     let list = |ids: &[String], bps: i64| {
         transaction(&c, |tx| {
-            orders::list_cards(tx, vault(), &seller, ids, bps, AT)
+            listings::list_cards(tx, vault(), &seller, ids, bps, AT)
         })
     };
     // Cards of one face at one price share a listing; faces never mix.
@@ -738,7 +780,7 @@ fn price_tiers_group_cards_and_unlisting_leaves_reserved_cards() {
         .collect::<crate::db::Result<_>>()
         .unwrap();
     let unlist = |who: &AuthSession, ids: &[String]| {
-        transaction(&c, |tx| orders::unlist_cards(tx, who, ids, AT))
+        transaction(&c, |tx| listings::unlist_cards(tx, who, ids, AT))
     };
     assert!(unlist(&buyer, &listed).is_err(), "only the seller unlists");
     assert!(
@@ -762,14 +804,14 @@ fn price_tiers_group_cards_and_unlisting_leaves_reserved_cards() {
     assert_eq!(list(&listed, 5_000).unwrap()["id"], json!(id));
     // Another price is another tier; moving there leaves the rest behind.
     let moved = transaction(&c, |tx| {
-        orders::reprice_cards(tx, &seller, &listed[..2], 6_000, AT)
+        listings::reprice_cards(tx, &seller, &listed[..2], 6_000, AT)
     })
     .unwrap();
     assert_ne!(moved["id"], json!(id));
     assert_eq!(mine(&c)["stock"], json!(1));
     // Moving cards to the tier they are in changes nothing.
     assert_eq!(
-        transaction(&c, |tx| orders::reprice_cards(
+        transaction(&c, |tx| listings::reprice_cards(
             tx,
             &seller,
             &listed[..2],
@@ -789,7 +831,7 @@ fn one_payment_setup_feeds_every_listing_and_a_currency_switch_reprices() {
     let (c, seller, buyer) = fixture(1_200);
     let small = issue(&c, &seller, 100);
     assert!(
-        orders::list_cards(
+        listings::list_cards(
             &c,
             vault(),
             &seller,
@@ -800,10 +842,10 @@ fn one_payment_setup_feeds_every_listing_and_a_currency_switch_reprices() {
         .is_err(),
         "listing needs a payment setup"
     );
-    assert!(orders::save_payment(&c, &seller, 1, &payment("USD"), AT).is_err());
-    orders::save_payment(&c, &seller, 0, &payment("USD"), AT).unwrap();
+    assert!(save_payment(&c, &seller, 1, &payment("USD")).is_err());
+    save_payment(&c, &seller, 0, &payment("USD")).unwrap();
     assert!(
-        orders::save_payment(&c, &seller, 0, &payment("USD"), AT).is_err(),
+        save_payment(&c, &seller, 0, &payment("USD")).is_err(),
         "a stale version is refused"
     );
     let small_listing = listing(&c, &seller, &small);
@@ -815,13 +857,13 @@ fn one_payment_setup_feeds_every_listing_and_a_currency_switch_reprices() {
         small_listing,
         "one listing per face value and price"
     );
-    orders::unlist_cards(&c, &seller, std::slice::from_ref(&again), AT).unwrap();
+    listings::unlist_cards(&c, &seller, std::slice::from_ref(&again), AT).unwrap();
     let order = buy(&c, &buyer, &small_listing);
 
     // Same currency: the new account reaches every listing as a new version.
     let mut updated = payment("USD");
     updated.instructions = "Reference account B".into();
-    orders::save_payment(&c, &seller, 1, &updated, AT).unwrap();
+    save_payment(&c, &seller, 1, &updated).unwrap();
     let terms = view(&c, &seller, "listing", &large_listing, AT).unwrap();
     assert_eq!(terms["instructions"], json!("Reference account B"));
     assert_eq!(terms["version"], json!(2));
@@ -840,7 +882,7 @@ fn one_payment_setup_feeds_every_listing_and_a_currency_switch_reprices() {
         params![now - 3600],
     )
     .unwrap();
-    let saved = orders::save_payment(&c, &seller, 2, &payment("CNY"), AT).unwrap();
+    let saved = save_payment(&c, &seller, 2, &payment("CNY")).unwrap();
     assert_eq!(saved["delisted"], json!(0));
     let market = view(&c, &buyer, "listings", "", AT).unwrap();
     let small_item = market["items"]
@@ -914,9 +956,9 @@ fn one_payment_setup_feeds_every_listing_and_a_currency_switch_reprices() {
     ));
     // Outside the Owner's range is refused; inside it is accepted.
     let large_card = std::slice::from_ref(&large);
-    assert!(orders::reprice_cards(&c, &seller, large_card, 16_000, AT).is_err());
-    assert!(orders::reprice_cards(&c, &seller, large_card, 12_345, AT).is_err());
-    let tier = orders::reprice_cards(&c, &seller, large_card, 12_000, AT).unwrap();
+    assert!(listings::reprice_cards(&c, &seller, large_card, 16_000, AT).is_err());
+    assert!(listings::reprice_cards(&c, &seller, large_card, 12_345, AT).is_err());
+    let tier = listings::reprice_cards(&c, &seller, large_card, 12_000, AT).unwrap();
     let tier = tier["id"].as_str().unwrap();
     assert_eq!(
         view(&c, &seller, "listing", tier, AT).unwrap()["multiplierBps"],
@@ -960,6 +1002,16 @@ fn selected_cards_redeem_together_and_show_one_by_one() {
     assert_eq!(held["summary"][0]["held"], json!(0));
     assert_eq!(held["summary"][0]["frozen"], json!(1));
     assert_eq!(held["summary"][1]["held"], json!(1));
+    // Frozen cards have their own filter and leave "held".
+    assert!(
+        own_cards(&c, &seller, "held", 100)["items"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let frozen = own_cards(&c, &seller, "frozen", 0);
+    assert_eq!(frozen["items"].as_array().unwrap().len(), 1);
+    assert_eq!(frozen["items"][0]["id"], json!(cards[0]));
     let tens = own_cards(&c, &seller, "held", 1000);
     assert_eq!(tens["items"][0]["id"], json!(ten));
     assert_eq!(tens["items"][0]["hasCode"], json!(true));
@@ -996,4 +1048,117 @@ fn selected_cards_redeem_together_and_show_one_by_one() {
         (again["creditedMinor"].clone(), again["replayed"].clone()),
         (json!(1000), json!(true))
     );
+}
+
+#[test]
+fn text_fields_keep_one_line_break_style_and_tabs() {
+    assert_eq!(bounded(" a\r\nb\rc\td ", 20).unwrap(), "a\nb\nc\td");
+    assert!(bounded("a\u{7}b", 20).is_err());
+    assert!(bounded("\r\n", 20).is_err());
+    // The limit applies to the stored, normalised text.
+    assert_eq!(bounded("ab\r\ncd", 5).unwrap(), "ab\ncd");
+}
+
+#[test]
+fn saving_the_same_payment_setup_changes_nothing() {
+    let (c, seller, _) = fixture(100);
+    let card = issue(&c, &seller, 100);
+    let item = listing(&c, &seller, &card);
+    let before = view(&c, &seller, "listing", &item, AT).unwrap()["version"].clone();
+    let saved = save_payment(&c, &seller, 1, &payment("USD")).unwrap();
+    assert_eq!(saved["delisted"], json!(0));
+    assert_eq!(payment_version(&c, &seller), 1);
+    assert_eq!(
+        view(&c, &seller, "listing", &item, AT).unwrap()["version"],
+        before
+    );
+    assert!(
+        save_payment(&c, &seller, 0, &payment("USD")).is_err(),
+        "still versioned"
+    );
+    let mut bad = payment("USD");
+    bad.currency = "EUR".into();
+    assert!(bad.validated().is_err());
+}
+
+#[test]
+fn a_dispute_does_not_hide_the_seller_but_an_unanswered_payment_does() {
+    let (c, seller, buyer) = fixture(200);
+    let first = issue(&c, &seller, 100);
+    let item = listing(&c, &seller, &first);
+    let second = issue(&c, &seller, 100);
+    assert_eq!(listing(&c, &seller, &second), item);
+    let oid = buy(&c, &buyer, &item);
+    orders::act(&c, &buyer, &oid, 1, orders::Operation::Paid, None, AT).unwrap();
+    let later = "2026-11-30T01:30:00Z";
+    let visible = |who: &AuthSession| {
+        view(&c, who, "myListings", "", later).unwrap()["items"][0]["hiddenReason"].clone()
+    };
+    assert_eq!(visible(&seller), json!("overdue"));
+    orders::act(
+        &c,
+        &seller,
+        &oid,
+        2,
+        orders::Operation::Dispute,
+        Some("Bank found no matching receipt"),
+        AT,
+    )
+    .unwrap();
+    assert_eq!(visible(&seller), Value::Null);
+}
+
+#[test]
+fn an_order_escalated_by_silence_still_hides_the_seller() {
+    let (c, seller, buyer) = fixture(200);
+    let card = issue(&c, &seller, 100);
+    let item = listing(&c, &seller, &card);
+    let oid = buy(&c, &buyer, &item);
+    orders::act(&c, &buyer, &oid, 1, orders::Operation::Paid, None, AT).unwrap();
+    let later = "2026-12-01T01:00:00Z";
+    orders::expire_orders(&c, later).unwrap();
+    assert_eq!(
+        view(&c, &seller, "myListings", "", later).unwrap()["items"][0]["hiddenReason"],
+        json!("overdue")
+    );
+}
+
+#[test]
+fn a_handler_delivers_even_when_the_buyer_can_no_longer_trade() {
+    let (c, seller, buyer) = fixture(100);
+    let card = issue(&c, &seller, 100);
+    let item = listing(&c, &seller, &card);
+    let oid = buy(&c, &buyer, &item);
+    orders::act(&c, &buyer, &oid, 1, orders::Operation::Paid, None, AT).unwrap();
+    orders::act(
+        &c,
+        &seller,
+        &oid,
+        2,
+        orders::Operation::Dispute,
+        Some("Bank found no matching receipt"),
+        AT,
+    )
+    .unwrap();
+    c.execute(
+        "UPDATE users SET email_verified_at=NULL WHERE id=?1",
+        params![buyer.user_id],
+    )
+    .unwrap();
+    let handler = actor(&c, "operator");
+    orders::resolve(
+        &c,
+        &handler,
+        &oid,
+        3,
+        orders::Decision::Deliver,
+        "Payment verified against bank record",
+        AT,
+    )
+    .unwrap();
+    assert_eq!(
+        view(&c, &seller, "order", &oid, AT).unwrap()["state"],
+        "delivered"
+    );
+    assert_eq!(state(&c, &card), "held");
 }

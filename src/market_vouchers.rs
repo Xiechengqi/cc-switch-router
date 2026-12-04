@@ -4,6 +4,7 @@ use crate::db::{Connection, OptionalExtension, params};
 use crate::error::AppError;
 use crate::market_security::Risk;
 use crate::market_wallet::{units_from_minor, wallet_snapshot_tx};
+use crate::market_wallet_policy::WalletPolicy;
 use crate::models::AuthSession;
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
@@ -14,6 +15,7 @@ use uuid::Uuid;
 mod audit;
 mod cards;
 mod http;
+mod listings;
 mod orders;
 mod read;
 #[cfg(test)]
@@ -67,15 +69,21 @@ fn parse_time(time: &str) -> Result<DateTime<chrono::FixedOffset>, AppError> {
 fn after(time: &str, minutes: i64) -> Result<String, AppError> {
     Ok((parse_time(time)? + Duration::minutes(minutes)).to_rfc3339())
 }
-fn bounded(value: &str, max: usize) -> Result<&str, AppError> {
-    let text = value.trim();
+/// A trimmed free-text field of at most `max` characters. Line breaks are
+/// stored as "\n" (browsers submit textarea breaks as "\r\n"); tabs are
+/// kept; other control characters are refused. Store the returned text.
+fn bounded(value: &str, max: usize) -> Result<String, AppError> {
+    let text = value.replace("\r\n", "\n").replace('\r', "\n");
+    let text = text.trim();
     if text.is_empty()
         || text.chars().count() > max
-        || text.chars().any(|c| c.is_control() && c != '\n')
+        || text
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
     {
         return Err(invalid("Invalid text field"));
     }
-    Ok(text)
+    Ok(text.to_owned())
 }
 fn selection(ids: &[String]) -> Result<(), AppError> {
     use std::collections::HashSet;
@@ -100,7 +108,7 @@ struct SignedCommand<T> {
 type Vault = crate::market_payments::MarketPaymentsRuntime;
 /// How buyers pay a seller: one setup per seller, copied onto each of their
 /// listings so orders can snapshot it.
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Payment {
     currency: String,
@@ -257,7 +265,10 @@ struct Pricing {
 }
 impl Pricing {
     fn load(c: &Connection, time: &str) -> Result<Self, AppError> {
-        let p = policy(c)?;
+        Self::with_policy(c, &policy(c)?, time)
+    }
+    /// `load` with the market policy already read.
+    fn with_policy(c: &Connection, p: &Policy, time: &str) -> Result<Self, AppError> {
         let now = parse_time(time)?.timestamp();
         let cached = c
             .query_row(
@@ -339,29 +350,58 @@ fn mintable(c: &Connection, user: &str, time: &str) -> Result<i64, AppError> {
     let due = crate::market_platform_contracts::prior_due_funding_units_tx(c, user, None, time)?;
     Ok(available.saturating_sub(due).max(0))
 }
-fn transferable(c: &Connection) -> Result<(), AppError> {
+/// The wallet policy, when wallet outflows are open.
+fn transferable(c: &Connection) -> Result<WalletPolicy, AppError> {
     let policy = crate::market_wallet_policy::policy_tx(c)?;
     if !policy.transfers_enabled || policy.transfers_paused {
         return Err(conflict("Wallet transfers are paused"));
     }
-    Ok(())
+    Ok(policy)
 }
 pub(crate) fn outgoing_units_tx(c: &Connection, user: &str, time: &str) -> Result<i64, AppError> {
-    c.query_row("SELECT COALESCE(SUM(minor),0)*86400 FROM market_voucher_flow WHERE sender=?1 AND (settled_at IS NULL OR date(settled_at)>=date(?2))",params![user,time],|r|r.get(0)).storage()
+    let minor: i64 = c.query_row("SELECT COALESCE(SUM(minor),0) FROM market_voucher_flow WHERE sender=?1 AND (settled_at IS NULL OR date(settled_at)>=date(?2))",params![user,time],|r|r.get(0)).storage()?;
+    // `units_from_minor` refuses 0, and most accounts have no voucher outflow.
+    if minor <= 0 {
+        return Ok(0);
+    }
+    units_from_minor(minor)
+}
+/// What `user` may still send out today, in money units: ordinary transfers
+/// and voucher outflows share one daily wallet outflow budget.
+fn outflow_remaining(
+    c: &Connection,
+    policy: &WalletPolicy,
+    user: &str,
+    time: &str,
+) -> Result<i64, AppError> {
+    let ordinary:i64=c.query_row("SELECT COALESCE(SUM(amount_units),0) FROM market_wallet_transfer_commitments WHERE sender_user_id=?1 AND date(created_at)>=date(?2)",params![user,time],|r|r.get(0)).storage()?;
+    Ok(units_from_minor(policy.transfer_daily_max_minor)?
+        .saturating_sub(ordinary)
+        .saturating_sub(outgoing_units_tx(c, user, time)?))
+}
+/// Whether one outflow of `minor` fits under the single-transfer cap and the
+/// `remaining` daily budget (from `outflow_remaining`).
+fn outflow_fits(policy: &WalletPolicy, minor: i64, remaining: i64) -> Result<bool, AppError> {
+    Ok(minor <= policy.transfer_max_minor && units_from_minor(minor)? <= remaining)
 }
 fn allow_outgoing(c: &Connection, user: &str, minor: i64, time: &str) -> Result<(), AppError> {
-    transferable(c)?;
-    let policy = crate::market_wallet_policy::policy_tx(c)?;
-    let ordinary:i64=c.query_row("SELECT COALESCE(SUM(amount_units),0) FROM market_wallet_transfer_commitments WHERE sender_user_id=?1 AND date(created_at)>=date(?2)",params![user,time],|r|r.get(0)).storage()?;
-    // Ordinary transfers and voucher sales share one daily outflow budget.
-    let committed = outgoing_units_tx(c, user, time)?;
-    let remaining = units_from_minor(policy.transfer_daily_max_minor)?
-        .saturating_sub(ordinary)
-        .saturating_sub(committed);
-    if minor > policy.transfer_max_minor || units_from_minor(minor)? > remaining {
+    let policy = transferable(c)?;
+    let remaining = outflow_remaining(c, &policy, user, time)?;
+    if !outflow_fits(&policy, minor, remaining)? {
         return Err(conflict("Shared wallet outflow limit exceeded"));
     }
     Ok(())
+}
+/// SQL for "the seller left a paid order unanswered for over an hour", with
+/// the seller and the current time as SQL expressions. A dispute either party
+/// opened waits on a dispute handler, not on the seller, so it doesn't count.
+/// An order the housekeeper escalated after a day of silence still does:
+/// waiting it out must not lift the block.
+fn overdue_sql(seller: &str, time: &str) -> String {
+    format!(
+        "EXISTS(SELECT 1 FROM market_voucher_orders p WHERE p.seller={seller} AND p.state IN('paid','disputed') AND julianday(p.paid_at)<=julianday({time})-1.0/24
+            AND (p.state='paid' OR EXISTS(SELECT 1 FROM market_voucher_events e WHERE e.object_kind='order' AND e.object_id=p.id AND e.action='escalated')))"
+    )
 }
 fn record(
     c: &Connection,
@@ -394,11 +434,9 @@ impl Action {
             // A bulk reveal of $500 or more needs the password; a smaller one
             // (a single flip) only the device signature.
             Self::RevealCodes { card_ids } => {
-                let mut total = 0_i64;
-                for card in card_ids.iter().take(MAX_BATCH) {
-                    let face: Option<i64> = c.query_row("SELECT face_minor FROM market_voucher_cards WHERE id=?1 AND holder=?2 AND state='held'",params![card,actor.user_id],|r|r.get(0)).optional().storage()?;
-                    total = total.saturating_add(face.unwrap_or(0));
-                }
+                let ids = card_ids.iter().take(MAX_BATCH).collect::<Vec<_>>();
+                let ids = serde_json::to_string(&ids).map_err(|_| invalid("Invalid card list"))?;
+                let total: i64 = c.query_row("SELECT COALESCE(SUM(v.face_minor),0) FROM market_voucher_cards v WHERE v.id IN(SELECT DISTINCT value FROM json_each(?1)) AND v.holder=?2 AND v.state='held'",params![ids,actor.user_id],|r|r.get(0)).storage()?;
                 amount_risk(total, Risk::None)
             }
             Self::Order {

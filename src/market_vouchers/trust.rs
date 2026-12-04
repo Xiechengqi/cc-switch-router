@@ -143,7 +143,7 @@ pub(super) fn set_suspension_tx(
         return Err(conflict("Seller changed; reload"));
     }
     let action = if suspended { "suspend" } else { "unsuspend" };
-    audit(c, actor, action, "voucher_seller", user, reason, time)?;
+    audit(c, actor, action, "voucher_seller", user, &reason, time)?;
     crate::market_notifications::enqueue_user_notification_tx(
         c,
         "buyer",
@@ -268,7 +268,8 @@ pub(super) fn check_buyer_tx(
         let (new_count,new_minor):(i64,i64)=c.query_row(&format!("SELECT COUNT(*),COALESCE(SUM(o.face_minor*o.quantity),0) FROM market_voucher_orders o WHERE o.seller=?1 AND o.state IN {OPEN} AND NOT EXISTS(
             SELECT 1 FROM users u WHERE u.id=o.buyer AND julianday(?2)-julianday(u.created_at)>=7 AND
             EXISTS(SELECT 1 FROM market_voucher_redeemed_purchases p WHERE p.buyer=u.id GROUP BY p.buyer HAVING SUM(p.minor)>=50000 AND COUNT(DISTINCT p.order_id)>=3 AND COUNT(DISTINCT p.seller)>=2))"),params![seller,time],|r|Ok((r.get(0)?,r.get(1)?))).storage()?;
-        let max = (wallet_snapshot_tx(c, seller)?.posted_units / 86400 / 4).clamp(10_000, 100_000);
+        let posted = wallet_snapshot_tx(c, seller)?.posted_units;
+        let max = (crate::market_common::floor_minor_units(posted) / 4).clamp(10_000, 100_000);
         if new_count >= 3 || new_minor.saturating_add(minor) > max {
             return Err(problem(
                 "VOUCHER_NEW_BUYER_EXPOSURE",

@@ -16,7 +16,9 @@ pub(super) struct Query {
     /// reserved); otherwise one of `CARD_STATES`.
     state: String,
 }
-const CARD_STATES: [&str; 5] = ["held", "listed", "locked", "redeemed", "exported"];
+/// "held" and "listed" leave frozen cards out; "frozen" is the caller's frozen
+/// unused or listed cards.
+const CARD_STATES: [&str; 6] = ["held", "listed", "locked", "frozen", "redeemed", "exported"];
 fn json_rows<P: Params>(c: &Connection, sql: &str, args: P) -> Result<Vec<Value>, AppError> {
     let rows = c
         .prepare(sql)
@@ -79,9 +81,16 @@ const CARD_FIELDS: &str = "'id',v.id,'batchId',v.batch_id,'faceMinor',v.face_min
 const ORDER_FIELDS: &str = "'id',o.id,'faceMinor',o.face_minor,'quantity',o.quantity,'priceMinor',o.price_minor,'currency',o.currency,'multiplierBps',o.multiplier_bps,'fxRateMicros',o.fx_rate_micros,'method',o.method,'state',o.state,'deadline',o.deadline,'createdAt',o.created_at,'version',o.version,'lateState',o.late_state,'role',CASE WHEN o.buyer=?1 THEN 'buyer' WHEN o.seller=?1 THEN 'seller' ELSE 'handler' END";
 /// New orders need wallet outflows open; pausing transfers is the voucher
 /// market's emergency stop.
-fn market_open(c: &Connection) -> Result<bool, AppError> {
-    let w = crate::market_wallet_policy::policy_tx(c)?;
-    Ok(w.transfers_enabled && !w.transfers_paused)
+fn market_open(w: &WalletPolicy) -> bool {
+    w.transfers_enabled && !w.transfers_paused
+}
+
+/// Which listings `listing_rows` reads: a page before a cursor, optionally of
+/// one face value (0 is all), or one listing by ID.
+#[derive(Clone, Copy)]
+enum Scope<'a> {
+    Page { before: &'a str, face: i64 },
+    One(&'a str),
 }
 
 /// Active listings. `own` lists the caller's own listings, stock or not, each
@@ -91,30 +100,42 @@ fn market_open(c: &Connection) -> Result<bool, AppError> {
 /// hashed tag. `face` (minor units) filters one denomination; 0 is all.
 /// `priceMinor` is the unit price now (face x live rate x multiplier); CNY
 /// listings leave the market while the rate is stale (`hiddenReason` "rate",
-/// `priceMinor` null on the seller's own view).
+/// `priceMinor` null on the seller's own view). On the market each listing
+/// also says whether one card can be bought now (`purchasable`): false while
+/// the seller's account is under a finance hold or one card would not fit the
+/// seller's wallet outflow limits. The limits themselves stay private.
 fn listing_rows(
     c: &Connection,
+    pricing: &Pricing,
+    wallet: &WalletPolicy,
     user: &str,
-    before: &str,
     own: bool,
-    face: i64,
+    scope: Scope<'_>,
     time: &str,
 ) -> Result<Vec<Value>, AppError> {
-    let pricing = Pricing::load(c, time)?;
+    // `?2` is the cursor, or the one listing ID; `?5` the face value (0 all).
+    let (filter, cursor, face) = match scope {
+        Scope::Page { before, face: 0 } => ("l.id<?2 AND ?5=0", before, 0),
+        Scope::Page { before, face } => ("l.id<?2 AND l.face_minor=?5", before, face),
+        Scope::One(id) => ("l.id=?2 AND ?5=0", id, 0),
+    };
+    let overdue = overdue_sql("l.seller", "?4");
     let mut rows = json_rows(
         c,
-        "WITH inventory AS (SELECT l.*,
+        &format!("WITH inventory AS (SELECT l.*,
             (SELECT COUNT(*) FROM market_voucher_cards v WHERE v.listing_id=l.id AND v.state='listed' AND v.frozen=0) AS stock,
             CASE WHEN NOT EXISTS(SELECT 1 FROM users u WHERE u.id=l.seller AND u.status='active' AND u.email_verified_at IS NOT NULL) THEN 'unverified'
                  WHEN EXISTS(SELECT 1 FROM market_voucher_seller_suspensions s WHERE s.user_id=l.seller AND s.suspended=1) THEN 'suspended'
-                 WHEN EXISTS(SELECT 1 FROM market_voucher_unsettled_payments p WHERE p.seller=l.seller AND julianday(p.paid_at)<=julianday(?4)-1.0/24) THEN 'overdue' END AS seller_hidden
-          FROM market_voucher_listings l WHERE l.id<?2 AND l.active=1 AND (?5=0 OR l.face_minor=?5) AND (NOT ?3 OR l.seller=?1))
+                 WHEN {overdue} THEN 'overdue' END AS seller_hidden
+          FROM market_voucher_listings l WHERE {filter} AND l.active=1 AND (NOT ?3 OR l.seller=?1))
          SELECT json_object('id',id,'faceMinor',face_minor,'multiplierBps',multiplier_bps,'currency',currency,'method',method,'stock',stock,'version',version,'sellerTag',seller,
             'mine',json(CASE WHEN seller=?1 THEN 'true' ELSE 'false' END),
             'hiddenReason',COALESCE(seller_hidden,CASE WHEN currency='CNY' AND NOT ?6 THEN 'rate' WHEN stock=0 THEN 'empty' END))
-         FROM inventory WHERE ?3 OR (seller_hidden IS NULL AND stock>0 AND (currency!='CNY' OR ?6)) ORDER BY id DESC LIMIT 51",
-        params![user, before, own, time, face, pricing.rate_micros.is_some()],
+         FROM inventory WHERE ?3 OR (seller_hidden IS NULL AND stock>0 AND (currency!='CNY' OR ?6)) ORDER BY id DESC LIMIT 51"),
+        params![user, cursor, own, time, face, pricing.rate_micros.is_some()],
     )?;
+    // Per seller: (no finance hold, daily outflow budget left in money units).
+    let mut sellers = std::collections::HashMap::<String, (bool, i64)>::new();
     for row in &mut rows {
         let face = row["faceMinor"].as_i64().ok_or_else(missing)?;
         let bps = row["multiplierBps"].as_i64().ok_or_else(missing)?;
@@ -122,10 +143,36 @@ fn listing_rows(
         row["priceMinor"] = json!(pricing.unit(face, currency, bps));
         // The multiplier it sells at, when the Owner's range moved past it.
         row["effectiveBps"] = json!(pricing.effective(bps));
-        let seller = row["sellerTag"].as_str().ok_or_else(missing)?;
+        let seller = row["sellerTag"].as_str().ok_or_else(missing)?.to_owned();
+        if !own {
+            let purchasable = market_open(wallet) && {
+                let (safe, remaining) = match sellers.get(&seller) {
+                    Some(&known) => known,
+                    None => {
+                        let known = (
+                            unheld(c, &seller)?,
+                            outflow_remaining(c, wallet, &seller, time)?,
+                        );
+                        sellers.insert(seller.clone(), known);
+                        known
+                    }
+                };
+                safe && outflow_fits(wallet, face, remaining)?
+            };
+            row["purchasable"] = json!(purchasable);
+        }
         row["sellerTag"] = json!(digest(format!("voucher-seller:{seller}"))[..12].to_uppercase());
     }
     Ok(rows)
+}
+
+/// Whether `user` is free of a finance hold (other errors still fail).
+fn unheld(c: &Connection, user: &str) -> Result<bool, AppError> {
+    match safe(c, user) {
+        Ok(()) => Ok(true),
+        Err(err) if crate::market_reconcile::is_finance_hold(&err) => Ok(false),
+        Err(err) => Err(err),
+    }
 }
 
 #[derive(Deserialize, Default)]
@@ -133,6 +180,9 @@ fn listing_rows(
 pub(super) struct PublicQuery {
     before: String,
     face: i64,
+    /// One listing by ID (a shared link); `before` and `face` are ignored.
+    /// Empty items when it is not on the market.
+    id: String,
 }
 
 /// The market as anyone sees it, signed in or not: whether new orders are
@@ -145,18 +195,29 @@ pub(super) fn public_listings(
     q: &PublicQuery,
     time: &str,
 ) -> Result<Value, AppError> {
-    if q.before.len() > 100 || (q.face != 0 && !FACES.contains(&q.face)) {
+    if q.before.len() > 100 || q.id.len() > 100 || (q.face != 0 && !FACES.contains(&q.face)) {
         return Err(invalid("Invalid voucher query"));
     }
-    let open = market_open(c)?;
+    let terms = policy(c)?;
+    let pricing = Pricing::with_policy(c, &terms, time)?;
+    let wallet = crate::market_wallet_policy::policy_tx(c)?;
+    let open = market_open(&wallet);
     let mut out = if open {
-        let before = if q.before.is_empty() { "~" } else { &q.before };
+        let scope = if !q.id.is_empty() {
+            Scope::One(&q.id)
+        } else {
+            Scope::Page {
+                before: if q.before.is_empty() { "~" } else { &q.before },
+                face: q.face,
+            }
+        };
         page(listing_rows(
             c,
+            &pricing,
+            &wallet,
             user.unwrap_or(""),
-            before,
             false,
-            q.face,
+            scope,
             time,
         )?)
     } else {
@@ -172,8 +233,8 @@ pub(super) fn public_listings(
         }
     }
     out["trading"] = json!(open);
-    out["paymentMinutes"] = json!(policy(c)?.payment_minutes);
-    out["pricing"] = pricing_json(c, time)?;
+    out["paymentMinutes"] = json!(terms.payment_minutes);
+    out["pricing"] = pricing_json(&pricing);
     Ok(out)
 }
 
@@ -215,7 +276,8 @@ fn own_cards(
                 ELSE v.holder=?1 OR v.redeemed_by=?1 OR v.redeemed_from=?1 END
             WHEN 'redeemed' THEN v.state='redeemed' AND (v.redeemed_by=?1 OR v.redeemed_from=?1)
             WHEN 'exported' THEN v.state='exported' AND EXISTS(SELECT 1 FROM market_voucher_exports x WHERE x.id=v.export_id AND x.holder=?1)
-            ELSE v.holder=?1 AND v.state=?4 END
+            WHEN 'frozen' THEN v.holder=?1 AND v.frozen=1 AND v.state IN('held','listed')
+            ELSE v.holder=?1 AND v.state=?4 AND (?4='locked' OR v.frozen=0) END
          ORDER BY v.id DESC LIMIT 51"
     );
     let mut rows = json_rows(c, &sql, params![user, before, q.face, q.state, q.search])?;
@@ -245,11 +307,8 @@ fn own_cards(
 
 /// What prices are made of now: the Owner's multiplier range and the verified
 /// USD/CNY rate (null while it is stale, when CNY listings are off sale).
-fn pricing_json(c: &Connection, time: &str) -> Result<Value, AppError> {
-    let p = Pricing::load(c, time)?;
-    Ok(
-        json!({"minMultiplierBps": p.min_bps, "maxMultiplierBps": p.max_bps, "usdCnyRateMicros": p.rate_micros}),
-    )
+fn pricing_json(p: &Pricing) -> Value {
+    json!({"minMultiplierBps": p.min_bps, "maxMultiplierBps": p.max_bps, "usdCnyRateMicros": p.rate_micros})
 }
 
 pub(super) fn get(
@@ -273,9 +332,10 @@ pub(super) fn get(
         "" | "policy" => {
             let w = crate::market_wallet_policy::policy_tx(c)?;
             let p = policy(c)?;
+            let pricing = Pricing::with_policy(c, &p, time)?;
             Ok(
                 json!({"remainingIssueMinor":cards::remaining_issue_minor(c,user,&p)?,"policy":p,"mintableUnits":mintable(c,user,time)?.to_string(),"facesMinor":FACES,
-            "outflowsOpen":w.transfers_enabled && !w.transfers_paused,"pricing":pricing_json(c,time)?}),
+            "outflowsOpen":market_open(&w),"pricing":pricing_json(&pricing)}),
             )
         }
         "receipt" => saved_receipt(c, user, &q.id)?
@@ -283,9 +343,9 @@ pub(super) fn get(
             .ok_or_else(missing),
         "cards" if admin => {
             let sql = format!(
-                "SELECT json_object({CARD_FIELDS}) FROM market_voucher_cards v WHERE v.id<?2 AND (?3='' OR v.id=?3 OR v.batch_id=?3 OR EXISTS(SELECT 1 FROM market_voucher_export_items x WHERE x.export_id=?3 AND x.card_id=v.id) OR EXISTS(SELECT 1 FROM market_voucher_order_items i WHERE i.order_id=?3 AND i.card_id=v.id)) ORDER BY v.id DESC LIMIT 51"
+                "SELECT json_object({CARD_FIELDS}) FROM market_voucher_cards v WHERE v.id<?1 AND (?2='' OR v.id=?2 OR v.batch_id=?2 OR EXISTS(SELECT 1 FROM market_voucher_export_items x WHERE x.export_id=?2 AND x.card_id=v.id) OR EXISTS(SELECT 1 FROM market_voucher_order_items i WHERE i.order_id=?2 AND i.card_id=v.id)) ORDER BY v.id DESC LIMIT 51"
             );
-            Ok(page(json_rows(c, &sql, params![user, before, q.search])?))
+            Ok(page(json_rows(c, &sql, params![before, q.search])?))
         }
         "cards" => own_cards(c, user, q, before, time),
         "exports" => Ok(page(json_rows(
@@ -301,11 +361,14 @@ pub(super) fn get(
         )?.into_iter().next()})),
         "listings" | "myListings" => {
             let own = q.view == "myListings";
-            let open = market_open(c)?;
+            let wallet = crate::market_wallet_policy::policy_tx(c)?;
+            let open = market_open(&wallet);
             if !own && !open {
                 return Ok(page(vec![]));
             }
-            let mut rows = listing_rows(c, user, before, own, 0, time)?;
+            let pricing = Pricing::load(c, time)?;
+            let scope = Scope::Page { before, face: 0 };
+            let mut rows = listing_rows(c, &pricing, &wallet, user, own, scope, time)?;
             // A paused market hides every listing; the seller's own problems come first.
             if !open {
                 for row in &mut rows {

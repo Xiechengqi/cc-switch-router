@@ -191,6 +191,12 @@ async fn user_write(
         .ip
         .unwrap_or_else(|| peer.ip().to_string());
     let vault = &s.market_payments;
+    // Checking the QR image is the costly part of a payment setup; do it
+    // before queueing for the database lock.
+    let payment = match &input {
+        Action::SavePayment { payment, .. } => Some(payment.validated()?),
+        _ => None,
+    };
     // A wrong code rolls its transaction back, so the attempt that counts
     // towards the hourly limit is kept in a transaction of its own.
     let redeeming = matches!(input, Action::RedeemCode { .. });
@@ -224,7 +230,7 @@ async fn user_write(
                     match list_multiplier_bps {
                         Some(bps) => {
                             let ids = cards::batch_cards(c, batch["id"].as_str().unwrap_or(""))?;
-                            orders::list_cards(c, vault, &a, &ids, *bps, t)?;
+                            listings::list_issued(c, &a, &ids, *bps, t)?;
                             Ok(batch)
                         }
                         None => Ok(batch),
@@ -233,18 +239,21 @@ async fn user_write(
                 Action::RedeemCode { code } => cards::redeem_code(c, vault, &a, code, &ip, t),
                 Action::RedeemCards { card_ids } => cards::redeem_cards(c, &a, card_ids, t),
                 Action::RevealCodes { card_ids } => cards::reveal(c, vault, &a, card_ids, t),
-                Action::SavePayment { version, payment } => {
-                    orders::save_payment(c, &a, *version, payment, t)
+                Action::SavePayment { version, .. } => {
+                    let payment = payment
+                        .as_ref()
+                        .ok_or_else(|| AppError::Internal("Payment setup not checked".into()))?;
+                    listings::save_payment(c, &a, *version, payment, t)
                 }
                 Action::ListCards {
                     card_ids,
                     multiplier_bps,
-                } => orders::list_cards(c, vault, &a, card_ids, *multiplier_bps, t),
+                } => listings::list_cards(c, vault, &a, card_ids, *multiplier_bps, t),
                 Action::RepriceCards {
                     card_ids,
                     multiplier_bps,
-                } => orders::reprice_cards(c, &a, card_ids, *multiplier_bps, t),
-                Action::UnlistCards { card_ids } => orders::unlist_cards(c, &a, card_ids, t),
+                } => listings::reprice_cards(c, &a, card_ids, *multiplier_bps, t),
+                Action::UnlistCards { card_ids } => listings::unlist_cards(c, &a, card_ids, t),
                 Action::Buy {
                     listing_id,
                     version,
@@ -327,7 +336,7 @@ async fn admin_write(
                 ).storage()?;
                 changed(count, 1)?;
                 let action = if *frozen { "freeze" } else { "unfreeze" };
-                record(conn, "card", card_id, action, Some(&a), reason, time)?;
+                record(conn, "card", card_id, action, Some(&a), &reason, time)?;
                 Ok(json!({"id": card_id}))
             }
             AdminAction::Resolve { order_id, version, decision, reason } => {
