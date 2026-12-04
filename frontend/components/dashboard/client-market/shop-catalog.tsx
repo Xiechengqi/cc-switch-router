@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { Drawer } from "@heroui/react";
+import { Button, Drawer } from "@heroui/react";
 import { UserRound } from "lucide-react";
 import { InfoHint } from "@/components/common/info-hint";
 import { useLocaleText } from "@/components/i18n/locale-provider";
@@ -13,28 +13,27 @@ import { ClientTerminationHostAction } from "@/components/market/client-terminat
 import type { ClientTerminationHostSummary } from "@/lib/client-termination";
 import { providerRankingHref } from "@/lib/dashboard-nav";
 import { clientDisplayName, type OnlineListing } from "@/lib/online-client-market";
-import { currentPageHref } from "@/lib/url-search";
 import { usePersistentState } from "@/lib/use-persistent-state";
-import { cn } from "@/lib/utils";
 import {
   aggregateOnlineShopCountries,
   matchesShopQuery,
-  onlineListingAvailability,
-  onlineListingRentable,
-  onlineStatusKey,
+  onlineListingDirectlyRentable,
   SHOP_BROWSE_KEY,
   SHOP_CONTINENTS,
   SHOP_PAGE_SIZE,
+  SHOP_SORTS,
   SHOP_UNKNOWN_COUNTRY,
   shopContinentForCountry,
   shopCountryKey,
   type ShopContinent,
   sortShopCountries,
   sortShopListings,
+  type ShopSort,
 } from "./host-utils";
 import {
   ClientEgressLine,
   ClientHardware,
+  ClientOfferAction,
   ClientOfferCard,
   ClientReliability,
   ClientShopFilters,
@@ -42,8 +41,13 @@ import {
   useListingPrice,
 } from "./online-shop";
 
-function updateMarketSearch(update: (params: URLSearchParams) => void) {
-  window.history.replaceState(null, "", currentPageHref(window.location.href, update));
+function parseCountry(value: string | null | undefined) {
+  const code = value?.trim().toUpperCase() ?? "";
+  return code.toLowerCase() === SHOP_UNKNOWN_COUNTRY ? SHOP_UNKNOWN_COUNTRY : /^[A-Z]{2}$/.test(code) ? code : "";
+}
+
+function parseContinent(value: string | null | undefined): ShopContinent | undefined {
+  return SHOP_CONTINENTS.find((continent) => continent === value);
 }
 
 export function ShopCatalog({
@@ -55,7 +59,9 @@ export function ShopCatalog({
   terminations,
   onTerminationOpen,
   providerNotice,
-  mine,
+  focusId,
+  searchParams,
+  updateSearch,
 }: {
   listings: OnlineListing[];
   loaded: boolean;
@@ -65,11 +71,9 @@ export function ShopCatalog({
   terminations: ReadonlyMap<string, ClientTerminationHostSummary>;
   onTerminationOpen: (id: string) => void;
   providerNotice?: React.ReactNode;
-  /**
-   * The "Mine" tab: while selected, `view` (the buyer's rentals and rental
-   * history) replaces the shop grid. Any region tab leaves it.
-   */
-  mine?: { selected: boolean; enabled: boolean; count: number; onChange: (mine: boolean) => void; view: React.ReactNode };
+  focusId: string | null;
+  searchParams: URLSearchParams;
+  updateSearch: (update: (params: URLSearchParams) => void) => void;
 }) {
   const { locale, t } = useLocaleText();
   const names = React.useMemo(() => new Intl.DisplayNames([locale], { type: "region" }), [locale]);
@@ -77,73 +81,71 @@ export function ShopCatalog({
     (code: string) => (/^[A-Z]{2}$/.test(code) ? names.of(code) || code : t("clientMarket.shop.unknownRegion")),
     [names, t],
   );
-  const [browse, setBrowse] = usePersistentState<{ country: string; continent?: string; rentableOnly: boolean }>(SHOP_BROWSE_KEY, {
+  const [browse, setBrowse] = usePersistentState<{ country: string; continent?: string; rentableOnly: boolean; sort?: ShopSort }>(SHOP_BROWSE_KEY, {
     country: "",
     continent: "all",
     rentableOnly: true,
   });
-  // A shared link's country wins over the remembered one.
-  const [linkCountry, setLinkCountry] = React.useState<string | null>(() => {
-    const code = (typeof window === "undefined" ? "" : new URLSearchParams(window.location.search).get("country") || "")
-      .trim()
-      .toUpperCase();
-    return /^[A-Z]{2}$/.test(code) ? code : null;
-  });
-  const remembered = /^[A-Z]{2}$/.test(browse.country) || browse.country === SHOP_UNKNOWN_COUNTRY ? browse.country : "";
-  const country = linkCountry ?? remembered;
-  // A chosen country always implies its continent, so the two never disagree.
+  const explicitBrowse = Boolean(searchParams.get("provider") || focusId || searchParams.has("country") || searchParams.has("continent"));
+  const country = parseCountry(searchParams.get("country")) || (explicitBrowse ? "" : parseCountry(browse.country));
   const continentOf = (code: string) => shopContinentForCountry(code === SHOP_UNKNOWN_COUNTRY ? "" : code);
-  const rememberedContinent = (SHOP_CONTINENTS as readonly string[]).includes(browse.continent || "")
-    ? (browse.continent as ShopContinent)
-    : "all";
-  const continent: ShopContinent = country ? continentOf(country) : rememberedContinent;
-  const [query, setQuery] = React.useState(() =>
-    typeof window === "undefined" ? "" : new URLSearchParams(window.location.search).get("q") || "",
-  );
+  const continent = country ? continentOf(country)
+    : parseContinent(searchParams.get("continent")) || (explicitBrowse ? "all" : parseContinent(browse.continent)) || "all";
+  const query = searchParams.get("q") ?? "";
+  const sort = SHOP_SORTS.find((value) => value === browse.sort) ?? "stability";
   const [page, setPage] = React.useState(1);
-  const [selectedId, setSelectedId] = React.useState<string | null>(null);
-  const rentableOnly = browse.rentableOnly !== false;
-  const listed = listings.filter((item) => item.state === "listed");
-  const pool = listed.filter((item) => !rentableOnly || onlineListingRentable(item));
-  const cards = sortShopCountries(aggregateOnlineShopCountries(pool), "idle", (code) =>
+  const [selectedId, setSelectedId] = React.useState<string | null>(focusId);
+  const explicitRentable = searchParams.get("rentable");
+  const rentableOnly = explicitRentable === "1" || (explicitRentable !== "0" && !searchParams.has("provider") && browse.rentableOnly !== false);
+  const listed = listings.filter((item) => item.state === "listed" && matchesShopQuery(item, query, countryName));
+  const pool = listed.filter((item) => !rentableOnly || onlineListingDirectlyRentable(item));
+  const inRegion = (item: OnlineListing) =>
+    (continent === "all" || continentOf(shopCountryKey(item.country)) === continent) && (!country || shopCountryKey(item.country) === country);
+  const cards = sortShopCountries(aggregateOnlineShopCountries(pool), (code) =>
     /^[A-Z]{2}$/.test(code) ? countryName(code) : "￿",
   );
-  const visible = sortShopListings(
-    pool.filter(
-      (item) =>
-        (continent === "all" || continentOf(shopCountryKey(item.country)) === continent) &&
-        (!country || shopCountryKey(item.country) === country) &&
-        matchesShopQuery(item, query, countryName),
-    ),
-  );
+  const visible = sortShopListings(pool.filter(inRegion), sort);
+  const canShowMore = rentableOnly && listed.some((item) => inRegion(item) && !onlineListingDirectlyRentable(item));
   const pages = Math.max(1, Math.ceil(visible.length / SHOP_PAGE_SIZE));
   const current = Math.min(page, pages);
   const shown = visible.slice((current - 1) * SHOP_PAGE_SIZE, current * SHOP_PAGE_SIZE);
-  const selected = selectedId ? listings.find((item) => item.installationId === selectedId) ?? null : null;
-  React.useEffect(() => setPage(1), [continent, country, query, rentableOnly]);
+  const selected = selectedId ? listings.find((item) => item.installationId === selectedId && item.state === "listed") ?? null : null;
+  React.useEffect(() => setPage(1), [continent, country, query, rentableOnly, sort]);
+  React.useEffect(() => setSelectedId(focusId), [focusId]);
 
   const selectCountry = (code: string) => {
-    mine?.onChange(false);
-    const next = code === SHOP_UNKNOWN_COUNTRY || /^[A-Z]{2}$/.test(code) ? code : "";
-    setLinkCountry(null);
-    setBrowse((value) => ({ ...value, country: next, continent: next ? continentOf(next) : value.continent }));
-    updateMarketSearch((params) => {
-      if (/^[A-Z]{2}$/.test(next)) params.set("country", next);
-      else params.delete("country");
+    const next = parseCountry(code);
+    setBrowse((value) => ({ ...value, country: next, continent: next ? continentOf(next) : continent }));
+    updateSearch((params) => {
+      if (next) {
+        params.set("country", next);
+        params.delete("continent");
+      } else {
+        params.delete("country");
+        params.set("continent", continent);
+      }
     });
   };
   const selectContinent = (next: ShopContinent) => {
-    mine?.onChange(false);
-    setLinkCountry(null);
     setBrowse((value) => ({ ...value, country: "", continent: next }));
-    updateMarketSearch((params) => params.delete("country"));
+    updateSearch((params) => {
+      params.delete("country");
+      params.set("continent", next);
+    });
   };
   const changeQuery = (next: string) => {
-    setQuery(next);
-    updateMarketSearch((params) => {
-      if (next.trim()) params.set("q", next);
+    updateSearch((params) => {
+      if (next) params.set("q", next);
       else params.delete("q");
     });
+  };
+  const changeRentable = (enabled: boolean) => {
+    setBrowse((value) => ({ ...value, rentableOnly: enabled }));
+    updateSearch((params) => params.set("rentable", enabled ? "1" : "0"));
+  };
+  const closeDetails = () => {
+    setSelectedId(null);
+    if (focusId) updateSearch((params) => params.delete("focus"));
   };
   if (!loaded) return <p role="status" className="py-10 text-center text-sm text-muted-foreground">{t("common.loading")}</p>;
   return (
@@ -160,42 +162,35 @@ export function ShopCatalog({
         rentable={{
           pressed: rentableOnly,
           label: t("clientMarket.shop.onlyRentable"),
-          onClick: () => setBrowse((value) => ({ ...value, rentableOnly: !rentableOnly })),
+          onClick: () => changeRentable(!rentableOnly),
         }}
-        mine={
-          mine
-            ? {
-                selected: mine.selected,
-                enabled: mine.enabled,
-                count: mine.count,
-                label: t("shareMarket.catalog.mine"),
-                hint: t(mine.selected || mine.enabled ? "clientMarket.catalog.mineHint" : "clientMarket.catalog.mineDisabledHint"),
-                onSelect: () => mine.onChange(true),
-              }
-            : undefined
-        }
+        sort={sort}
+        onSort={(next) => setBrowse((value) => ({ ...value, sort: next }))}
       />
-      {mine?.selected ? (
-        mine.view
-      ) : shown.length === 0 ? (
+      {focusId && !selected ? <p role="status" className="text-sm text-muted-foreground">{t("clientMarket.shop.focusUnavailable")}</p> : null}
+      {shown.length === 0 ? (
         <div className="grid justify-items-center gap-2 rounded-xl border border-dashed border-border px-4 py-12 text-center text-sm text-muted-foreground">
           <p>
             {t(
-              query.trim() || country || continent !== "all"
+              canShowMore ? "clientMarket.shop.rentableEmpty"
+                : query.trim() || country || continent !== "all"
                 ? "clientMarket.shop.noHosts"
-                : rentableOnly && listed.length
-                  ? "clientMarket.shop.rentableEmpty"
-                  : "clientMarket.shop.noRegions",
+                : "clientMarket.shop.noRegions",
             )}
           </p>
-          {rentableOnly && listed.length > pool.length ? (
-            <button
-              type="button"
-              className="h-9 rounded-lg px-2 text-sm font-medium text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-              onClick={() => setBrowse((value) => ({ ...value, rentableOnly: false }))}
-            >
+          {canShowMore ? (
+            <Button size="sm" variant="outline" className="h-9" onPress={() => changeRentable(false)}>
               {t("clientMarket.shop.showAll")}
-            </button>
+            </Button>
+          ) : query || country || continent !== "all" ? (
+            <Button size="sm" variant="outline" className="h-9" onPress={() => {
+              setBrowse((value) => ({ ...value, country: "", continent: "all" }));
+              updateSearch((params) => {
+                params.set("continent", "all");
+                params.delete("country");
+                params.delete("q");
+              });
+            }}>{t("common.reset")}</Button>
           ) : null}
         </div>
       ) : (
@@ -226,9 +221,9 @@ export function ShopCatalog({
         listing={selected}
         authenticated={authenticated}
         busy={busy}
-        onClose={() => setSelectedId(null)}
+        onClose={closeDetails}
         onRent={(listing) => {
-          setSelectedId(null);
+          closeDetails();
           onRent(listing);
         }}
       />
@@ -252,7 +247,6 @@ function ClientDetailDrawer({
   const { t } = useLocaleText();
   const priceOf = useListingPrice();
   const terms = listing ? priceOf(listing) : null;
-  const availability = listing ? onlineListingAvailability(listing) : "unavailable";
   const section = "grid gap-2";
   // Same as the Share seat drawer headings (buyer-catalog.tsx).
   const label = "text-xs font-semibold uppercase text-slate-500";
@@ -309,21 +303,7 @@ function ClientDetailDrawer({
                 {terms.monthly ? <span className="text-xs text-muted-foreground">{t("online.perMonth")}</span> : null}
                 {terms.term ? <p className="text-xs text-muted-foreground">{terms.term}</p> : null}
               </div>
-              {availability === "available" ? (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => onRent(listing)}
-                  className={cn(
-                    "inline-flex h-9 items-center rounded-lg px-4 text-sm font-semibold transition-colors disabled:opacity-60 border border-slate-300 bg-white text-slate-900 shadow-sm hover:border-slate-400 hover:bg-slate-50 active:bg-slate-100",
-                    "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2",
-                  )}
-                >
-                  {t(authenticated ? "clientMarket.shop.rent" : "clientMarket.shop.guestRent")}
-                </button>
-              ) : (
-                <span className="rounded-full bg-muted px-3 py-1 text-xs text-muted-foreground">{t(onlineStatusKey(availability))}</span>
-              )}
+              <ClientOfferAction listing={listing} authenticated={authenticated} busy={busy} onRent={() => onRent(listing)} />
             </div>
           ) : null}
         </Drawer.Dialog>

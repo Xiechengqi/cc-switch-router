@@ -117,7 +117,7 @@ Provider 收入汇总及分页同时包含服务收入和补偿，但明确标�
 
 - `GET /v1/client-market/termination-policy`
 - `GET/PUT /v1/admin/market/client-termination-policy`（修改仅 Owner）
-- `POST /v1/client-market/clients/:leaseId/termination-preview`
+- `POST /v1/client-market/clients/:leaseId/termination-preview`（仅租户可读。 `shareImpact` 返回本租约中将下架的 Share 数和未结束的车位租约数）
 - `POST /v1/client-market/online/leases/:leaseId/end`（携带 previewId、reason、claim）
 - `GET /v1/client-market/clients/:leaseId/termination`
 - `GET /v1/client-market/terminations?provider=false|true&cursor=...`

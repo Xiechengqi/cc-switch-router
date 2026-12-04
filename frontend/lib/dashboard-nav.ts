@@ -301,6 +301,12 @@ export function voucherMarketHref(options?: { view?: VoucherMarketView; order?: 
 
 export type ShareMarketWorkspaceParam = "catalog" | "rentals" | "selling";
 
+export function shareMarketTenantHref(subscriptionId?: string) {
+  const params = new URLSearchParams({ market: "share" });
+  if (subscriptionId) params.set("focus", subscriptionId);
+  return buildDashboardHref(DASHBOARD_ACCOUNT_RENTALS_PATH, params);
+}
+
 /** Deep-link into Share Market, optionally selecting a workspace and focusing a share. */
 export function shareMarketHref(options?: {
   workspace?: ShareMarketWorkspaceParam;

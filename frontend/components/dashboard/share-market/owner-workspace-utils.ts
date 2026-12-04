@@ -219,27 +219,21 @@ export function partitionOwnedListings<TListing extends ShareMarketListing>(list
   return { attentionSeats, attentionListings, active, closed };
 }
 
-/**
- * Triage view over `partitionOwnedListings`. Anything the owner has to act on — a Share
- * that can no longer be reopened, or one holding a seat that needs a decision — is lifted
- * into its own lane instead of being filed under "Closed", where owners read the whole
- * section as an archive and never look. "Active" and "Closed" keep only the listings that
- * are genuinely running or genuinely settled, so both counts mean what they say.
- */
 export function ownedListingSections<TListing extends ShareMarketListing>(listings: TListing[]) {
   const { attentionSeats, attentionListings, active, closed } = partitionOwnedListings(listings);
   const seatAttentionIds = new Set(attentionSeats.map((item) => item.listing.id));
-  const hasSeatAttention = (listing: TListing) => seatAttentionIds.has(listing.id);
+  const needsAttention = (listing: TListing) => seatAttentionIds.has(listing.id)
+    || (listing.status === "active" && (listing.shareOnline === false || listing.serviceState === "unavailable"));
   const attention = [
     ...attentionListings,
-    ...active.filter(hasSeatAttention),
-    ...closed.filter(hasSeatAttention),
+    ...active.filter(needsAttention),
+    ...closed.filter(needsAttention),
   ];
   return {
     attentionSeats,
     attention,
     attentionIds: new Set(attention.map((listing) => listing.id)),
-    active: active.filter((listing) => !hasSeatAttention(listing)),
-    closed: closed.filter((listing) => !hasSeatAttention(listing)),
+    active: active.filter((listing) => !needsAttention(listing)),
+    closed: closed.filter((listing) => !needsAttention(listing)),
   };
 }

@@ -1,5 +1,5 @@
 import type { MessageKey } from "@/lib/i18n";
-import type { ListingAvailability } from "@/lib/online-client-market";
+import type { ListingAvailability, OnlineListing } from "@/lib/online-client-market";
 
 export const CLIENT_MARKET_POLL_MS = 20_000;
 
@@ -10,8 +10,8 @@ export type ClientMarketWorkspace = "catalog" | "selling" | "audit";
 /** The requested tab. Whether the viewer may see it is decided later, once the
  * seller summary and session capability are known. */
 export function clientMarketWorkspaceFromQuery(view: string | null, tab: string | null): ClientMarketWorkspace {
-  if (view === "selling" || tab === "mine") return "selling";
-  if (view === "audit") return "audit";
+  if (view === "selling" || view === "audit") return view;
+  if (!view && tab === "mine") return "selling";
   return "catalog";
 }
 
@@ -54,15 +54,11 @@ export function shopContinentForCountry(code: string | null | undefined): Exclud
   return SHOP_COUNTRY_CONTINENT.get(normalized) || "other";
 }
 
-export type ShopCountrySort = "name" | "idle" | "price";
-
 export type ShopCountryCard = {
   code: string;
   continent: Exclude<ShopContinent, "all">;
   idle: number;
   total: number;
-  minMonthlyMinor: number | null;
-  hasFreeIdle: boolean;
 };
 
 export type OnlineShopListing = {
@@ -74,7 +70,7 @@ export type OnlineShopListing = {
   owned?: boolean;
   exclusiveManagement?: boolean;
   ownerRental?: boolean;
-  cyclePriceMinor: number;
+  buyerAction?: OnlineListing["buyerAction"];
 };
 
 export function onlineShopSpecLine(hardware?: { arch?: string; cpu?: number | null; memoryBytes?: number | null } | null) {
@@ -86,7 +82,7 @@ export function onlineShopSpecLine(hardware?: { arch?: string; cpu?: number | nu
   ].filter(Boolean).join(" · ");
 }
 
-type ShopAvailabilityFields = Omit<OnlineShopListing, "country" | "cyclePriceMinor">;
+type ShopAvailabilityFields = Omit<OnlineShopListing, "country">;
 
 export function onlineListingAvailability(listing: ShopAvailabilityFields): ListingAvailability {
   if (listing.state !== "listed") return "unavailable";
@@ -103,6 +99,19 @@ export function onlineListingAvailability(listing: ShopAvailabilityFields): List
 
 export function onlineListingRentable(listing: ShopAvailabilityFields) {
   return onlineListingAvailability(listing) === "available";
+}
+
+type BuyerAction = NonNullable<OnlineListing["buyerAction"]>;
+
+export function onlineListingBuyerAction(listing: ShopAvailabilityFields, authenticated: boolean): BuyerAction {
+  if (!onlineListingRentable(listing)) return "unavailable";
+  if (!authenticated) return "login";
+  return listing.buyerAction ?? (listing.owned ? "self_rent" : "rent");
+}
+
+export function onlineListingDirectlyRentable(listing: ShopAvailabilityFields) {
+  const action = onlineListingBuyerAction(listing, true);
+  return action === "rent" || action === "self_rent" || action === "login";
 }
 
 const marketStates = [
@@ -125,17 +134,9 @@ export function aggregateOnlineShopCountries(listings: readonly OnlineShopListin
       continent: shopContinentForCountry(code === SHOP_UNKNOWN_COUNTRY ? "" : code),
       idle: 0,
       total: 0,
-      minMonthlyMinor: null,
-      hasFreeIdle: false,
     };
     card.total += 1;
-    if (onlineListingRentable(listing)) {
-      card.idle += 1;
-      if (listing.owned || listing.cyclePriceMinor <= 0) card.hasFreeIdle = true;
-      else if (card.minMonthlyMinor == null || listing.cyclePriceMinor < card.minMonthlyMinor) {
-        card.minMonthlyMinor = listing.cyclePriceMinor;
-      }
-    }
+    if (onlineListingDirectlyRentable(listing)) card.idle += 1;
     cards.set(code, card);
   }
   return Array.from(cards.values());
@@ -148,27 +149,25 @@ export function shopCountryKey(code: string | null | undefined) {
 
 export function sortShopCountries(
   cards: readonly ShopCountryCard[],
-  sort: ShopCountrySort,
   nameOf: (code: string) => string,
 ) {
-  const ranked = (card: ShopCountryCard) => card.hasFreeIdle ? 0 : card.minMonthlyMinor ?? Number.POSITIVE_INFINITY;
-  return [...cards].sort((left, right) => {
-    if (sort === "idle" && left.idle !== right.idle) return right.idle - left.idle;
-    if (sort === "price" && ranked(left) !== ranked(right)) return ranked(left) - ranked(right);
-    const name = nameOf(left.code).localeCompare(nameOf(right.code));
-    if (name !== 0) return name;
-    return left.code.localeCompare(right.code);
-  });
+  return [...cards].sort((left, right) => right.idle - left.idle
+    || nameOf(left.code).localeCompare(nameOf(right.code))
+    || left.code.localeCompare(right.code));
 }
 
 export const SHOP_BROWSE_KEY = "tokenswitch_router_client_market_shop_browse_v1";
-/** Whether the shop shows the buyer's own rentals ("Mine") instead of the catalog. */
-export const SHOP_MINE_KEY = "tokenswitch_router_client_market_shop_mine_v1";
+export const SHOP_SORTS = ["stability", "price", "age"] as const;
+export type ShopSort = (typeof SHOP_SORTS)[number];
 
-type ShopSortable = ShopAvailabilityFields & {
+type ShopReliability = Partial<Pick<OnlineListing,
+  "registeredAt" | "onlineRate30d" | "observedMinutes30d" | "observedDays30d" |
+  "onlineRate24h" | "observedMinutes24h" | "observationCoverage24h"
+>>;
+
+type ShopSortable = ShopAvailabilityFields & ShopReliability & {
   installationId: string;
-  registeredAt?: string;
-  onlineRate30d?: number | null;
+  cyclePriceMinor: number;
 };
 
 function registeredTime(value?: string) {
@@ -176,20 +175,43 @@ function registeredTime(value?: string) {
   return Number.isFinite(time) ? time : Number.POSITIVE_INFINITY;
 }
 
-/**
- * Shop order: rentable first, then the Client connected to the Router the
- * longest, then the higher 30-day online rate. Deterministic for equal values.
- */
-export function sortShopListings<T extends ShopSortable>(listings: readonly T[]): T[] {
-  return [...listings].sort((left, right) => {
-    const rentable = Number(onlineListingRentable(right)) - Number(onlineListingRentable(left));
+export function shopReliability(listing: ShopReliability, now = Date.now()) {
+  const monthly = listing.onlineRate30d !== undefined;
+  const observed = monthly ? listing.observedMinutes30d ?? 0 : listing.observedMinutes24h ?? 0;
+  const rate = observed > 0 ? (monthly ? listing.onlineRate30d : listing.onlineRate24h) ?? null : null;
+  const dayMs = 86_400_000;
+  const firstDay = (Math.floor(now / dayMs) - 29) * dayMs;
+  const registered = registeredTime(listing.registeredAt);
+  const since = Number.isFinite(registered) ? Math.max(registered, firstDay) : firstDay;
+  const possibleMinutes = Math.max(1, Math.floor((now - since) / 60_000));
+  const sufficient = rate != null && (monthly
+    ? (listing.observedDays30d ?? 0) >= 3 && observed * 2 >= possibleMinutes
+    : (listing.observationCoverage24h ?? 0) >= 50);
+  return { monthly, rate, sufficient };
+}
+
+export function sortShopListings<T extends ShopSortable>(listings: readonly T[], sort: ShopSort = "stability", now = Date.now()): T[] {
+  return listings.map((listing) => ({
+    listing,
+    rentable: onlineListingDirectlyRentable(listing),
+    health: shopReliability(listing, now),
+    age: registeredTime(listing.registeredAt),
+    price: listing.owned ? 0 : listing.cyclePriceMinor,
+  })).sort((left, right) => {
+    const rentable = Number(right.rentable) - Number(left.rentable);
     if (rentable) return rentable;
-    const age = registeredTime(left.registeredAt) - registeredTime(right.registeredAt);
-    if (age) return age;
-    const rate = (right.onlineRate30d ?? -1) - (left.onlineRate30d ?? -1);
-    if (rate) return rate;
-    return left.installationId.localeCompare(right.installationId);
-  });
+    const age = left.age - right.age;
+    if (sort === "age" && age) return age;
+    const price = left.price - right.price;
+    if (sort === "price" && price) return price;
+    const leftHealth = left.health;
+    const rightHealth = right.health;
+    const confidence = Number(rightHealth.sufficient) - Number(leftHealth.sufficient);
+    const rate = leftHealth.sufficient && rightHealth.sufficient && leftHealth.monthly === rightHealth.monthly
+      ? (rightHealth.rate ?? 0) - (leftHealth.rate ?? 0)
+      : 0;
+    return confidence || rate || age || left.listing.installationId.localeCompare(right.listing.installationId);
+  }).map(({ listing }) => listing);
 }
 
 /** Case-insensitive match on the title, the public name, the seller and the country. */

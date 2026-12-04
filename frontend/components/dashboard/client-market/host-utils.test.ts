@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {clientMarketWorkspaceFromQuery,clientMarketTenantFromQuery,onlineShopSpecLine,
-  onlineListingAvailability,onlineListingRentable,aggregateOnlineShopCountries,shopContinentForCountry,SHOP_CONTINENTS,
+  onlineListingAvailability,onlineListingBuyerAction,onlineListingDirectlyRentable,onlineListingRentable,
+  aggregateOnlineShopCountries,shopContinentForCountry,SHOP_CONTINENTS,shopReliability,
   sortShopListings,matchesShopQuery,endReasonKey} from "./host-utils";
 
 test("seller and rental links select their workspace", () => {
@@ -27,32 +28,28 @@ test("online shop cards count rentable listings and ignore occupied or offline o
   assert.equal(onlineListingRentable({ state: "listed", exclusiveManagement: true, occupied: false, healthy: false }), false);
   assert.equal(onlineListingRentable({ state: "listed", occupied: false, healthy: true }), false);
   const cards = aggregateOnlineShopCountries([
-    { country: "jp", state: "listed", exclusiveManagement: true, occupied: false, healthy: true, cyclePriceMinor: 500 },
-    { country: "JP", state: "listed", exclusiveManagement: true, occupied: false, healthy: true, cyclePriceMinor: 0 },
-    { country: "JP", state: "listed", exclusiveManagement: true, occupied: true, healthy: true, cyclePriceMinor: 100 },
-    { country: null, state: "listed", exclusiveManagement: true, occupied: false, healthy: true, cyclePriceMinor: 0 },
+    { country: "jp", state: "listed", exclusiveManagement: true, occupied: false, healthy: true },
+    { country: "JP", state: "listed", exclusiveManagement: true, occupied: false, healthy: true },
+    { country: "JP", state: "listed", exclusiveManagement: true, occupied: true, healthy: true },
+    { country: null, state: "listed", exclusiveManagement: true, occupied: false, healthy: true },
   ]);
   const japan = cards.find((card) => card.code === "JP");
   assert.equal(japan?.idle, 2);
   assert.equal(japan?.total, 3);
-  assert.equal(japan?.hasFreeIdle, true);
-  assert.equal(japan?.minMonthlyMinor, 500);
   assert.equal(cards.find((card) => card.code === "unknown")?.continent, "other");
 });
 
-test("region availability and starting price use the signed-in buyer's terms", () => {
-  const listing = { country: "US", state: "listed", exclusiveManagement: true, occupied: false, healthy: true, cyclePriceMinor: 1200 };
+test("region availability uses the signed-in buyer's terms", () => {
+  const listing = { country: "US", state: "listed", exclusiveManagement: true, occupied: false, healthy: true };
   const [buyer] = aggregateOnlineShopCountries([listing]);
   const [owner] = aggregateOnlineShopCountries([{ ...listing, owned: true, ownerRental: true }]);
   const [legacy] = aggregateOnlineShopCountries([{ ...listing, owned: true }]);
-  assert.equal(buyer.minMonthlyMinor, 1200);
-  assert.equal(buyer.hasFreeIdle, false);
+  const [gated] = aggregateOnlineShopCountries([{ ...listing, buyerAction: "request_access" }]);
+  assert.equal(buyer.idle, 1);
   assert.equal(owner.idle, 1);
-  assert.equal(owner.hasFreeIdle, true);
   assert.equal(legacy.total, 1);
   assert.equal(legacy.idle, 0);
-  assert.equal(legacy.hasFreeIdle, false);
-  assert.equal(legacy.minMonthlyMinor, null);
+  assert.equal(gated.idle, 0);
 });
 
 test("cards use the shared availability reason and apply self-rental eligibility separately", () => {
@@ -62,6 +59,14 @@ test("cards use the shared availability reason and apply self-rental eligibility
     assert.equal(onlineListingAvailability({ ...listing, availability }), availability);
   }
   assert.equal(onlineListingAvailability({ ...listing, availability: "available", owned: true }), "upgrade_required");
+  const available = { ...listing, availability: "available" as const };
+  const gated = { ...available, buyerAction: "request_access" as const };
+  assert.equal(onlineListingBuyerAction(gated, true), "request_access");
+  assert.equal(onlineListingDirectlyRentable(gated), false);
+  assert.equal(onlineListingBuyerAction(available, false), "login");
+  assert.equal(onlineListingDirectlyRentable({ ...available, buyerAction: "login" }), true);
+  assert.equal(onlineListingBuyerAction({ ...available, owned: true, ownerRental: true }, true), "self_rent");
+  assert.equal(onlineListingDirectlyRentable({ ...available, buyerAction: "unavailable" }), false);
 });
 
 test("shop continents keep ISO regions distinct and group unknown codes as other", () => {
@@ -80,16 +85,21 @@ test("shop continents keep ISO regions distinct and group unknown codes as other
   assert.equal(SHOP_CONTINENTS[0], "all");
 });
 
-test("shop order puts rentable Clients first, then the longest connected, then the 30-day rate", () => {
-  const base = { owned: false, ownerRental: true, exclusiveManagement: true, healthy: true, occupied: false, state: "listed" };
+test("stable Clients with enough observations lead the catalog, with explicit price and age sorts", () => {
+  const now = Date.parse("2026-06-29T12:00:00Z");
+  const base = { owned: false, ownerRental: true, exclusiveManagement: true, healthy: true, occupied: false, state: "listed", cyclePriceMinor: 1200 };
+  const covered = { observedMinutes30d: 24_000, observedDays30d: 28 };
   const rows = [
-    { ...base, installationId: "young", registeredAt: "2026-06-01T00:00:00Z", onlineRate30d: 99 },
+    { ...base, ...covered, installationId: "young", registeredAt: "2026-06-01T00:00:00Z", onlineRate30d: 99 },
     { ...base, installationId: "busy", registeredAt: "2025-01-01T00:00:00Z", availability: "occupied" as const, occupied: true },
-    { ...base, installationId: "old-low", registeredAt: "2026-01-01T00:00:00Z", onlineRate30d: 80 },
-    { ...base, installationId: "old-high", registeredAt: "2026-01-01T00:00:00Z", onlineRate30d: 95 },
-    { ...base, installationId: "unknown-age" },
+    { ...base, ...covered, installationId: "old-low", registeredAt: "2026-01-01T00:00:00Z", onlineRate30d: 80, cyclePriceMinor: 500 },
+    { ...base, ...covered, installationId: "old-high", registeredAt: "2026-01-01T00:00:00Z", onlineRate30d: 95 },
+    { ...base, installationId: "thin", registeredAt: "2025-06-01T00:00:00Z", onlineRate30d: 100, observedDays30d: 3, observedMinutes30d: 3 },
   ];
-  assert.deepEqual(sortShopListings(rows).map((row) => row.installationId), ["old-high", "old-low", "young", "unknown-age", "busy"]);
+  assert.equal(shopReliability(rows[4], now).sufficient, false);
+  assert.deepEqual(sortShopListings(rows, "stability", now).map((row) => row.installationId), ["young", "old-high", "old-low", "thin", "busy"]);
+  assert.equal(sortShopListings(rows, "price", now)[0]?.installationId, "old-low");
+  assert.equal(sortShopListings(rows, "age", now)[0]?.installationId, "thin");
 });
 
 test("shop search matches title, public name, seller and country, case-insensitively", () => {

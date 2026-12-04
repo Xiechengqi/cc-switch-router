@@ -1,92 +1,49 @@
 "use client";
 
-/* Hallmark · component: Share rental confirmation · genre: modern-minimal · theme: existing router system
- * states: default · hover · focus · active · disabled · loading · error · success
- * contrast: pass (40–41) · pre-emit critique: P5 H5 E5 S5 R5 V4
- */
-
 import * as React from "react";
-import { Button, Drawer } from "@heroui/react";
-import {
-  Check,
-  Loader2,
-  LogIn,
-  MessageCircle,
-  RefreshCw,
-  Send,
-  ShoppingCart,
-  UserRound,
-} from "lucide-react";
+import Link from "next/link";
+import { Alert, Button, Drawer } from "@heroui/react";
+import { MessageCircle } from "lucide-react";
 import { useAuth } from "@/components/auth/auth-provider";
 import { useClientChat } from "@/components/chat/client-chat";
 import { ProviderContactsList } from "@/components/common/provider-contacts";
-import {
-  MarketAccessDialog,
-} from "@/components/common/seller-approval-dialog";
+import { MarketAccessDialog } from "@/components/common/seller-approval-dialog";
 import { ShareProviderStatusPanel } from "@/components/dashboard/share-provider-status-panel";
-import {
-  CatalogSeatPreviewList,
-  MARKET_SHARE_CARD_GRID_CLASS,
-  MarketShareCard,
-  MarketShareCardMetric,
-  listingCardId,
-  listingUptimeValue,
-} from "@/components/dashboard/share-market/market-share-card";
+import { MARKET_SHARE_CARD_GRID_CLASS, MarketShareCardMetric, listingCardId, listingUptimeValue } from "./market-share-card";
+import { MarketProviderLogos } from "./market-share-identity";
 import { ShareModelHealthHeatmap } from "@/components/dashboard/share-model-health-heatmap";
-import { ListingPricingCard } from "@/components/dashboard/share-market/listing-pricing-card";
+import { ListingPricingCard } from "./listing-pricing-card";
 import { drawerDialogClassName } from "@/components/dashboard/share-dashboard-utils";
 import { useLocaleText } from "@/components/i18n/locale-provider";
+import { getShareMarketRentedListings } from "@/lib/api";
+import { shareMarketTenantHref } from "@/lib/dashboard-nav";
 import type { MessageKey } from "@/lib/i18n";
-import type {
-  MarketEligibility,
-  ShareMarketCatalog,
-  ShareMarketListing,
-  ShareProviderCategory,
-  ShareMarketSeat,
-  ShareMarketSubscription,
-} from "@/lib/types";
+import type { MarketEligibility, ShareMarketCatalog, ShareMarketListing, ShareProviderCategory, ShareMarketSeat } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { usePersistentState } from "@/lib/use-persistent-state";
-import {
-  activeSubscriptionForShare,
-  formatSeatPrice,
-  formatSeatQuota,
-  isSeatIdle,
-  listingIdleCount,
-  marketProviderStatusView,
-} from "@/components/dashboard/share-market/market-utils";
+import { formatSeatPrice, formatSeatQuota, isSeatIdle, listingPriceSummary, marketProviderStatusView } from "./market-utils";
 import {
   catalogOwnerOptions,
-  filterMergedCatalogListings,
-  initialCatalogSeat,
+  filterMarketListings,
+  isImmediatelyRentable,
+  listingMatchesFamily,
   MARKET_CATALOG_PAGE_SIZE,
-  mergeCatalogWithRentedListings,
   pageForShareId,
   paginateListings,
-  preserveCatalogSeat,
-  rentedShareIdsFromSubscriptions,
+  shareSeatBuyerAction,
   sortCatalogListings,
   type MarketCatalogSort,
-} from "@/components/dashboard/share-market/buyer-catalog-utils";
-import { SeatDiscountNote } from "@/components/dashboard/share-market/seat-value-quota";
-import { MarketListingFilters } from "@/components/dashboard/share-market/market-listing-filters";
-import { MarketPagination } from "@/components/dashboard/share-market/market-pagination";
-import {
-  RentalActions,
-  RentalTermLine,
-  useShareMarketRentalActions,
-} from "@/components/dashboard/share-market/rental-controls";
-import { useShareSeatCheckout } from "./share-seat-checkout";
-import { AccountShareRentals } from "@/components/dashboard/account-share-rentals";
-import { needsRentalAttention, partitionShareMarketSubscriptions } from "@/components/dashboard/share-market/subscription-utils";
+  type ShareSeatBuyerAction,
+} from "./buyer-catalog-utils";
+import { SeatDiscountNote } from "./seat-value-quota";
+import { MarketListingFilters } from "./market-listing-filters";
+import { MarketPagination } from "./market-pagination";
+import { useShareSeatCheckout, type ShareCheckoutSeat } from "./share-seat-checkout";
 
-const SHARE_CATALOG_MINE_KEY = "tokenswitch_router_share_market_catalog_mine_v1";
+type SeatOffer = { seat: ShareMarketSeat; action: ShareSeatBuyerAction };
+type SelectedListing = { listingId: string; seatId?: string };
+type Translate = ReturnType<typeof useLocaleText>["t"];
 
-type SeatCard = { listing: ShareMarketListing; seat: ShareMarketSeat };
-type SelectedListing = { listing: ShareMarketListing; seat?: ShareMarketSeat };
-type SeatAction = "rent" | "approval" | "login" | "rented" | "granting" | "selling" | "unavailable";
-
-const RENT_BLOCK_REASON_KEYS: Record<string, MessageKey> = {
+const rentReasonKeys = {
   owner: "shareMarket.blockReason.owner",
   already_renting: "shareMarket.blockReason.already_renting",
   direct_access: "shareMarket.blockReason.direct_access",
@@ -105,127 +62,115 @@ const RENT_BLOCK_REASON_KEYS: Record<string, MessageKey> = {
   approval_required: "shareMarket.blockReason.approval_required",
   access_required: "shareMarket.blockReason.access_required",
   unavailable: "shareMarket.blockReason.unavailable",
-};
+} satisfies Record<string, MessageKey>;
 
-function rentBlockReasonKey(reason: string): MessageKey {
-  return RENT_BLOCK_REASON_KEYS[reason] || "shareMarket.blockReason.unavailable";
+function rentBlockReason(reason: string | undefined, t: Translate) {
+  return t(reason && Object.hasOwn(rentReasonKeys, reason) ? rentReasonKeys[reason as keyof typeof rentReasonKeys] : rentReasonKeys.unavailable);
 }
 
-function seatAction(
-  listing: ShareMarketListing,
-  seat: ShareMarketSeat,
-  subscriptions: ShareMarketSubscription[],
-  authed: boolean,
-): SeatAction {
-  if (listing.isOwner) return "selling";
-  const mine = activeSubscriptionForShare(subscriptions, listing.shareId);
-  if (mine) return mine.status === "grant_pending" ? "granting" : "rented";
-  if (!authed) return "login";
-  if (seat.canRent) return "rent";
-  if (seat.rentPrerequisitesMet && !seat.eligibility.allowed) return "approval";
-  return "unavailable";
+function seatActionLabel(offer: SeatOffer, t: Translate) {
+  if (offer.action === "rent") return t("shareMarket.rent");
+  if (offer.action === "approval") return t(offer.seat.eligibility.request ? "marketApproval.requested" : "marketApproval.apply");
+  if (offer.action === "login") return t("nav.login");
+  return t("shareMarket.unavailable");
 }
 
-type RentalCardActions = {
-  onTerminate?: () => void;
-  onViewTermination?: () => void;
-  onRelease?: () => void;
-  onReportIssue?: () => void;
-  onAfterTrial?: () => void;
-  onAcceptPrice?: () => void;
-  onRejectPrice?: () => void;
-};
+function seatQuota(seat: ShareMarketSeat, locale: string, t: Translate) {
+  return formatSeatQuota(seat, locale, t("common.unlimited"), (period) => t(`shareMarket.period.${period}`), (amount) => t("shareMarket.quota.usdAmount", { amount }));
+}
 
-function ListingCard({
-  listing,
-  focused,
-  onOpen,
-  onOpenSeat,
-  onRent,
-  subscription,
-  busy,
-  actions,
-}: {
+function seatsToChoose(offers: SeatOffer[]) {
+  const direct = offers.filter(({ action }) => isImmediatelyRentable(action));
+  return direct.length ? direct : offers.filter(({ action }) => action === "approval");
+}
+
+function ListingCard({ listing, offers, focused, busy, onOpen, onAction, onManage }: {
   listing: ShareMarketListing;
+  offers: SeatOffer[];
   focused: boolean;
+  busy: boolean;
   onOpen: () => void;
-  onOpenSeat: (seat: ShareMarketSeat) => void;
-  onRent?: (seat: ShareMarketSeat) => void;
-  subscription?: ShareMarketSubscription;
-  busy?: boolean;
-  actions?: RentalCardActions;
+  onAction: (offer: SeatOffer) => void;
+  onManage?: () => void;
 }) {
-  const { t } = useLocaleText();
-  const mineSeatIds = subscription ? [subscription.seatId] : [];
-  const attention = subscription ? needsRentalAttention(subscription) : false;
+  const { locale, t } = useLocaleText();
+  const choices = seatsToChoose(offers);
+  const rentCount = offers.filter(({ action }) => isImmediatelyRentable(action)).length;
+  const prices = choices.length ? choices.map(({ seat }) => seat) : listing.seats;
+  const price = listingPriceSummary({ seats: prices }, locale, t("shareMarket.free"), t("market.day"), t("market.month"));
+  const priceLabel = price.isFrom ? t("shareMarket.catalog.fromPrice", { price: price.price }) : price.price;
+  const quotas = [...new Set(prices.map((seat) => seatQuota(seat, locale, t)))];
+  const models = [...new Set(listing.appCapabilities.filter((app) => app.available !== false).flatMap((app) =>
+    app.modelMode === "passthrough"
+      ? [t("shareMarket.modelPassthrough")]
+      : [...(app.models ?? []), app.upstreamModel].filter((model): model is string => !!model),
+  ))].join(" · ");
+  const status = rentCount
+    ? t("shareMarket.catalog.rentableSeats", { count: rentCount })
+    : choices.length ? t("shareMarket.catalog.approvalRequired")
+      : listing.viewerSubscriptionId ? t("shareMarket.catalog.rented")
+        : listing.isOwner ? t("shareMarket.workspace.selling")
+          : rentBlockReason(offers.find(({ seat }) => isSeatIdle(seat))?.seat.rentBlockReason
+            ?? offers[0]?.seat.rentBlockReason, t);
+  const reliability = listing.reliability;
+  const uptime = reliability.onlineRate24h != null && reliability.sufficientCoverage
+    ? listingUptimeValue(listing)
+    : t(reliability.onlineRate24h == null ? "shareMarket.catalog.noObservations" : "shareMarket.catalog.thinSamples");
+
   return (
-    <MarketShareCard
-      listing={listing}
-      focused={focused}
-      attention={attention}
-      rented={!!subscription}
-      cardId={listingCardId("catalog", listing.shareId)}
-      onOpen={() => onOpen()}
-      footer={(
-        <div className="grid content-start">
-          <CatalogSeatPreviewList
-            listing={listing}
-            seats={listing.seats}
-            onOpen={(seat) => seat ? onOpenSeat(seat) : onOpen()}
-            onRent={onRent}
-            preferredSeatIds={mineSeatIds}
-            mineSeatIds={mineSeatIds}
-            attentionSeatIds={attention ? mineSeatIds : []}
-          />
-          {subscription ? (
-            <RentalTermLine subscription={subscription} className="px-1.5 pt-1" />
-          ) : null}
-          {subscription ? (
-            <div data-no-card-open className="px-1.5 pt-1">
-              <RentalActions
-                subscription={subscription}
-                t={t}
-                busy={busy}
-                onRelease={actions?.onRelease}
-                onTerminate={actions?.onTerminate}
-                onViewTermination={actions?.onViewTermination}
-                onReportIssue={actions?.onReportIssue}
-                onAfterTrial={actions?.onAfterTrial}
-              />
-            </div>
-          ) : null}
+    <article id={listingCardId("catalog", listing.shareId)} className={cn("grid min-w-0 scroll-mt-20 grid-rows-[auto_auto_1fr_auto] gap-2.5 rounded-xl border bg-white p-3 shadow-sm", focused ? "border-ring" : "border-border")}>
+      <div className="flex min-w-0 items-start justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <MarketProviderLogos source={listing} />
+          <button type="button" aria-haspopup="dialog" title={listing.shareName} onClick={onOpen}
+            className="min-w-0 truncate rounded text-left text-sm font-semibold hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+            {listing.shareName}
+          </button>
         </div>
-      )}
-    />
+        <strong className="shrink-0 whitespace-nowrap text-sm font-semibold tabular-nums">{priceLabel}</strong>
+      </div>
+      <p className="truncate text-xs text-slate-600" title={models}>{models || listing.providerIdentity?.displayName || t("shareMarket.catalog.modelUnknown")}</p>
+      <dl className="grid grid-cols-2 gap-x-2 gap-y-1 rounded-lg bg-slate-50 px-2.5 py-2 leading-4">
+        <MarketShareCardMetric label={t("shareMarket.catalog.uptime24h")} value={uptime} />
+        <MarketShareCardMetric label={t("shareMarket.catalog.quotaCycle")} value={quotas.length === 1 ? quotas[0] : t("shareMarket.catalog.seatSpecificQuota")} />
+      </dl>
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-t border-border pt-2">
+        <span className={cn("text-xs font-medium", rentCount ? "text-emerald-700" : choices.length ? "text-amber-800" : "text-slate-600")}>{status}</span>
+        {listing.viewerSubscriptionId ? (
+          <Link href={shareMarketTenantHref(listing.viewerSubscriptionId)} className="button button--outline h-9 shrink-0 whitespace-nowrap">{t("shareRent.receipt.open")}</Link>
+        ) : listing.isOwner && onManage ? (
+          <Button size="sm" variant="outline" className="h-9" onPress={onManage}>{t("shareMarket.workspace.selling")}</Button>
+        ) : choices.length ? (
+          <Button size="sm" variant="primary" className="h-9" isDisabled={busy}
+            onPress={() => choices.length === 1 ? onAction(choices[0]) : onOpen()}>
+            {choices.length === 1 ? seatActionLabel(choices[0], t) : t("shareMarket.catalog.chooseSeat")}
+          </Button>
+        ) : null}
+      </div>
+    </article>
   );
 }
 
-function SeatChoice({ seat, selected, onSelect }: { seat: ShareMarketSeat; selected: boolean; onSelect: () => void }) {
+function SeatChoice({ offer, selected, onSelect }: { offer: SeatOffer; selected: boolean; onSelect: () => void }) {
   const { locale, t } = useLocaleText();
-  const idle = isSeatIdle(seat);
+  const { seat, action } = offer;
+  const ready = isImmediatelyRentable(action);
   return (
-    <button
-      type="button"
-      disabled={!idle}
+    <button type="button" aria-pressed={selected} onClick={onSelect}
       className={cn(
-        "grid w-full grid-cols-[auto_minmax(0,1fr)_auto] gap-3 rounded-lg border p-3 text-left transition-colors active:bg-primary/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
-        selected ? "border-primary bg-primary/5 ring-1 ring-primary/20" : "border-slate-200",
-        idle ? "hover:border-primary/40" : "cursor-not-allowed bg-slate-50 opacity-60",
-      )}
-      onClick={onSelect}
-    >
-      <span className="grid h-7 w-7 place-items-center rounded-full bg-white text-xs font-bold text-slate-700 ring-1 ring-slate-200">{seat.position}</span>
+        "grid w-full grid-cols-[auto_minmax(0,1fr)_auto] gap-2.5 rounded-lg border p-2.5 text-left transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        selected ? "border-sky-400 bg-sky-50" : "border-input hover:bg-slate-50",
+      )}>
+      <span className="text-xs font-semibold tabular-nums text-slate-600">#{seat.position}</span>
       <span className="min-w-0 text-xs">
-        <strong className={idle ? "text-emerald-700" : "text-slate-500"}>{idle ? t("shareMarket.available") : t("shareMarket.occupied")}</strong>
-        {!idle && seat.subscription?.renterEmail ? (
-          <span className="mt-0.5 block break-all text-slate-500" title={seat.subscription.renterEmail}>
-            {seat.subscription.renterEmail}
-          </span>
-        ) : null}
+        <strong className={ready ? "text-emerald-700" : action === "approval" ? "text-amber-800" : "text-slate-600"}>
+          {ready ? t("shareMarket.available") : action === "approval" ? t("shareMarket.catalog.approvalRequired")
+            : isSeatIdle(seat) ? rentBlockReason(seat.rentBlockReason, t) : t("shareMarket.occupied")}
+        </strong>
         <span className="mt-1 block text-slate-600">
           {t("shareMarket.parallelShort", { value: seat.parallelLimit == null ? "∞" : seat.parallelLimit })}
           {" · "}
-          {formatSeatQuota(seat, locale, t("common.unlimited"), (period) => t(`shareMarket.period.${period}`), (amount) => t("shareMarket.quota.usdAmount", { amount }))}
+          {seatQuota(seat, locale, t)}
         </span>
         <SeatDiscountNote seat={seat} />
         <span className="mt-0.5 block text-slate-500">
@@ -237,53 +182,29 @@ function SeatChoice({ seat, selected, onSelect }: { seat: ShareMarketSeat; selec
           {!seat.isFree && seat.trialHours != null ? ` · ${t("shareMarket.dialog.trialHours")} ${seat.trialHours}` : ""}
         </span>
       </span>
-      <strong className="shrink-0 text-sm tabular-nums">{formatSeatPrice(seat, locale, t("shareMarket.free"), t("market.day"))}</strong>
+      <strong className="text-sm tabular-nums">{formatSeatPrice(seat, locale, t("shareMarket.free"), t("market.day"))}</strong>
     </button>
   );
 }
 
-function actionLabel(action: SeatAction, t: ReturnType<typeof useLocaleText>["t"]) {
-  if (action === "rent") return t("shareMarket.rentSelected");
-  if (action === "approval") return t("marketApproval.apply");
-  if (action === "login") return t("nav.login");
-  if (action === "rented") return t("shareMarket.catalog.rented");
-  if (action === "granting") return t("shareMarket.catalog.granting");
-  if (action === "selling") return t("shareMarket.workspace.selling");
-  return t("shareMarket.unavailable");
-}
-
 export function ShareMarketBuyerCatalog({
   catalog,
-  subscriptions,
-  rentedListings = [],
   authed,
   focusedShareId,
   marketProviderId,
   onClearMarketProvider,
-  initialMine = false,
   onChanged,
   onInteractionChange,
   onSwitchSelling,
-  nextCursor,
-  historyTotal,
-  loadingMore = false,
-  onLoadMore,
 }: {
   catalog: ShareMarketCatalog;
-  subscriptions: ShareMarketSubscription[];
-  rentedListings?: ShareMarketListing[];
   authed: boolean;
   focusedShareId?: string;
   marketProviderId?: string;
   onClearMarketProvider?: () => void;
-  initialMine?: boolean;
   onChanged: () => Promise<void> | void;
   onInteractionChange?: (active: boolean) => void;
   onSwitchSelling?: () => void;
-  nextCursor?: string | null;
-  historyTotal?: number;
-  loadingMore?: boolean;
-  onLoadMore?: () => Promise<void> | void;
 }) {
   const { locale, t } = useLocaleText();
   const { session } = useAuth();
@@ -291,333 +212,228 @@ export function ShareMarketBuyerCatalog({
   const [query, setQuery] = React.useState("");
   const [owners, setOwners] = React.useState<string[]>([]);
   const [family, setFamily] = React.useState<ShareProviderCategory | "all">("all");
-  // The "Mine" tab survives a reload; a `?view=rentals` link still opens it.
-  const [mineChosen, setMine] = usePersistentState(SHARE_CATALOG_MINE_KEY, initialMine);
-  React.useEffect(() => {
-    if (initialMine) setMine(true);
-  }, [initialMine, setMine]);
-  const [idleOnly, setIdleOnly] = React.useState(false);
+  const [rentableOnly, setRentableOnly] = React.useState(false);
   const [sort, setSort] = React.useState<MarketCatalogSort>("recommended");
   const [page, setPage] = React.useState(1);
   const [selected, setSelected] = React.useState<SelectedListing | null>(null);
-  const [accessTarget, setAccessTarget] = React.useState<(SeatCard & { eligibility: MarketEligibility }) | null>(null);
-  const focusedRef = React.useRef("");
-  const skipPageResetRef = React.useRef(false);
-  const rentals = useShareMarketRentalActions(onChanged);
+  const [accessTarget, setAccessTarget] = React.useState<(ShareCheckoutSeat & { eligibility: MarketEligibility }) | null>(null);
+  const [showDiagnostics, setShowDiagnostics] = React.useState(false);
+  const [focusedRental, setFocusedRental] = React.useState<{ shareId: string; listing?: ShareMarketListing } | null>(null);
+  const focusOpened = React.useRef<string | undefined>(undefined);
+
   const checkout = useShareSeatCheckout({
-    onChanged: async () => { setPage(1); await onChanged(); },
+    onChanged,
     onPresented: () => setSelected(null),
     onAccessRequired: (item, eligibility) => setAccessTarget({ ...item, eligibility }),
-    restoreTarget: draft => {
-      const listing = catalog.listings.find(l => l.shareId === draft.shareId);
-      const seat = listing?.seats.find(s => s.id === draft.seatId);
+    restoreTarget: (draft) => {
+      const listing = catalog.listings.find((item) => item.shareId === draft.shareId);
+      const seat = listing?.seats.find((item) => item.id === draft.seatId);
       return listing && seat ? { listing, seat } : undefined;
     },
   });
   const { busySeatId, error, setError } = checkout;
-  const pausePolling = checkout.interactionActive || !!accessTarget || !!busySeatId || rentals.interactionActive;
+  const interacting = checkout.interactionActive || !!accessTarget;
+  React.useEffect(() => {
+    onInteractionChange?.(interacting);
+    return () => onInteractionChange?.(false);
+  }, [interacting, onInteractionChange]);
+
+  const offersByListing = React.useMemo(() => new Map<string, SeatOffer[]>(catalog.listings.map((listing) => [
+    listing.id,
+    listing.seats.map((seat) => ({ seat, action: shareSeatBuyerAction(listing, seat, authed) })),
+  ])), [authed, catalog.listings]);
+  const rentableSeats = React.useCallback((listing: ShareMarketListing) =>
+    offersByListing.get(listing.id)?.filter(({ action }) => isImmediatelyRentable(action)).map(({ seat }) => seat) ?? [],
+  [offersByListing]);
+  const providerListings = React.useMemo(() => catalog.listings.filter((listing) =>
+    !marketProviderId || listing.marketProviderId === marketProviderId), [catalog.listings, marketProviderId]);
+  const matching = React.useMemo(() => filterMarketListings(providerListings, "all", query, owners).filter((listing) =>
+    !rentableOnly || rentableSeats(listing).length > 0), [owners, providerListings, query, rentableOnly, rentableSeats]);
+  const filtered = React.useMemo(() => sortCatalogListings(
+    matching.filter((listing) => listingMatchesFamily(listing, family)), rentableSeats, sort, catalog.recommendationMode,
+  ), [catalog.recommendationMode, family, matching, rentableSeats, sort]);
+  const paged = paginateListings(filtered, page, MARKET_CATALOG_PAGE_SIZE);
+  const focusedCatalogListing = catalog.listings.find((listing) => listing.shareId === focusedShareId);
+  const rentalListing = focusedRental?.shareId === focusedShareId ? focusedRental?.listing : undefined;
+  const detail = catalog.listings.find((listing) => listing.id === selected?.listingId)
+    ?? (rentalListing?.id === selected?.listingId ? rentalListing : undefined);
+  const detailOffers = detail ? offersByListing.get(detail.id) ?? detail.seats.map((seat) => ({ seat, action: shareSeatBuyerAction(detail, seat, authed) })) : [];
+  const chosen = detailOffers.find(({ seat }) => seat.id === selected?.seatId);
+
+  const openListing = React.useCallback((listing: ShareMarketListing) => {
+    const choices = seatsToChoose(offersByListing.get(listing.id) ?? []);
+    setError("");
+    setShowDiagnostics(false);
+    setSelected({ listingId: listing.id, seatId: choices.length === 1 ? choices[0].seat.id : undefined });
+  }, [offersByListing, setError]);
+
+  const missingFocusedListing = !!focusedShareId && !focusedCatalogListing;
+  React.useEffect(() => {
+    if (!authed || !focusedShareId || !missingFocusedListing) return;
+    const controller = new AbortController();
+    void getShareMarketRentedListings(controller.signal, focusedShareId).then(({ listings }) => {
+      if (!controller.signal.aborted) setFocusedRental({ shareId: focusedShareId, listing: listings.find((listing) => listing.shareId === focusedShareId) });
+    }).catch(() => {
+      if (!controller.signal.aborted) setFocusedRental({ shareId: focusedShareId });
+    });
+    return () => controller.abort();
+  }, [authed, focusedShareId, missingFocusedListing]);
 
   React.useEffect(() => {
-    onInteractionChange?.(pausePolling);
-    return () => onInteractionChange?.(false);
-  }, [onInteractionChange, pausePolling]);
-
-  const rentedShareIds = React.useMemo(
-    () => rentedShareIdsFromSubscriptions(subscriptions),
-    [subscriptions],
-  );
-  const mergedListings = React.useMemo(
-    () => mergeCatalogWithRentedListings(catalog.listings, authed ? rentedListings : []),
-    [authed, catalog.listings, rentedListings],
-  );
-  const { history } = React.useMemo(
-    () => partitionShareMarketSubscriptions(subscriptions),
-    [subscriptions],
-  );
-  const historyCount = Math.max(historyTotal ?? 0, history.length);
-  // "Mine" needs a signed-in buyer with something to show: a running rental
-  // or at least one finished one (its history is what "Mine" adds below).
-  const mineEnabled = authed && (rentedShareIds.size > 0 || historyCount > 0);
-  // A remembered "Mine" with nothing behind it (another account, or every
-  // rental gone) shows the full catalog without forgetting the choice.
-  const mine = mineChosen && mineEnabled;
-  const filteredListings = React.useMemo(
-    () => sortCatalogListings(
-      filterMergedCatalogListings(mergedListings, {
-        mine,
-        idleOnly,
-        family,
-        query,
-        owner: owners,
-        marketProviderId,
-        rentedShareIds,
-      }),
-      subscriptions,
-      sort,
-      catalog.recommendationMode,
-    ),
-    [catalog.recommendationMode, family, idleOnly, marketProviderId, mergedListings, mine, owners, query, rentedShareIds, sort, subscriptions],
-  );
-  const paged = React.useMemo(
-    () => paginateListings(filteredListings, page, MARKET_CATALOG_PAGE_SIZE),
-    [filteredListings, page],
-  );
+    if (!focusedShareId) {
+      focusOpened.current = undefined;
+      return;
+    }
+    if (focusOpened.current === focusedShareId) return;
+    const listing = focusedCatalogListing ?? rentalListing;
+    if (!listing) return;
+    focusOpened.current = focusedShareId;
+    setPage(pageForShareId(filtered, focusedShareId));
+    openListing(listing);
+    const frame = window.requestAnimationFrame(() => document.getElementById(listingCardId("catalog", focusedShareId))?.scrollIntoView({ block: "start" }));
+    return () => window.cancelAnimationFrame(frame);
+  }, [filtered, focusedCatalogListing, focusedShareId, openListing, rentalListing]);
 
   React.useEffect(() => {
     setPage((current) => Math.min(current, paged.pageCount));
   }, [paged.pageCount]);
 
-  React.useEffect(() => {
-    if (skipPageResetRef.current) {
-      skipPageResetRef.current = false;
-      return;
-    }
-    setPage(1);
-  }, [family, idleOnly, marketProviderId, mine, owners, query, sort]);
-
-  React.useEffect(() => {
-    if (!selected) return;
-    const listing = mergedListings.find((item) => item.id === selected.listing.id)
-      || mergedListings.find((item) => item.shareId === selected.listing.shareId);
-    if (!listing) return setSelected(null);
-    const seat = selected.seat ? preserveCatalogSeat(listing.seats, selected.seat.id) : undefined;
-    if (listing !== selected.listing || seat !== selected.seat) {
-      setSelected({ listing, seat });
-    }
-  }, [mergedListings, selected]);
-
-  React.useEffect(() => {
-    if (!focusedShareId || focusedRef.current === focusedShareId) return;
-    const listing = mergedListings.find((item) => item.shareId === focusedShareId);
-    if (!listing) return;
-    focusedRef.current = focusedShareId;
-    const nextPage = pageForShareId(filteredListings, focusedShareId, MARKET_CATALOG_PAGE_SIZE);
-    skipPageResetRef.current = true;
-    setPage(nextPage);
-    setSelected({ listing });
-    window.requestAnimationFrame(() => document.getElementById(`share-market-catalog-${focusedShareId}`)?.scrollIntoView({ block: "start" }));
-  }, [filteredListings, focusedShareId, mergedListings]);
-
-  const closeDetails = () => setSelected(null);
-
-  const openListing = (listing: ShareMarketListing) => {
+  const act = (listing: ShareMarketListing, offer: SeatOffer) => {
     setError("");
-    setSelected({
-      listing,
-      seat: initialCatalogSeat(listing.seats),
-    });
-    void onChanged();
-  };
-
-  // A seat the buyer can act on (rent, log in, request access) goes straight
-  // to that flow; any other seat opens its Share drawer with the seat chosen,
-  // which explains why it can't be rented and holds the rental actions.
-  const openSeat = (listing: ShareMarketListing, seat: ShareMarketSeat) => {
-    setError("");
-    const action = seatAction(listing, seat, subscriptions, authed);
-    if (!listing.isOwner && isSeatIdle(seat) && ["rent", "login", "approval"].includes(action)) return void triggerSeat({ listing, seat });
-    setSelected({ listing, seat });
-    void onChanged();
-  };
-
-  const triggerSeat = async (item: SeatCard) => {
-    const action = seatAction(item.listing, item.seat, subscriptions, authed);
-    if (action === "login") {
-      closeDetails();
-      return window.dispatchEvent(new Event("router-open-login"));
+    switch (offer.action) {
+      case "login":
+        setSelected(null);
+        window.dispatchEvent(new Event("router-open-login"));
+        break;
+      case "approval":
+        setSelected(null);
+        setAccessTarget({ listing, seat: offer.seat, eligibility: offer.seat.eligibility });
+        break;
+      case "rent":
+        void checkout.open({ listing, seat: offer.seat });
+        break;
     }
-    if (action === "selling") {
-      closeDetails();
-      return onSwitchSelling?.();
-    }
-    if (action === "rented" || action === "granting") return;
-    if (action === "approval") {
-      closeDetails();
-      return setAccessTarget({ ...item, eligibility: item.seat.eligibility });
-    }
-    if (action !== "rent" || busySeatId) return;
-    await checkout.open(item);
   };
-
-  const selectedSubscription = selected
-    ? activeSubscriptionForShare(subscriptions, selected.listing.shareId)
-    : undefined;
-  const selectedRentalActions = selectedSubscription ? rentals.rowActions(selectedSubscription) : undefined;
-  const runRentalDetailAction = (action?: () => void) => {
-    if (!action) return;
-    closeDetails();
-    action();
-  };
-  const selectedAction = selected?.seat
-    ? seatAction(selected.listing, selected.seat, subscriptions, authed)
-    : "unavailable";
-  const displayError = error || rentals.error;
 
   return (
     <div className="grid min-w-0 gap-4">
       {marketProviderId ? (
-        <div className="flex min-h-11 min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-100 px-3 py-2 text-sm">
-          <span className="min-w-0 text-slate-700">
-            {t("providers.marketFilter.share")}
-          </span>
-          <Button
-            size="sm"
-            variant="ghost"
-            className="min-h-11 shrink-0 whitespace-nowrap"
-            onClick={onClearMarketProvider}
-          >
-            {t("providers.marketFilter.clear")}
-          </Button>
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-lg bg-slate-100 px-3 py-1 text-sm">
+          <span className="min-w-0 text-slate-700">{t("providers.marketFilter.share")}</span>
+          <Button size="sm" variant="ghost" className="h-9" onPress={() => { setPage(1); onClearMarketProvider?.(); }}>{t("providers.marketFilter.clear")}</Button>
         </div>
       ) : null}
       <MarketListingFilters
-        listings={mergedListings}
+        listings={providerListings}
+        matchingListings={matching}
         family={family}
         query={query}
         owners={owners}
-        ownerOptions={catalogOwnerOptions(mergedListings, rentedShareIds)}
-        onFamilyChange={setFamily}
-        onQueryChange={setQuery}
-        onOwnersChange={setOwners}
-        mine={mine}
-        mineCount={rentedShareIds.size}
-        mineEnabled={mineEnabled}
-        onMineChange={setMine}
-        idleOnly={idleOnly}
-        onIdleOnlyChange={setIdleOnly}
+        ownerOptions={catalogOwnerOptions(providerListings)}
+        onFamilyChange={(next) => { setFamily(next); setPage(1); }}
+        onQueryChange={(next) => { setQuery(next); setPage(1); }}
+        onOwnersChange={(next) => { setOwners(next); setPage(1); }}
+        rentableOnly={rentableOnly}
+        onRentableOnlyChange={(next) => { setRentableOnly(next); setPage(1); }}
         sort={sort}
-        onSortChange={setSort}
+        onSortChange={(next) => { setSort(next); setPage(1); }}
+        providerRanking={catalog.recommendationMode === "on"}
       />
 
-      {displayError ? <p className="border-l-2 border-rose-400 bg-rose-50 px-3 py-2 text-sm text-rose-700">{displayError}</p> : null}
-      <p className="text-right text-[11px] tabular-nums text-slate-400">
-        {t("shareMarket.catalog.listingCount", { count: filteredListings.length })}
-      </p>
-      <div className={MARKET_SHARE_CARD_GRID_CLASS}>
-        {paged.items.map((listing) => {
-          const subscription = activeSubscriptionForShare(subscriptions, listing.shareId);
-          return (
-            <ListingCard
-              key={listing.id}
-              listing={listing}
-              focused={focusedShareId === listing.shareId}
-              onOpen={() => openListing(listing)}
-              onOpenSeat={(seat) => openSeat(listing, seat)}
-              onRent={(seat) => void triggerSeat({ listing, seat })}
-              subscription={subscription}
-              busy={subscription ? rentals.busyId === subscription.id : false}
-              actions={subscription ? rentals.rowActions(subscription) : undefined}
-            />
-          );
-        })}
-      </div>
-      {!paged.items.length ? (
-        <div className="grid min-h-48 place-items-center border-y border-dashed border-slate-200 text-sm text-slate-500">
-          {mine ? t("shareMarket.catalog.mineEmpty") : t("shareMarket.catalog.empty")}
+      {error && !detail && !checkout.interactionActive ? <Alert status="danger">{error}</Alert> : null}
+      {missingFocusedListing && (!authed || (focusedRental?.shareId === focusedShareId && !rentalListing)) ? (
+        <Alert status="warning">{t("shareMarket.catalog.focusUnavailable")}</Alert>
+      ) : null}
+      {paged.items.length ? (
+        <>
+          <p aria-live="polite" className="text-xs tabular-nums text-slate-600">{t("shareMarket.catalog.listingCount", { count: filtered.length })}</p>
+          <div className={MARKET_SHARE_CARD_GRID_CLASS}>
+            {paged.items.map((listing) => <ListingCard key={listing.id} listing={listing} offers={offersByListing.get(listing.id) ?? []}
+              focused={focusedShareId === listing.shareId} busy={!!busySeatId}
+              onOpen={() => openListing(listing)} onAction={(offer) => act(listing, offer)} onManage={onSwitchSelling} />)}
+          </div>
+          <MarketPagination page={paged.page} pageCount={paged.pageCount} onPageChange={setPage} />
+        </>
+      ) : (
+        <div className="grid justify-items-center gap-2 rounded-md border border-dashed border-slate-200 px-4 py-10 text-center text-sm text-slate-600">
+          <p>{t("shareMarket.catalog.empty")}</p>
+          {rentableOnly ? <Button size="sm" variant="outline" className="h-9" onPress={() => { setRentableOnly(false); setPage(1); }}>{t("shareMarket.catalog.availability.all")}</Button> : null}
         </div>
-      ) : null}
-      <MarketPagination page={paged.page} pageCount={paged.pageCount} onPageChange={setPage} />
-      {mine ? (
-        <AccountShareRentals
-          historyOnly
-          historyPageSize={5}
-          subscriptions={history}
-          onChanged={onChanged}
-          nextCursor={nextCursor}
-          historyTotal={historyTotal}
-          loadingMore={loadingMore}
-          onLoadMore={onLoadMore}
-        />
-      ) : null}
-      {rentals.dialog}
+      )}
 
-      <Drawer.Backdrop isOpen={!!selected && !checkout.interactionActive && !accessTarget} onOpenChange={(open) => !open && setSelected(null)}>
+      <Drawer.Backdrop isOpen={!!detail && !checkout.interactionActive && !accessTarget} onOpenChange={(open) => { if (!open) setSelected(null); }}>
         <Drawer.Content placement="right">
           <Drawer.Dialog className={drawerDialogClassName}>
             <Drawer.CloseTrigger />
-            <Drawer.Header>
-              <div className="min-w-0 pr-10">
-                <Drawer.Heading className="truncate text-base">{selected?.listing.shareName}</Drawer.Heading>
-              </div>
-            </Drawer.Header>
-            <Drawer.Body className="min-h-0 overflow-y-auto">
-              {selected ? (
-                <div className="grid gap-5">
-                  <section className="grid gap-3">
-                    <h3 className="text-xs font-semibold uppercase text-slate-500">{t("dashboard.providers")}</h3>
+            {detail ? (
+              <>
+                <Drawer.Header>
+                  <Drawer.Heading className="min-w-0 break-words pr-10 text-base">{detail.shareName}</Drawer.Heading>
+                </Drawer.Header>
+                <Drawer.Body className="grid min-h-0 content-start gap-4 overflow-y-auto">
+                  <section className="grid min-w-0 gap-2">
+                    <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-600">{t("shareMarket.catalog.chooseSeat")}</h3>
+                    {detailOffers.map((offer) => (
+                      <SeatChoice key={offer.seat.id} offer={offer} selected={offer.seat.id === chosen?.seat.id}
+                        onSelect={() => setSelected({ listingId: detail.id, seatId: offer.seat.id })} />
+                    ))}
+                  </section>
+                  <section className="grid min-w-0 gap-2 border-t border-border pt-4">
+                    <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-600">{t("dashboard.providers")}</h3>
                     <ShareProviderStatusPanel
-                      view={marketProviderStatusView(selected.listing, locale, {
+                      view={marketProviderStatusView(detail, locale, {
                         unknown: t("shareMarket.catalog.providerUnknown"),
                         passthrough: t("shareMarket.modelPassthrough"),
                       })}
                     />
                   </section>
-                  <section className="grid gap-3">
-                    <dl className="grid grid-cols-3 gap-3">
-                      <MarketShareCardMetric label="TTFT" value={selected.listing.performance.averageTtftMs == null ? "-" : `${(selected.listing.performance.averageTtftMs / 1_000).toFixed(2)}s`} />
-                      <MarketShareCardMetric label="TPS" value={selected.listing.performance.averageTps == null ? "-" : selected.listing.performance.averageTps.toFixed(1)} />
-                      <MarketShareCardMetric label={t("shareMarket.catalog.uptime24h")} value={listingUptimeValue(selected.listing)} title={t("shareMarket.catalog.coverage24hValue", { value: selected.listing.reliability.observationCoverage24h.toFixed(1) })} />
-                    </dl>
-                    <p className={cn("text-xs", selected.listing.reliability.sufficientCoverage ? "text-slate-500" : "text-amber-700")}>
-                      {selected.listing.reliability.sufficientCoverage
-                        ? t("shareMarket.catalog.observedMinutesValue", { count: selected.listing.reliability.observedMinutes24h })
-                        : t("shareMarket.catalog.coverageInsufficient", { count: selected.listing.reliability.observedMinutes24h })}
-                    </p>
+                  <details className="min-w-0 border-t border-border pt-3" onToggle={(event) => setShowDiagnostics(event.currentTarget.open)}>
+                    <summary className="cursor-pointer rounded text-sm font-semibold focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">{t("shareMarket.catalog.serviceQuality")}</summary>
+                    {showDiagnostics ? (
+                      <div className="grid min-w-0 gap-3 pt-3">
+                        <dl className="grid grid-cols-3 gap-2">
+                          <MarketShareCardMetric label="TTFT" value={detail.performance.averageTtftMs == null ? "-" : `${(detail.performance.averageTtftMs / 1_000).toFixed(2)}s`} />
+                          <MarketShareCardMetric label="TPS" value={detail.performance.averageTps == null ? "-" : detail.performance.averageTps.toFixed(1)} />
+                          <MarketShareCardMetric label={t("shareMarket.catalog.uptime24h")} value={listingUptimeValue(detail)} />
+                        </dl>
+                        <p className={cn("text-xs", detail.reliability.sufficientCoverage ? "text-slate-600" : "text-amber-800")}>
+                          {t(detail.reliability.sufficientCoverage ? "shareMarket.catalog.observedMinutesValue" : "shareMarket.catalog.coverageInsufficient", { count: detail.reliability.observedMinutes24h })}
+                        </p>
+                        <ShareModelHealthHeatmap shareId={detail.shareId} />
+                        <ListingPricingCard listingId={detail.id} />
+                      </div>
+                    ) : null}
+                  </details>
+                  <section className="grid min-w-0 gap-2 border-t border-border pt-4">
+                    <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-600">{t("shareMarket.catalog.seller")}</h3>
+                    <span className="break-all text-sm text-slate-700">{detail.ownerEmail}</span>
+                    <ProviderContactsList contacts={detail.contacts} />
+                    <Button size="sm" variant="outline" className="h-9 w-fit" onPress={() => void chat.openClientChat(detail.installationId)}>
+                      <MessageCircle className="size-4" aria-hidden />{t("marketApproval.openChat")}
+                    </Button>
                   </section>
-                  <ListingPricingCard listingId={selected.listing.id} />
-                  <ShareModelHealthHeatmap shareId={selected.listing.shareId} />
-                  <section className="grid gap-3">
-                    <div className="flex items-center justify-between">
-                      <h3 className="text-xs font-semibold uppercase text-slate-500">{t("shareMarket.catalog.chooseSeat")}</h3>
-                      <span className="text-xs text-slate-400">{t("shareMarket.catalog.idleSeats", { count: listingIdleCount(selected.listing) })}</span>
-                    </div>
-                    {selected.listing.seats.map((seat) => <SeatChoice key={seat.id} seat={seat} selected={selected.seat?.id === seat.id} onSelect={() => setSelected({ ...selected, seat })} />)}
-                  </section>
-                  <section className="grid gap-3">
-                    <h3 className="text-xs font-semibold uppercase text-slate-500">{t("shareMarket.catalog.seller")}</h3>
-                    <div className="flex min-w-0 items-center gap-2 text-sm"><UserRound className="h-4 w-4 text-slate-400" /><span className="min-w-0 break-all font-medium">{selected.listing.ownerEmail}</span></div>
-                    <ProviderContactsList contacts={selected.listing.contacts} />
-                    <Button variant="outline" onClick={() => void chat.openClientChat(selected.listing.installationId)}><MessageCircle className="h-4 w-4" />{t("marketApproval.openChat")}</Button>
-                  </section>
-                  {error ? <p className="text-sm text-rose-700">{error}</p> : null}
+                  {error ? <Alert status="danger">{error}</Alert> : null}
+                </Drawer.Body>
+                <div className="grid shrink-0 gap-2 border-t border-border bg-white pt-3">
+                  {detail.viewerSubscriptionId ? (
+                    <Link href={shareMarketTenantHref(detail.viewerSubscriptionId)} className="button button--outline h-9 justify-self-start">{t("shareRent.receipt.open")}</Link>
+                  ) : detail.isOwner && onSwitchSelling ? (
+                    <Button variant="outline" className="h-9 justify-self-start" onPress={onSwitchSelling}>{t("shareMarket.workspace.selling")}</Button>
+                  ) : chosen && chosen.action !== "unavailable" ? (
+                    <Button variant="primary" className="h-9 justify-self-start" isDisabled={!!busySeatId} onPress={() => act(detail, chosen)}>
+                      {seatActionLabel(chosen, t)}
+                    </Button>
+                  ) : (
+                    <p className="text-xs text-slate-600">{chosen ? rentBlockReason(chosen.seat.rentBlockReason, t) : t("shareMarket.catalog.selectSeatFirst")}</p>
+                  )}
                 </div>
-              ) : null}
-            </Drawer.Body>
-            {selected ? (
-              <div className="grid shrink-0 gap-3 border-t border-slate-200 bg-white pt-4">
-                <div className="min-w-0">
-                  <strong className="block truncate text-sm">{selectedSubscription
-                    ? `${t("shareMarket.catalog.seatPosition", { position: selectedSubscription.seatPosition })} · ${actionLabel("rented", t)}`
-                    : selected.seat ? `${t("shareMarket.catalog.seatPosition", { position: selected.seat.position })} · ${formatSeatPrice(selected.seat, locale, t("shareMarket.free"), t("market.day"))}` : t("shareMarket.catalog.selectSeatFirst")}</strong>
-                  {selectedSubscription ? <RentalTermLine subscription={selectedSubscription} />
-                    : <span className="text-xs text-slate-500">{selected.seat?.rentBlockReason ? t(rentBlockReasonKey(selected.seat.rentBlockReason)) : t("shareMarket.catalog.frozenTermsHint")}</span>}
-                </div>
-                {selectedSubscription ? <RentalActions
-                  subscription={selectedSubscription}
-                  t={t}
-                  busy={rentals.busyId === selectedSubscription.id}
-                  onRelease={selectedRentalActions?.onRelease ? () => runRentalDetailAction(selectedRentalActions.onRelease) : undefined}
-                  onTerminate={selectedRentalActions?.onTerminate ? () => runRentalDetailAction(selectedRentalActions.onTerminate) : undefined}
-                  onViewTermination={selectedRentalActions?.onViewTermination ? () => runRentalDetailAction(selectedRentalActions.onViewTermination) : undefined}
-                  onReportIssue={selectedRentalActions?.onReportIssue ? () => runRentalDetailAction(selectedRentalActions.onReportIssue) : undefined}
-                  onAfterTrial={selectedRentalActions?.onAfterTrial ? () => runRentalDetailAction(selectedRentalActions.onAfterTrial) : undefined}
-                /> : <Button
-                  variant="primary"
-                  isDisabled={!selected.seat || selectedAction === "unavailable" || selectedAction === "rented" || selectedAction === "granting" || !!busySeatId}
-                  onClick={() => selected.seat && void triggerSeat({ listing: selected.listing, seat: selected.seat })}
-                >
-                  {busySeatId || selectedAction === "granting" ? <Loader2 className="h-4 w-4 animate-spin" /> : selectedAction === "approval" ? <Send className="h-4 w-4" /> : selectedAction === "login" ? <LogIn className="h-4 w-4" /> : selectedAction === "rented" ? <Check className="h-4 w-4" /> : <ShoppingCart className="h-4 w-4" />}
-                  {selected.seat ? actionLabel(selectedAction, t) : t("shareMarket.catalog.chooseSeat")}
-                </Button>}
-              </div>
+              </>
             ) : null}
           </Drawer.Dialog>
         </Drawer.Content>
       </Drawer.Backdrop>
 
-
       {checkout.dialog}
-
       <MarketAccessDialog
         open={!!accessTarget}
         product="share"
@@ -628,7 +444,7 @@ export function ShareMarketBuyerCatalog({
         targetId={accessTarget?.seat.id || ""}
         currency={accessTarget?.seat.currency}
         eligibility={accessTarget?.eligibility || { allowed: false, status: "access_required" }}
-        onOpenChange={(open) => !open && setAccessTarget(null)}
+        onOpenChange={(open) => { if (!open) setAccessTarget(null); }}
         onOpenChat={() => accessTarget ? chat.openClientChat(accessTarget.listing.installationId) : undefined}
         onRequestChanged={onChanged}
       />

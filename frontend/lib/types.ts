@@ -3337,6 +3337,7 @@ export type ShareMarketSeat = ShareMarketSeatInput & {
   billingInterval?: MarketBillingInterval;
   offerRevision: number;
   isFree: boolean;
+  publiclyAvailable?: boolean;
   canRent: boolean;
   rentPrerequisitesMet: boolean;
   sellerApprovalRequired: boolean;
@@ -3463,6 +3464,7 @@ export type ShareMarketListing = {
   serviceReasons?: string[];
   isOwner: boolean;
   canViewAccountIdentity?: boolean;
+  viewerSubscriptionId?: string;
   canDelete: boolean;
   deleteBlockedReason?: string;
   canReopen: boolean;
@@ -3551,6 +3553,11 @@ export type ShareMarketSubscriptions = {
   subscriptions: ShareMarketSubscription[];
   nextCursor?: string;
   historyTotal?: number;
+};
+
+export type ShareRentalOrderStatus = {
+  subscriptionId: string;
+  state: "pending" | "ready" | "failed" | "inactive";
 };
 
 export type ShareControlOperationSummary = {

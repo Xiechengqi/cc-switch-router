@@ -184,7 +184,7 @@ requireMarkers("frontend/components/dashboard/client-board.tsx", [
   "<ShareModelHealthHeatmap shareId={selectedShare.shareId} />",
 ]);
 requireMarkers("frontend/components/dashboard/share-market/buyer-catalog.tsx", [
-  "<ShareModelHealthHeatmap shareId={selected.listing.shareId} />",
+  "<ShareModelHealthHeatmap shareId={detail.shareId} />",
 ]);
 
 for (const [relativePath, source] of connection) {

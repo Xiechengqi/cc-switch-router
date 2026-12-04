@@ -53,6 +53,7 @@ if (captureScreenshots) await mkdir(artifacts, { recursive: true });
     let delistRequests = 0;
     let rejectNextQuote = false;
     let loseNextReply = false;
+    let failNextQuote = false;
     const commits = [];
     const leases = [];
     const receipts = new Map();
@@ -136,14 +137,20 @@ if (captureScreenshots) await mkdir(artifacts, { recursive: true });
         const input = req.postDataJSON();
         assert.equal(input.revision,listing.revision);
         quoteRequests++;
+        if (failNextQuote) {
+          failNextQuote = false;
+          return route.fulfill({ status: 503, json: { message: "Quote unavailable" } });
+        }
         const required = BigInt(listing.cyclePriceMinor) * 86400n;
         body = {
           id: "quote-" + quoteRequests,
           expiresAt: Math.floor(Date.now() / 1000) + ttl,
+          expiresInSeconds: ttl,
           terms: {
             selfRental: listing.owned, listingPriceMinor: listing.cyclePriceMinor,
             cyclePriceMinor: listing.owned ? 0 : listing.cyclePriceMinor,
             freeDays: listing.owned ? null : listing.freeDays,
+            freeSecondsRemaining: listing.owned || listing.freeDays === null ? null : listing.freeDays * 86_400,
             trialSeconds: !listing.owned && listing.trialHours ? 498 : 0,
             autoRenew: !listing.owned && input.autoRenew,
             terminationPolicy: { version: 1, rateBps: 1000 },
@@ -214,9 +221,11 @@ if (captureScreenshots) await mkdir(artifacts, { recursive: true });
     await installFinancialBrowserIdentity(page);
     await page.goto(baseUrl + "/client-market/?testLocale=en&country=JP");
     const supply = page.locator("#market-client-online-client");
-    await supply.getByText(/2 cores · 4 GiB · aarch64/).waitFor();
     await supply.getByRole("img", { name: "Japan" }).waitFor();
-    await supply.getByText("98.8%").waitFor();
+    await supply.getByText("Limited observations").waitFor();
+    await supply.getByRole("button", { name: "Test online Client" }).click();
+    await page.getByRole("dialog").getByText(/2 cores · 4 GiB · aarch64/).waitFor();
+    await page.keyboard.press("Escape");
     // The egress network is the card's lead fact; the full IP is shown only to the tenant.
     await supply.getByText("192.0.2.xx", { exact: true }).waitFor();
     assert.equal(await supply.getByText("Network details").count(), 0);
@@ -272,8 +281,7 @@ if (captureScreenshots) await mkdir(artifacts, { recursive: true });
       .getByRole("button", { name: /Retry/i })
       .click();
     try {
-      // The buyer stays on the market page; the new rental is highlighted under "My Clients".
-      await page.locator("#my-client-lease-0").waitFor();
+      await page.locator('[data-record-key="lease:lease-0"]').waitFor();
     } catch (cause) {
       console.error({
         url: page.url(),
@@ -287,7 +295,8 @@ if (captureScreenshots) await mkdir(artifacts, { recursive: true });
     assert.equal(commits.at(-1).path, commits.at(-2).path);
     assert.notEqual(commits.at(-1).path, commits[0].path);
     assert.equal(commits.at(-1).input.afterTrial, "continue");
-    assert.equal(new URL(page.url()).pathname, "/client-market/");
+    assert.equal(new URL(page.url()).pathname, "/account/rentals/");
+    assert.equal(new URL(page.url()).searchParams.get("focus"), "lease-0");
     await page.clock.setFixedTime(new Date());
     listing.cyclePriceMinor = 0;
     listing.trialHours = 0;
@@ -296,12 +305,19 @@ if (captureScreenshots) await mkdir(artifacts, { recursive: true });
     await page.goto(baseUrl + "/client-market/?testLocale=zh-CN&country=JP");
     await supply.getByRole("button", { name: "租用", exact: true }).click();
     assert.equal(await checkout.getByRole("checkbox").count(), 1);
+    const expiredQuoteRequest = quoteRequests;
     ttl = 120;
-    await checkout.getByText(/报价已更新/).waitFor();
+    failNextQuote = true;
+    const refreshQuote = checkout.getByRole("button", { name: "获取报价", exact: true });
+    await refreshQuote.waitFor();
+    assert.equal(quoteRequests, expiredQuoteRequest + 1);
+    assert.equal(await checkout.getByRole("button", { name: "确认免费租用" }).count(), 0);
+    await refreshQuote.click();
+    await checkout.getByRole("button", { name: "确认免费租用" }).waitFor();
     await checkout.getByRole("checkbox", { name: /读取这台机器上的数据/ }).check();
     await checkout.getByRole("button", { name: "确认免费租用" }).click();
     await checkout.waitFor({ state: "hidden" });
-    await page.locator("#my-client-lease-1").waitFor();
+    await page.locator('[data-record-key="lease:lease-1"]').waitFor();
     listing.cyclePriceMinor = 4200;
     listing.freeDays = null;
     listing.trialHours = 72;
@@ -318,13 +334,12 @@ if (captureScreenshots) await mkdir(artifacts, { recursive: true });
     assert.equal(await checkout.getByText(/42\.00|钱包/).count(), 0);
     if (captureScreenshots) await checkout.screenshot({ path: artifacts + "/self-checkout-mobile.png" });
     await checkout.getByRole("button", { name: "确认免费租用" }).click();
-    await page.locator("#my-client-lease-2").waitFor();
+    await page.locator('[data-record-key="lease:lease-2"]').waitFor();
     assert.equal(leases.at(-1).cyclePriceMinor, 0);
     assert.equal(delistRequests, 0);
     listing.ownerRental = false;
     await page.goto(baseUrl + "/client-market/?testLocale=zh-CN");
-    await page.getByText("当前没有可租的 Client。").waitFor();
-    await page.getByRole("button", { name: "仅可租" }).click();
+    await page.getByRole("button", { name: "只看可租" }).click();
     await supply.getByText("Client 升级后可租用").waitFor();
     assert.equal(await supply.getByRole("button", { name: "租用", exact: true }).count(), 0);
     await page.goto(baseUrl + "/client-market/?view=rentals&focus=lease-2");

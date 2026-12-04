@@ -72,7 +72,6 @@ test("buyer receipts stay on the market page and the market gates Owner audit be
   assert.doesNotMatch(shared, /getClientMarketHosts|localStorage|sessionStorage/);
   assert.match(shared, /document.visibilityState === "visible"/);
   assert.match(shared, /!expanded/);
-  assert.match(market, /auditRevision=\{terminationWork.revision\}/);
   // The audit is an owner-only tab: it reads only while mounted, remounts per
   // account and aborts its reads when the owner leaves the tab.
   const audit = source("components/dashboard/client-market/rental-audit-panel.tsx");
@@ -86,10 +85,9 @@ test("buyer receipts stay on the market page and the market gates Owner audit be
   assert.match(online, /canAudit \? \[\{ id: "audit" as const/);
   assert.match(online, /view === "audit" \? \([\s\S]*?<ClientRentalAuditPanel/);
   assert.match(online, /showSelling \? \[\{ id: "selling" as const/);
-  assert.match(online, /onReceipt: showReceipt/);
-  assert.doesNotMatch(online, /router\.push/);
-  assert.match(online, /<MyClientRentals revision=\{rentalRevision\} highlightId=\{newLease\}/);
-  assert.match(source("components/dashboard/client-market/client-checkout.tsx"), /onReceipt\(leaseId\)/);
+  assert.match(online, /router\.push\(clientMarketTenantHref\(id\)\)/);
+  assert.match(online, /revision=\{auditRevision\}/);
+  assert.match(source("components/dashboard/client-market/client-checkout.tsx"), /onReceipt\(leaseId,\s*state\)/);
   assert.match(shared, /<LeaseActions/);
 });
 test("personal records have complete bilingual copy", () => {

@@ -6,7 +6,7 @@
 
 ## 使用
 
-「租用审计」是 Share Market 顶部的一个标签，位于「我的挂售」右侧，仅 Router owner 可见（`session.canAuditClientMarket`，依据 `router_owner_email`，与 Client 审计同一能力）；链接 `?view=audit`，无权限时回到「选购拼车位」。切到该标签才读取数据，离开即卸载、取消读取并清除内存中的数据；审计标签期间暂停市场轮询。表格、筛选、页码跳转和详情弹窗与 Client 审计共用 `frontend/components/market/rental-audit-workspace.tsx`；主行显示 Share 与车位、租用者、状态／后续事项、实扣租金和下单时间。详情可打开关联的退租处理弹窗（Owner 可读）。
+「租用审计」是 Share Market 顶部的标签，仅 Router owner 可见。页面使用 `session.canAuditClientMarket`，服务端依据 `router_owner_email` 验证权限。链接使用 `?view=audit`，无权限时回到「选购拼车位」。进入审计才读取数据。离开后，审计区卸载、进行中的请求取消、已加载的数据清除。两个市场共用 [审计工作区](../frontend/components/market/rental-audit-workspace.tsx)。主行显示 Share 与车位、租用者、状态、后续事项、实扣租金和下单时间。展开行才加载详情，详情中可以打开关联退租记录。
 
 ## 身份快照
 

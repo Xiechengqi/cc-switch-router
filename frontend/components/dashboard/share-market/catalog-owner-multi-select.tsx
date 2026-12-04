@@ -85,13 +85,13 @@ export function CatalogOwnerMultiSelect({
 
   return (
     <div ref={rootRef} className={cn("relative", className)}>
-      <div className="flex min-h-9 w-full items-center rounded-lg border bg-white shadow-sm">
+      <div className="flex min-h-9 w-full items-center rounded-lg border border-input bg-white">
         <button
           type="button"
           aria-label={ariaLabel}
           aria-expanded={open}
           onClick={() => setOpen((current) => !current)}
-          className="flex min-w-0 flex-1 items-center gap-2 px-3 py-2 text-left text-xs"
+          className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-3 py-2 text-left text-xs focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         >
           <span className="min-w-0 flex-1 truncate font-medium text-foreground">{summary}</span>
           <ChevronDown className={cn("h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform", open && "rotate-180")} />
@@ -114,7 +114,7 @@ export function CatalogOwnerMultiSelect({
       </div>
       {open ? (
         <div className="absolute left-0 top-[calc(100%+4px)] z-[80] min-w-full overflow-hidden rounded-lg border border-border bg-white text-slate-900 shadow-md">
-          <label className="flex items-center gap-1.5 border-b border-slate-100 px-2.5 py-2">
+          <label className="flex items-center gap-1.5 border-b border-input px-2.5 py-2 focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring">
             <Search className="h-3.5 w-3.5 shrink-0 text-slate-400" />
             <input
               ref={searchRef}

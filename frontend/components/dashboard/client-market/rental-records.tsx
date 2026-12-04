@@ -23,6 +23,7 @@ import { formatWalletUnits } from "@/lib/market-wallet-money";
 import { formatUsdMoney } from "@/lib/market-money";
 import { DASHBOARD_CLIENT_MARKET_PATH } from "@/lib/dashboard-nav";
 import type { MessageKey } from "@/lib/i18n";
+import { getOnlineLease } from "@/lib/online-client-market";
 import { CLIENT_MARKET_POLL_MS, endReasonKey } from "./host-utils";
 import { ClientAfterTrialDialog, type ClientAfterTrialTarget } from "./client-after-trial-dialog";
 import { ClientEgressLine, useBilledTime } from "./online-shop";
@@ -106,14 +107,37 @@ function RentalSection({ view, focusKey, revision, onChanged, onTerminationOpen 
     // Preserve expanded details while re-reading a page after a completed action.
     void load(canonicalPage.current, { silent: true, replace: true, focus: followFocus.current });
   }, [load, revision]);
+  const openingId = view === "current" && focused?.startsWith("lease:")
+    && page?.items.some((item) => item.id === focused && item.status === "opening") ? focused.slice("lease:".length) : null;
   React.useEffect(() => {
     const poll = () => {
-      if ((!expanded || page?.items.some((item) => item.status === "opening")) && document.visibilityState === "visible") void load(canonicalPage.current, { silent: true, focus: followFocus.current });
+      if (!openingId && (!expanded || page?.items.some((item) => item.status === "opening")) && document.visibilityState === "visible") void load(canonicalPage.current, { silent: true, focus: followFocus.current });
     };
     const timer = window.setInterval(poll, CLIENT_MARKET_POLL_MS);
     document.addEventListener("visibilitychange", poll);
     return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", poll); };
-  }, [expanded, load, page]);
+  }, [expanded, load, openingId, page]);
+  React.useEffect(() => {
+    if (!openingId) return;
+    const controller = new AbortController();
+    let timer: number | undefined;
+    const readStatus = async () => {
+      if (!controller.signal.aborted && document.visibilityState === "visible") {
+        try {
+          const lease = await getOnlineLease(openingId, controller.signal);
+          if (!controller.signal.aborted && lease?.state !== "starting") onChanged();
+        } catch (cause) {
+          if (!controller.signal.aborted && cause instanceof ApiError && (cause.status === 401 || cause.status === 403)) {
+            revokeAccess();
+            return;
+          }
+        }
+      }
+      if (!controller.signal.aborted) timer = window.setTimeout(readStatus, 5_000);
+    };
+    timer = window.setTimeout(readStatus, 5_000);
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [onChanged, openingId, revokeAccess]);
   const changePage = (number: number) => {
     if (busy || !page || number < 1 || number > page.totalPages) return;
     followFocus.current = null;

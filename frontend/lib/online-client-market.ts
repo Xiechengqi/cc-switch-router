@@ -1,11 +1,13 @@
 import { ApiError, parseJson } from "@/lib/api";
 import type { MessageKey } from "@/lib/i18n";
-import { authFetch } from "@/lib/auth";
+import { authFetch, type AuthState } from "@/lib/auth";
 import type { MarketWalletQuoteFunding } from "@/lib/types";
 
 export type ListingAvailability =
   | "available" | "occupied" | "paused" | "upgrade_required" | "offline" | "upgrading"
   | "switching" | "unavailable" | "locking" | "unlocking" | "unlisted";
+
+export type ClientBuyerAction = "rent" | "self_rent" | "request_access" | "login" | "unavailable";
 
 export type OnlineListing = {
   installationId: string;
@@ -38,6 +40,8 @@ export type OnlineListing = {
   observedAt: number | null;
   registeredAt?: string;
   availability?: ListingAvailability;
+  buyerAction?: ClientBuyerAction;
+  buyerBlockReason?: "approval_pending" | "paid_offer_unavailable" | "free_allowance_exhausted";
   exclusiveManagement?: boolean;
   ownerRental?: boolean;
   onlineRate24h: number | null;
@@ -157,6 +161,8 @@ export type OnlineSellerItem = {
   expiresAt: number | null;
   title?: string | null;
   paused?: boolean;
+  hostSyncPending?: boolean;
+  syncRetryAvailable?: boolean;
   reclaimEffectiveAt?: number | null;
   reclaimMode?: "notice" | "immediate" | null;
   reclaimable?: boolean;
@@ -181,12 +187,17 @@ export type OnlineQuote = {
     autoRenew: boolean;
     trialSeconds: number;
     freeDays: number | null;
+    freeSecondsRemaining?: number | null;
+    hostLabel?: string | null;
     terminationPolicy: { version: number; rateBps: number };
   };
   expiresAt: number;
+  expiresInSeconds?: number;
 };
 
 const workspaceErrorMessages = new Map<string, MessageKey>([
+  ["CLIENT_RENT_QUOTE_EXPIRED", "lease.quoteStale"],
+  ["CLIENT_FREE_ALLOWANCE_EXHAUSTED", "lease.freeAllowanceExhausted"],
   ["CLIENT_TRIAL_ONLY_LIMIT", "clientMarket.checkout.trialOnlyLimit"],
   ["CLIENT_TRIAL_ONLY_UNAVAILABLE", "clientMarket.checkout.trialOnlyUnavailable"],
   ["CLIENT_TRIAL_ENDED", "clientMarket.checkout.trialEnded"],
@@ -213,7 +224,7 @@ export function onlineMarketError(error: unknown, t: (key: MessageKey) => string
   return error instanceof Error ? error.message : String(error);
 }
 
-export async function onlineRequest<T>(path: string, method = "GET", body?: unknown, signal?: AbortSignal) {
+export async function onlineRequest<T>(path: string, method = "GET", body?: unknown, signal?: AbortSignal, auth?: AuthState) {
   const response = await authFetch(`/v1/client-market/online/${path}`, {
     method,
     cache: "no-store",
@@ -224,12 +235,26 @@ export async function onlineRequest<T>(path: string, method = "GET", body?: unkn
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(body),
         }),
-  });
+  }, auth);
   return parseJson<T>(response);
 }
 
 export function getOnlineListings(signal?: AbortSignal) {
   return onlineRequest<{ listings: OnlineListing[] }>("listings?includeAvailableHours24=false", "GET", undefined, signal);
+}
+
+export async function getOnlineListing(id: string, signal?: AbortSignal, auth?: AuthState) {
+  const { listings } = await onlineRequest<{ listings: OnlineListing[] }>(
+    `listings?includeAvailableHours24=false&installationId=${encodeURIComponent(id)}`, "GET", undefined, signal, auth,
+  );
+  return listings.find((listing) => listing.installationId === id) ?? null;
+}
+
+export async function getOwnedOnlineListings(signal?: AbortSignal) {
+  const { listings } = await onlineRequest<{ listings: OnlineListing[] }>(
+    "listings?includeAvailableHours24=false&ownedOnly=true", "GET", undefined, signal,
+  );
+  return { listings: listings.filter((listing) => listing.owned) };
 }
 
 export type ListingTermsPayload = {
@@ -273,6 +298,13 @@ export function cancelOnlineReclaim(leaseId: string) {
 
 export function getCurrentOnlineLeases(signal?: AbortSignal) {
   return onlineRequest<{ leases: OnlineLease[] }>("leases?current=true", "GET", undefined, signal);
+}
+
+export async function getOnlineLease(leaseId: string, signal?: AbortSignal, auth?: AuthState) {
+  const { leases } = await onlineRequest<{ leases: OnlineLease[] }>(
+    `leases?current=true&leaseId=${encodeURIComponent(leaseId)}`, "GET", undefined, signal, auth,
+  );
+  return leases.find((lease) => lease.leaseId === leaseId) ?? null;
 }
 
 /** The public card name: the seller's title, else the neutral label. */

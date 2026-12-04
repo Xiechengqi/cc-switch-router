@@ -2,46 +2,36 @@ import type {
   ShareMarketListing,
   ShareProviderCategory,
   ShareMarketSeat,
-  ShareMarketSubscription,
 } from "@/lib/types";
 import {
-  listingIdleCount,
   listingBestValueRatio,
   listingLowestDailyRate,
 } from "@/components/dashboard/share-market/market-utils";
 import { PROVIDER_CATEGORY_ORDER, providerCategory } from "@/lib/provider-presentation";
-import {
-  groupActiveRentalsByShare,
-  sortShareMarketSubscriptions,
-} from "@/components/dashboard/share-market/subscription-utils";
 
 type SelectableSeat = Pick<ShareMarketSeat, "id" | "status" | "readOnly">;
-
-export function catalogNeedsRuntimeSync(
-  listings: Array<Pick<ShareMarketListing, "serviceBlockReason">>,
-) {
-  return listings.some((listing) => listing.serviceBlockReason === "runtime_stale");
-}
 
 function isIdle(seat: SelectableSeat) {
   return seat.status === "available" && !seat.readOnly;
 }
 
-export function initialCatalogSeat<T extends SelectableSeat>(seats: T[], explicit?: T) {
-  if (explicit) return explicit;
-  const idle = seats.filter(isIdle);
-  return idle.length === 1 ? idle[0] : undefined;
+export function shareSeatBuyerAction(listing: ShareMarketListing, seat: ShareMarketSeat, authenticated: boolean) {
+  if (listing.isOwner || listing.viewerSubscriptionId || !isIdle(seat)) return "unavailable";
+  if (!authenticated) {
+    const available = seat.publiclyAvailable ?? (
+      listing.status === "active" && listing.shareStatus === "active" && listing.shareOnline && listing.serviceState !== "unavailable"
+    );
+    return available ? "login" : "unavailable";
+  }
+  if (seat.canRent) return "rent";
+  if (seat.rentPrerequisitesMet && !seat.eligibility.allowed) return "approval";
+  return "unavailable";
 }
 
-export function preserveCatalogSeat<T extends Pick<ShareMarketSeat, "id">>(
-  seats: T[],
-  selectedId: string,
-) {
-  return seats.find((seat) => seat.id === selectedId);
-}
+export type ShareSeatBuyerAction = ReturnType<typeof shareSeatBuyerAction>;
 
-export function catalogSeatPreview<T extends SelectableSeat>(seats: T[]) {
-  return seats.filter(isIdle).slice(0, 2);
+export function isImmediatelyRentable(action: ShareSeatBuyerAction) {
+  return action === "rent" || action === "login";
 }
 
 export const MARKET_SHARE_CARD_SEAT_PREVIEW_LIMIT = 2;
@@ -115,19 +105,15 @@ export function listingMatchesOwner(
 }
 
 export function catalogOwnerOptions(
-  listings: Array<Pick<ShareMarketListing, "shareId" | "ownerEmail">>,
-  rentedShareIds: Iterable<string> = [],
+  listings: Array<Pick<ShareMarketListing, "ownerEmail" | "viewerSubscriptionId">>,
 ) {
-  const rented = new Set(
-    [...rentedShareIds].map((shareId) => shareId.trim()).filter(Boolean),
-  );
   const byEmail = new Map<string, { value: string; label: string; rented: boolean }>();
   for (const listing of listings) {
     const label = listing.ownerEmail.trim();
     if (!label) continue;
     const value = label.toLocaleLowerCase();
     const current = byEmail.get(value);
-    const rentedHere = rented.has(listing.shareId);
+    const rentedHere = !!listing.viewerSubscriptionId;
     if (!current) {
       byEmail.set(value, { value, label, rented: rentedHere });
       continue;
@@ -140,16 +126,10 @@ export function catalogOwnerOptions(
   );
 }
 
-/**
- * One tab per provider type that has a listing. The count is how many Shares
- * the tab would show: every listing, or with `idleOnly` only those with a free seat.
- */
-export function listingFamilyTabs(listings: ShareMarketListing[], idleOnly = false) {
+export function listingFamilyTabs(listings: ShareMarketListing[], matchingListings = listings) {
   return PROVIDER_CATEGORY_ORDER.map((value) => ({
     value,
-    count: listings.filter((listing) =>
-      listingMatchesFamily(listing, value) && (!idleOnly || listingIdleCount(listing) > 0)
-    ).length,
+    count: matchingListings.filter((listing) => listingMatchesFamily(listing, value)).length,
   })).filter((item) => listings.some((listing) => listingMatchesFamily(listing, item.value)));
 }
 
@@ -167,147 +147,48 @@ export function filterMarketListings(
 }
 
 export const MARKET_CATALOG_PAGE_SIZE = 12;
-export const MARKET_RENTAL_HISTORY_PAGE_SIZE = 5;
-
-export function rentedShareIdsFromSubscriptions(subscriptions: ShareMarketSubscription[]) {
-  return new Set(groupActiveRentalsByShare(subscriptions).map((group) => group.shareId));
-}
-
-export function mergeCatalogWithRentedListings(
-  catalogListings: ShareMarketListing[],
-  rentedListings: ShareMarketListing[],
-) {
-  const byShareId = new Map<string, ShareMarketListing>();
-  for (const listing of catalogListings) byShareId.set(listing.shareId, listing);
-  for (const listing of rentedListings) byShareId.set(listing.shareId, listing);
-  return [...byShareId.values()];
-}
 
 export function listingCreatedAtMs(listing: Pick<ShareMarketListing, "createdAt">) {
   const timestamp = Date.parse(listing.createdAt);
   return Number.isFinite(timestamp) ? timestamp : 0;
 }
 
-export function sortMergedCatalogListings(
-  listings: ShareMarketListing[],
-  subscriptions: ShareMarketSubscription[],
-  providerRanking = false,
-) {
-  const groups = new Map(
-    groupActiveRentalsByShare(subscriptions).map((group) => [group.shareId, group]),
-  );
-  return [...listings].sort((left, right) => {
-    const leftGroup = groups.get(left.shareId);
-    const rightGroup = groups.get(right.shareId);
-    if (!!leftGroup !== !!rightGroup) return leftGroup ? -1 : 1;
-    if (leftGroup && rightGroup) {
-      return Number(rightGroup.attention) - Number(leftGroup.attention)
-        || sortShareMarketSubscriptions(leftGroup.subscription, rightGroup.subscription);
-    }
-    if (providerRanking) {
-      const leftRanked = left.rankState === "ranked";
-      const rightRanked = right.rankState === "ranked";
-      if (leftRanked !== rightRanked) return leftRanked ? -1 : 1;
-      if (leftRanked && rightRanked) {
-        const rankOrder = (left.rankPosition ?? Number.MAX_SAFE_INTEGER)
-          - (right.rankPosition ?? Number.MAX_SAFE_INTEGER);
-        if (rankOrder) return rankOrder;
-      }
-    }
-    return listingCreatedAtMs(right) - listingCreatedAtMs(left)
-      || right.id.localeCompare(left.id);
-  });
-}
-
 export const MARKET_CATALOG_SORTS = ["recommended", "idle", "price", "discount", "uptime"] as const;
 
 export type MarketCatalogSort = (typeof MARKET_CATALOG_SORTS)[number];
 
-/** Lower is better, so every sort key can be compared with a plain subtraction. */
-function listingSortValue(listing: ShareMarketListing, sort: MarketCatalogSort) {
+function listingSortValue(listing: ShareMarketListing, seats: ShareMarketSeat[], sort: MarketCatalogSort, rankEnabled: boolean) {
   switch (sort) {
+    case "recommended":
+      return rankEnabled && listing.rankState === "ranked" ? listing.rankPosition ?? Number.POSITIVE_INFINITY : Number.POSITIVE_INFINITY;
     case "idle":
-      return -listingIdleCount(listing);
+      return -seats.length;
     case "price":
-      return listingLowestDailyRate(listing);
+      return listingLowestDailyRate({ seats });
     case "discount":
-      // Shares without a USD-equivalent seat have no comparable discount.
-      return listingBestValueRatio(listing);
+      return listingBestValueRatio({ seats });
     case "uptime":
-      // Unknown uptime sorts below 0%: an unmeasured Share is not a good Share.
-      return -(listing.reliability.onlineRate24h ?? -1);
-    default:
-      return 0;
+      return listing.reliability.sufficientCoverage && listing.reliability.onlineRate24h != null
+        ? -listing.reliability.onlineRate24h
+        : Number.POSITIVE_INFINITY;
   }
 }
 
-/**
- * Explicit buyer sorting. Shares the rider already rents stay pinned on top under every
- * sort (in their recommended order, so anything needing attention stays first) — losing
- * your own seat behind a price sort would break the "my rentals live here too" model.
- * The recommended order is also the tiebreaker, which keeps the sort stable.
- */
 export function sortCatalogListings(
   listings: ShareMarketListing[],
-  subscriptions: ShareMarketSubscription[],
-  sort: MarketCatalogSort = "recommended",
-  recommendationMode: "off" | "shadow" | "on" | string = "off",
+  rentableSeats: (listing: ShareMarketListing) => ShareMarketSeat[],
+  sort: MarketCatalogSort,
+  recommendationMode?: string,
 ) {
-  const legacyRecommended = sortMergedCatalogListings(listings, subscriptions);
-  if (sort === "recommended") {
-    return recommendationMode === "on"
-      ? sortMergedCatalogListings(listings, subscriptions, true)
-      : legacyRecommended;
-  }
-  const rentedShareIds = rentedShareIdsFromSubscriptions(subscriptions);
-  const rank = new Map(legacyRecommended.map((listing, index) => [listing.shareId, index]));
-  const rankOf = (listing: ShareMarketListing) => rank.get(listing.shareId) ?? 0;
-  return [...legacyRecommended].sort((left, right) => {
-    const leftRented = rentedShareIds.has(left.shareId);
-    const rightRented = rentedShareIds.has(right.shareId);
-    if (leftRented !== rightRented) return leftRented ? -1 : 1;
-    if (leftRented && rightRented) return rankOf(left) - rankOf(right);
-    return listingSortValue(left, sort) - listingSortValue(right, sort)
-      || rankOf(left) - rankOf(right);
-  });
-}
-
-export function filterMergedCatalogListings(
-  listings: ShareMarketListing[],
-  {
-    mine,
-    idleOnly = false,
-    family,
-    query,
-    owner = [],
-    marketProviderId,
-    rentedShareIds,
-  }: {
-    mine: boolean;
-    idleOnly?: boolean;
-    family: ShareProviderCategory | "all";
-    query: string;
-    owner?: string | string[];
-    marketProviderId?: string;
-    rentedShareIds: Set<string>;
-  },
-) {
-  return listings.filter((listing) => {
-    if (mine && !rentedShareIds.has(listing.shareId)) return false;
-    if (idleOnly && !listingIdleCount(listing)) return false;
-    if (marketProviderId && listing.marketProviderId !== marketProviderId) return false;
-    return listingMatchesFamily(listing, family)
-      && listingMatchesQuery(listing, query)
-      && listingMatchesOwner(listing, owner);
-  });
+  return listings.map((listing) => ({ listing, value: listingSortValue(listing, rentableSeats(listing), sort, recommendationMode === "on") }))
+    .sort((left, right) => left.value - right.value
+      || listingCreatedAtMs(right.listing) - listingCreatedAtMs(left.listing)
+      || right.listing.id.localeCompare(left.listing.id))
+    .map(({ listing }) => listing);
 }
 
 export function pageCountForSize(total: number, pageSize: number) {
   return Math.max(1, Math.ceil(Math.max(0, total) / pageSize) || 1);
-}
-
-export function rentalHistoryPageStart(page: number, pageSize = MARKET_RENTAL_HISTORY_PAGE_SIZE) {
-  return (Math.max(1, page) - 1) * pageSize;
 }
 
 export function paginateListings<T>(

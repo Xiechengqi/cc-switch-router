@@ -39,7 +39,7 @@ fn summary_tx(conn: &Connection, user_id: &str, email: &str) -> Result<Value, Ap
             "SELECT
                (SELECT COUNT(*) FROM installations
                  WHERE lower(trim(owner_email))=lower(trim(?2)) AND lifecycle='active'),
-               (SELECT COUNT(*) FROM online_client_listings WHERE seller_id=?1 AND state!='unlisted'),
+               (SELECT COUNT(*) FROM online_client_listings WHERE seller_id=?1 AND (state!='unlisted' OR unlist_pending=1)),
                (SELECT COUNT(*) FROM online_client_leases
                  WHERE seller_id=?1 AND buyer_id!=seller_id AND released_at IS NULL),
                (SELECT COUNT(*) FROM online_client_leases

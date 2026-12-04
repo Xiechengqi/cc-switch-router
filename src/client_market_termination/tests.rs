@@ -1001,6 +1001,69 @@ fn provider_reclaim_and_system_expiry_do_not_charge_a_buyer_penalty() {
     }
 }
 #[test]
+fn preview_counts_only_listings_and_open_seat_rentals_bound_to_this_lease() {
+    let (conn, _) = fixture(10000, true, 0);
+    crate::test_support::online_listing(&conn, "other-host", "provider", "provider@example.test");
+    crate::test_support::online_lease(
+        &conn,
+        "other-lease",
+        "other-host",
+        "provider",
+        "buyer",
+        START,
+    );
+    conn.execute(
+        "UPDATE online_client_leases SET grant_until=unixepoch()+86400",
+        [],
+    )
+    .unwrap();
+
+    for (share, lease, host, listing_status, seat_rental_status) in [
+        ("listed", INSTALL, HOST, "active", "active"),
+        ("closing", INSTALL, HOST, "closed", "revoke_pending"),
+        ("released", INSTALL, HOST, "closed", "released"),
+        ("failed", INSTALL, HOST, "closed", "grant_failed"),
+        ("other", "other-lease", "other-host", "active", "active"),
+    ] {
+        conn.execute(
+            "INSERT INTO online_client_share_bindings (share_id,lease_id) VALUES (?1,?2)",
+            params![share, lease],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO share_market_listings
+             (id,share_id,installation_id,owner_user_id,owner_email,status,created_at,updated_at)
+             VALUES (?1,?1,?2,'buyer','buyer@example.test',?3,?4,?4)",
+            params![share, host, listing_status, START],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO share_market_seats
+             (id,listing_id,position,status,token_period_json,created_at,updated_at)
+             VALUES (?1,?1,1,'occupied','\"lifetime\"',?2,?2)",
+            params![share, START],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO share_market_subscriptions
+             (id,seat_id,listing_id,share_id,installation_id,entitlement_id,owner_user_id,owner_email,
+              renter_user_id,renter_email,status,token_period_json,offer_revision,created_at,updated_at)
+             VALUES (?1,?1,?1,?1,?2,?1,'buyer','buyer@example.test',
+                     'provider','provider@example.test',?3,'\"lifetime\"',1,?4,?4)",
+            params![share, host, seat_rental_status, START],
+        )
+        .unwrap();
+    }
+    let preview = preview_tx(&conn, INSTALL, "buyer", START).unwrap();
+    assert_eq!(preview.share_impact.listed_shares, 1);
+    assert_eq!(preview.share_impact.open_seat_rentals, 2);
+    assert!(matches!(
+        preview_tx(&conn, INSTALL, "provider", START),
+        Err(AppError::Forbidden(_))
+    ));
+}
+
+#[test]
 fn preview_ownership_expiry_period_and_direct_buyer_bypass_are_rejected() {
     let (conn, _) = fixture(10000, true, 0);
     assert!(preview_tx(&conn, INSTALL, "stranger", START).is_err());

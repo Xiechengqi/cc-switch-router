@@ -1,338 +1,292 @@
 "use client";
-/*
- * The Client market page body. It reads the listings (and, for sellers, the
- * seller inventory) and composes the pieces:
- *   - ShopCatalog + useClientCheckout: browse and rent. Its "Mine" tab swaps
- *     the shop for the buyer's rentals (MyClientRentals) and their history;
- *   - SellerWorkspace: listed, rented out and past rentals;
- *   - ClientRentalAuditPanel: the Router owner's audit of every rental.
- * After an order the buyer lands on "Mine", with the new rental highlighted.
- *
- * Tabs follow the Share market: "My listings" appears only for users who sell
- * (the server's seller summary says so), "Rental audit" only for the Router
- * owner. A link to a tab the viewer may not see falls back to the catalog.
- */
+
 import * as React from "react";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Button, toast } from "@heroui/react";
-import { Loader2, RefreshCw } from "lucide-react";
-import { useSearchParams } from "next/navigation";
+import { RefreshCw } from "lucide-react";
 import { useAuth } from "@/components/auth/auth-provider";
 import { SegmentedControl } from "@/components/common/segmented-control";
 import { useLocaleText } from "@/components/i18n/locale-provider";
-import { getClientRentals } from "@/lib/client-rentals";
-import { getClientSellerSummary, type ClientSellerSummary } from "@/lib/client-seller-summary";
-import type { ClientTerminationHostSummary } from "@/lib/client-termination";
+import { ClientTerminationDialog } from "@/components/market/client-termination-dialog";
+import { useClientTerminationWorkspace } from "@/components/market/use-client-termination-workspace";
+import { ApiError } from "@/lib/api";
+import { getClientSellerSummary, getCurrentClientSellerItems, type ClientSellerSummary } from "@/lib/client-seller-summary";
+import { clientMarketTenantHref } from "@/lib/dashboard-nav";
 import {
   getOnlineListings,
-  onlineRequest,
+  getOwnedOnlineListings,
+  onlineMarketError,
   type OnlineListing,
   type OnlineSellerItem,
 } from "@/lib/online-client-market";
-import { currentPageHref, replaceCurrentSearch } from "@/lib/url-search";
+import { replaceCurrentSearch } from "@/lib/url-search";
 import { useMarketTabPreference } from "@/lib/use-market-tab-preference";
-import { usePersistentState } from "@/lib/use-persistent-state";
 import { useClientCheckout } from "./client-checkout";
-import { clientMarketWorkspaceFromQuery, SHOP_MINE_KEY, type ClientMarketWorkspace } from "./host-utils";
-import { MyClientRentals } from "./my-rentals";
-import { ClientRentalRecords } from "./rental-records";
+import { clientMarketWorkspaceFromQuery, type ClientMarketWorkspace } from "./host-utils";
 import { ClientRentalAuditPanel } from "./rental-audit-panel";
 import { SellerWorkspace } from "./seller-workspace";
 import { ShopCatalog } from "./shop-catalog";
 
 const LISTING_POLL_MS = 15_000;
 
-/**
- * How many Clients the buyer rents now and has rented before. It decides
- * whether "Mine" can be picked; null for guests and until the first answer.
- */
-function useClientRentalCounts(authenticated: boolean, revision: number) {
-  const [counts, setCounts] = React.useState<{ current: number; history: number } | null>(null);
-  React.useEffect(() => {
-    if (!authenticated) {
-      setCounts(null);
-      return;
-    }
-    const control = new AbortController();
-    void Promise.all([
-      getClientRentals("current", 1, null, control.signal),
-      getClientRentals("history", 1, null, control.signal),
-    ])
-      .then(([current, history]) => {
-        if (!control.signal.aborted) setCounts({ current: current.total, history: history.total });
-      })
-      // A failed count keeps the last answer; it only gates the tab.
-      .catch(() => undefined);
-    return () => control.abort();
-  }, [authenticated, revision]);
-  return counts;
-}
+type SellerInventory = { listings: OnlineListing[]; items: OnlineSellerItem[] };
 
-// Keep the workspace and seller views shareable.
-function updateMarketSearch(update: (params: URLSearchParams) => void) {
-  window.history.replaceState(null, "", currentPageHref(window.location.href, update));
-}
-
-type MarketProps = {
-  focusId: string | null;
-  providerId?: string;
-  terminations: ReadonlyMap<string, ClientTerminationHostSummary>;
-  onTerminationOpen: (id: string) => void;
-  /** Bumps when a termination changes, so an open audit detail rereads. */
-  auditRevision?: number;
-  providerNotice?: React.ReactNode;
-};
-
-export function OnlineClientMarket(props: MarketProps) {
+export function OnlineClientMarket() {
   const { session, loading } = useAuth();
   const { remembered, remember, hydrated } = useMarketTabPreference("client");
   if (loading || !hydrated) return null;
+  const actor = session?.authenticated ? session.user?.id : undefined;
   return (
     <OnlineMarketView
-      key={session?.user?.id || "guest"}
-      authenticated={!!session?.authenticated}
-      canAudit={!!session?.authenticated && session.canAuditClientMarket === true}
+      key={actor || "guest"}
+      actor={actor}
+      canAudit={!!actor && session?.canAuditClientMarket === true}
       rememberedWorkspace={remembered}
       rememberWorkspace={remember}
-      {...props}
     />
   );
 }
 
 function OnlineMarketView({
-  authenticated,
+  actor,
   canAudit,
-  providerId,
-  focusId,
-  terminations,
-  onTerminationOpen,
-  auditRevision = 0,
-  providerNotice,
   rememberedWorkspace,
   rememberWorkspace,
-}: MarketProps & {
-  authenticated: boolean;
+}: {
+  actor?: string;
   canAudit: boolean;
   rememberedWorkspace: ClientMarketWorkspace | null;
   rememberWorkspace: (next: ClientMarketWorkspace) => void;
 }) {
-  const searchParams = useSearchParams();
-  const query = searchParams.toString();
   const { t } = useLocaleText();
-  const [list, setList] = React.useState<OnlineListing[]>([]);
-  const [sellerItems, setSellerItems] = React.useState<OnlineSellerItem[]>([]);
+  const router = useRouter();
+  const incomingQuery = useSearchParams().toString();
+  const [localQuery, setLocalQuery] = React.useState<{ source: string; value: string } | null>(null);
+  const query = localQuery?.source === incomingQuery ? localQuery.value : incomingQuery;
+  const params = new URLSearchParams(query);
+  const authenticated = Boolean(actor);
+  const [catalog, setCatalog] = React.useState<OnlineListing[] | null>(null);
+  const [inventory, setInventory] = React.useState<SellerInventory | null>(null);
   const [sellerSummary, setSellerSummary] = React.useState<ClientSellerSummary | null>(null);
-  const [selection, setSelection] = React.useState<{
-    query: string;
-    workspace: ClientMarketWorkspace;
-  } | null>(null);
-  const requestedWorkspace = authenticated && !query && rememberedWorkspace
-    ? rememberedWorkspace
-    : clientMarketWorkspaceFromQuery(searchParams.get("view"), searchParams.get("tab"));
-  const workspace = selection?.query === query ? selection.workspace : requestedWorkspace;
-  React.useEffect(() => {
-    setSelection((current) => current?.query === query ? current : null);
-  }, [query]);
-  const addRequested = searchParams.get("add") === "1";
-  const [addListingOpen, setAddListingOpen] = React.useState(addRequested);
-  React.useEffect(() => setAddListingOpen(addRequested), [addRequested]);
-  const [version, setVersion] = React.useState(0);
-  const [loaded, setLoaded] = React.useState(false);
-  // The seller inventory has its own first load, so Selling never flashes empty.
-  const [sellerLoaded, setSellerLoaded] = React.useState(false);
-  const [error, setError] = React.useState("");
-  const [rentalRevision, setRentalRevision] = React.useState(0);
-  const [newLease, setNewLease] = React.useState<string | null>(null);
-  const reload = React.useCallback(() => setVersion((value) => value + 1), []);
-  // Remembered across reloads, like the shop's region and "rentable only".
-  const [mineSelected, setMineSelected] = usePersistentState(SHOP_MINE_KEY, false);
-  const rentalCounts = useClientRentalCounts(authenticated, rentalRevision + version);
-  const mineEnabled = authenticated && !!rentalCounts && rentalCounts.current + rentalCounts.history > 0;
-  // Until the counts arrive, a chosen "Mine" stays; a known-empty one falls back.
-  const mine = mineSelected && authenticated && (rentalCounts === null || mineEnabled);
+  const [summaryFailed, setSummaryFailed] = React.useState(false);
+  const [reloadVersion, setReloadVersion] = React.useState(0);
+  const [loadError, setLoadError] = React.useState<{ view: ClientMarketWorkspace; message: string } | null>(null);
+  const [loadingView, setLoadingView] = React.useState<ClientMarketWorkspace | null>(null);
+  const [auditRevision, setAuditRevision] = React.useState(0);
+  const reload = React.useCallback(() => setReloadVersion((version) => version + 1), []);
 
-  // Until the summary arrives, a seller's link to "My listings" keeps the tab,
-  // so the page neither flickers nor drops the seller back to the catalog.
-  const sellingKnown = !authenticated || sellerSummary !== null;
-  const canSell = authenticated && sellerSummary?.canSell === true;
-  const showSelling = canSell || (!sellingKnown && workspace === "selling");
-  const view: ClientMarketWorkspace =
-    (workspace === "selling" && !showSelling) || (workspace === "audit" && !canAudit) ? "catalog" : workspace;
+  const explicitDestination = ["view", "tab", "provider", "focus", "add", "installation", "country", "continent", "q", "terminationId"].some((name) => params.has(name));
+  const requested = explicitDestination
+    ? clientMarketWorkspaceFromQuery(params.get("view"), params.get("tab"))
+    : rememberedWorkspace ?? "catalog";
+  const showSelling = authenticated && (sellerSummary?.canSell === true || sellerSummary === null && requested === "selling");
+  const view = (requested === "selling" && showSelling) || (requested === "audit" && canAudit) ? requested : "catalog";
+  const providerId = params.get("provider");
+  const focusId = params.get("focus");
+  const addOpen = params.get("add") === "1";
+  const terminationId = authenticated ? params.get("terminationId") : null;
+  const updateSearch = React.useCallback((update: (params: URLSearchParams) => void) => {
+    replaceCurrentSearch((next) => {
+      next.set("view", view);
+      update(next);
+      setLocalQuery({ source: incomingQuery, value: next.toString() });
+    });
+  }, [incomingQuery, view]);
 
   React.useEffect(() => {
-    const control = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
-    const selling = authenticated && view === "selling";
-    // The audit tab has its own reads; the shop and inventory pause meanwhile.
-    const shopping = view !== "audit";
-    if (!selling) setSellerLoaded(false);
-    const read = async () => {
-      // Each source fails on its own: an inventory error never freezes the shop.
-      const [shop, seller, summary] = await Promise.allSettled([
-        shopping ? getOnlineListings(control.signal) : Promise.resolve(null),
-        selling
-          ? onlineRequest<{ items: OnlineSellerItem[] }>("seller-inventory", "GET", undefined, control.signal)
-          : Promise.resolve({ items: [] as OnlineSellerItem[] }),
-        authenticated ? getClientSellerSummary(control.signal) : Promise.resolve(null),
-      ]);
-      if (control.signal.aborted) return;
-      if (shop.status === "fulfilled" && shop.value) {
-        setList(shop.value.listings.filter((listing) => !providerId || listing.providerId === providerId));
+    if (!authenticated) return;
+    const controller = new AbortController();
+    void getClientSellerSummary(controller.signal)
+      .then((summary) => {
+        if (controller.signal.aborted) return;
+        setSellerSummary(summary);
+        setSummaryFailed(false);
+      })
+      .catch((cause) => {
+        if (controller.signal.aborted) return;
+        if (cause instanceof ApiError && (cause.status === 401 || cause.status === 403)) setSellerSummary(null);
+        setSummaryFailed(true);
+      });
+    return () => controller.abort();
+  }, [authenticated, reloadVersion]);
+
+  React.useEffect(() => {
+    if (view === "audit") return;
+    const controller = new AbortController();
+    let busy = false;
+    let timer: number | undefined;
+
+    async function read() {
+      if (controller.signal.aborted || busy || document.visibilityState !== "visible") return;
+      window.clearTimeout(timer);
+      busy = true;
+      setLoadingView(view);
+      try {
+        if (view === "catalog") {
+          const { listings } = await getOnlineListings(controller.signal);
+          if (!controller.signal.aborted) setCatalog(listings);
+        } else {
+          const [owned, items] = await Promise.all([
+            getOwnedOnlineListings(controller.signal),
+            getCurrentClientSellerItems({ signal: controller.signal }),
+          ]);
+          if (!controller.signal.aborted) setInventory({ listings: owned.listings, items });
+        }
+        if (!controller.signal.aborted) setLoadError(null);
+      } catch (cause) {
+        if (controller.signal.aborted) return;
+        if (cause instanceof ApiError && (cause.status === 401 || cause.status === 403)) {
+          if (view === "selling") setInventory(null);
+          else setCatalog(null);
+        }
+        setLoadError({ view, message: onlineMarketError(cause, t) });
+      } finally {
+        busy = false;
+        if (!controller.signal.aborted) {
+          setLoadingView(null);
+          if (document.visibilityState === "visible") timer = window.setTimeout(read, LISTING_POLL_MS);
+        }
       }
-      if (seller.status === "fulfilled") {
-        setSellerItems(seller.value.items);
-        if (selling) setSellerLoaded(true);
-      }
-      // A failed summary keeps the last answer; it only decides tab visibility.
-      if (summary.status === "fulfilled" && summary.value) setSellerSummary(summary.value);
-      const failed = [shop, seller].find((result) => result.status === "rejected");
-      setError(failed?.status === "rejected" ? (failed.reason instanceof Error ? failed.reason.message : String(failed.reason)) : "");
-      if (shopping) setLoaded(true);
-      if (shopping) timer = setTimeout(() => void read(), LISTING_POLL_MS);
-    };
+    }
+
     void read();
+    document.addEventListener("visibilitychange", read);
     return () => {
-      control.abort();
-      clearTimeout(timer);
+      controller.abort();
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", read);
     };
-  }, [authenticated, version, providerId, view]);
+  }, [reloadVersion, t, view]);
 
-  const focused = React.useRef<string | null>(null);
+  const terminationWork = useClientTerminationWorkspace(view === "audit" ? undefined : actor);
+  const terminations = React.useMemo(
+    () => new Map(terminationWork.workspace?.hosts.map((host) => [host.hostId, host])),
+    [terminationWork.workspace],
+  );
+  const openTermination = React.useCallback((id: string) => updateSearch((next) => next.set("terminationId", id)), [updateSearch]);
+  const closeTermination = () => updateSearch((next) => next.delete("terminationId"));
+
+  const sellerFocus = React.useRef<string | null>(null);
   React.useEffect(() => {
-    if (!focusId) {
-      focused.current = null;
+    if (view !== "selling" || !focusId) {
+      sellerFocus.current = null;
       return;
     }
-    if (focusId === focused.current) return;
+    if (focusId === sellerFocus.current) return;
     const card = document.getElementById(`market-client-${focusId}`);
     if (card) {
-      focused.current = focusId;
+      sellerFocus.current = focusId;
       card.focus();
     }
-  }, [focusId, list, sellerItems, workspace]);
+  }, [focusId, inventory, view]);
 
-  function showReceipt(id: string) {
-    setNewLease(id);
-    // Rentals live only under "Mine": show the new one there.
-    setMineSelected(true);
-    setRentalRevision((value) => value + 1);
-    reload();
-    toast.success(t("clientMarket.mine.ordered"));
-  }
-  const checkout = useClientCheckout({ listings: list, authenticated, onReceipt: showReceipt });
-
-  const selectWorkspace = React.useCallback((next: ClientMarketWorkspace) => {
-    setSelection({ query, workspace: next });
-    replaceCurrentSearch((params) => {
-      params.delete("tab");
-      if (next === "catalog") params.delete("view");
-      else params.set("view", next);
+  function selectWorkspace(next: ClientMarketWorkspace) {
+    rememberWorkspace(next);
+    updateSearch((search) => {
+      search.set("view", next);
+      for (const key of ["tab", "provider", "focus", "add", "installation"]) search.delete(key);
     });
-  }, [query]);
-  // A tab the viewer may not see falls back to the catalog, in state and URL.
-  // A deep link to add a listing is dropped with it.
-  React.useEffect(() => {
-    if (view === workspace) return;
-    selectWorkspace("catalog");
-    if (workspace === "selling") {
-      setAddListingOpen(false);
-      updateMarketSearch((params) => {
-        params.delete("add");
-        params.delete("installation");
-      });
-    }
-  }, [selectWorkspace, view, workspace]);
+  }
 
-  const workspaceItems: Array<{ id: ClientMarketWorkspace; label: string }> = [
-    { id: "catalog", label: t("market.tab.catalog") },
+  const checkout = useClientCheckout({
+    listings: catalog ?? [],
+    authenticated,
+    onReceipt: (id, state) => {
+      toast.success(t(state === "starting" ? "clientMarket.mine.orderOpening" : "clientMarket.mine.ordered"));
+      router.push(clientMarketTenantHref(id));
+    },
+  });
+  const shopListings = React.useMemo(
+    () => (catalog ?? []).filter((listing) => !providerId || listing.providerId === providerId),
+    [catalog, providerId],
+  );
+  const workspaceItems = [
+    { id: "catalog" as const, label: t("market.tab.catalog") },
     ...(showSelling ? [{ id: "selling" as const, label: t("market.tab.selling") }] : []),
     ...(canAudit ? [{ id: "audit" as const, label: t("market.tab.audit") }] : []),
   ];
+  const viewError = loadError?.view === view ? loadError.message : "";
 
   return (
     <section className="grid min-w-0 gap-5" aria-label={t("online.supply")}>
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
         {authenticated ? (
-          <SegmentedControl
-            value={view}
-            onChange={(next) => {
-              rememberWorkspace(next);
-              selectWorkspace(next);
-            }}
-            ariaLabel={t("clientMarket.shop.workspaceLabel")}
-            size="sm"
-            items={workspaceItems}
-          />
+          <SegmentedControl value={view} onChange={selectWorkspace} ariaLabel={t("clientMarket.shop.workspaceLabel")} size="sm" items={workspaceItems} />
         ) : (
           <h2 className="text-sm font-semibold text-foreground">{t("clientMarket.shop.catalog")}</h2>
         )}
-        {view !== "audit" ? (
-          <Button isIconOnly variant="ghost" aria-label={t("common.reload")} isDisabled={!loaded} onPress={reload}>
-            {!loaded ? <Loader2 className="size-4 animate-spin motion-reduce:animate-none" /> : <RefreshCw className="size-4" />}
-          </Button>
-        ) : null}
+        <div className="flex flex-wrap items-center gap-2">
+          {authenticated ? (
+            <Link href={clientMarketTenantHref()} className="inline-flex h-9 items-center rounded-lg px-2.5 text-xs font-medium text-accent hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+              {t("clientMarket.shop.myRentals")}
+            </Link>
+          ) : null}
+          {view !== "audit" ? (
+            <Button isIconOnly size="sm" variant="ghost" className="h-9" aria-label={t("common.reload")} isDisabled={loadingView === view} onPress={reload}>
+              <RefreshCw className={loadingView === view ? "size-4 animate-spin motion-reduce:animate-none" : "size-4"} aria-hidden />
+            </Button>
+          ) : null}
+        </div>
       </div>
       {view !== "audit" ? checkout.pendingBanner : null}
-      {error && view !== "audit" ? (
+      {viewError || (view === "selling" && summaryFailed && sellerSummary === null) ? (
         <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-destructive">
-          {error}
-          <Button size="sm" variant="ghost" className="h-9" onPress={reload}>
-            {t("common.reload")}
-          </Button>
+          {viewError || t("clientMarket.shop.sellerUnavailable")}
+          <Button size="sm" variant="ghost" className="h-9" onPress={reload}>{t("common.retry")}</Button>
         </div>
       ) : null}
       {view === "audit" ? (
-        <ClientRentalAuditPanel onTerminationOpen={onTerminationOpen} revision={auditRevision} />
+        <ClientRentalAuditPanel onTerminationOpen={openTermination} revision={auditRevision} />
       ) : view === "selling" ? (
-        <SellerWorkspace
-          listings={list}
-          items={sellerItems}
-          loaded={loaded && sellerLoaded}
-          addOpen={addListingOpen}
-          initialInstallation={searchParams.get("installation")}
-          onAddOpen={() => setAddListingOpen(true)}
-          onAddClose={() => {
-            setAddListingOpen(false);
-            updateMarketSearch((params) => {
-              params.delete("add");
-              params.delete("installation");
-            });
-          }}
+        inventory || !viewError ? <SellerWorkspace
+          listings={inventory?.listings ?? []}
+          items={inventory?.items ?? []}
+          loaded={inventory !== null}
+          addOpen={addOpen}
+          initialInstallation={params.get("installation")}
+          onAddOpen={() => updateSearch((next) => next.set("add", "1"))}
+          onAddClose={() => updateSearch((next) => {
+            next.delete("add");
+            next.delete("installation");
+          })}
           onChanged={reload}
+          revision={reloadVersion}
           terminations={terminations}
-          onTerminationOpen={onTerminationOpen}
-        />
-      ) : (
+          onTerminationOpen={openTermination}
+        /> : null
+      ) : catalog || !viewError ? (
         <ShopCatalog
-          listings={list}
-          loaded={loaded}
+          listings={shopListings}
+          loaded={catalog !== null}
           authenticated={authenticated}
           busy={checkout.busy}
           onRent={checkout.open}
           terminations={terminations}
-          onTerminationOpen={onTerminationOpen}
-          providerNotice={providerNotice}
-          mine={{
-            selected: mine,
-            enabled: mineEnabled,
-            count: rentalCounts?.current ?? 0,
-            onChange: setMineSelected,
-            view: (
-              <div className="grid min-w-0 gap-5">
-                {/* Counts trail a fresh order by one read; the new card wins. */}
-                {rentalCounts?.current === 0 && !newLease ? (
-                  <p className="rounded-md border border-dashed border-slate-200 px-4 py-10 text-center text-sm text-slate-500">
-                    {t("clientMarket.mine.none")}
-                  </p>
-                ) : (
-                  <MyClientRentals revision={rentalRevision} highlightId={newLease} onTerminationOpen={onTerminationOpen} />
-                )}
-                {/* Rental history shows only under "Mine", like the Share catalog. */}
-                <ClientRentalRecords historyOnly revision={rentalRevision} onTerminationOpen={onTerminationOpen} />
-              </div>
-            ),
-          }}
+          onTerminationOpen={openTermination}
+          focusId={focusId}
+          searchParams={params}
+          updateSearch={updateSearch}
+          providerNotice={providerId ? (
+            <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg bg-muted px-3 py-1.5 text-sm">
+              <span>{t("providers.marketFilter.client")}</span>
+              <Button size="sm" variant="ghost" className="h-9" onPress={() => updateSearch((next) => next.delete("provider"))}>
+                {t("providers.marketFilter.clear")}
+              </Button>
+            </div>
+          ) : null}
         />
-      )}
+      ) : null}
+      {view !== "audit" && terminationWork.error ? (
+        <div role="alert" className="flex flex-wrap items-center gap-2 text-xs text-danger">
+          {t("clientTermination.workspaceUnavailable")}
+          <Button size="sm" variant="ghost" className="h-9" onPress={() => void terminationWork.refresh(true)}>{t("common.retry")}</Button>
+        </div>
+      ) : null}
+      <ClientTerminationDialog terminationId={terminationId} onClose={closeTermination} onChanged={() => {
+        setAuditRevision((version) => version + 1);
+        if (view !== "audit") void terminationWork.refresh(true);
+      }} />
       {checkout.dialog}
     </section>
   );

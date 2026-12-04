@@ -3,6 +3,7 @@
 import * as React from "react";
 import { Button } from "@heroui/react";
 import { CircleDot, Globe2, Plus, Search, X } from "lucide-react";
+import { CompactSelect } from "@/components/common/compact-select";
 import { clientOperationalSummary, operationalStateLabel } from "@/components/dashboard/operational-status";
 import { formatAgeDaysOrHours } from "@/components/dashboard/share-dashboard-utils";
 import { CountryFlag } from "@/components/common/country-flag";
@@ -13,14 +14,18 @@ import type { DashboardClient, OperationalState } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import {
   onlineListingAvailability,
+  onlineListingBuyerAction,
   onlineStatusKey,
+  shopReliability,
   SHOP_CONTINENTS,
+  SHOP_SORTS,
   SHOP_UNKNOWN_COUNTRY,
   type ShopContinent,
   type ShopCountryCard,
+  type ShopSort,
 } from "./host-utils";
 
-const focusRing = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2";
+const focusRing = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 
 /** Same breakpoints as Share cards: one column until the card can keep its price and spec readable. */
 export const ONLINE_CLIENT_CARD_GRID_CLASS =
@@ -37,7 +42,7 @@ function useRegionName() {
 
 /** Share Market filter chip (`market-listing-filters.tsx`): gray, sky when selected. */
 const SHOP_CHIP =
-  "inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-50";
+  "inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50";
 const shopChip = (selected: boolean) =>
   cn(
     SHOP_CHIP,
@@ -47,12 +52,6 @@ const shopChip = (selected: boolean) =>
   );
 const shopChipCount = (selected: boolean) => cn("tabular-nums", selected ? "text-sky-600" : "text-slate-400");
 
-/**
- * Filter bar in the Share Market toolbar layout: continent tabs on the left
- * (every continent always shown, disabled when it has no Client), then the
- * "rentable only" toggle and the search box at the far right. Countries of the
- * chosen continent follow on a second, sideways-scrolling row.
- */
 export function ClientShopFilters({
   cards,
   continent,
@@ -62,7 +61,8 @@ export function ClientShopFilters({
   query,
   onQuery,
   rentable,
-  mine,
+  sort,
+  onSort,
 }: {
   cards: ShopCountryCard[];
   continent: ShopContinent;
@@ -72,16 +72,11 @@ export function ClientShopFilters({
   query: string;
   onQuery: (next: string) => void;
   rentable: { pressed: boolean; label: string; onClick: () => void };
-  /**
-   * "Mine", left of "All": the buyer's rentals and rental history instead of
-   * the shop. Disabled for guests and for buyers who never rented a Client.
-   */
-  mine?: { selected: boolean; enabled: boolean; count: number; label: string; hint: string; onSelect: () => void };
+  sort: ShopSort;
+  onSort: (sort: ShopSort) => void;
 }) {
-  const { locale, t } = useLocaleText();
+  const { t } = useLocaleText();
   const regionName = useRegionName();
-  const priceOf = (card: ShopCountryCard) =>
-    card.hasFreeIdle || card.minMonthlyMinor == null ? t("online.free") : formatUsdMoney(card.minMonthlyMinor, locale);
   const inContinent = (value: ShopContinent) => (value === "all" ? cards : cards.filter((card) => card.continent === value));
   // Counts follow the list on screen: every listed Client, or only the
   // rentable ones while "rentable only" is on (`cards` is built from that pool).
@@ -91,34 +86,18 @@ export function ClientShopFilters({
     <div className="grid min-w-0 gap-2">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <div
-          role="tablist"
+          role="group"
           aria-label={t("clientMarket.shop.continentLabel")}
           className="flex min-w-0 flex-1 basis-full items-center gap-1 overflow-x-auto sm:basis-auto"
         >
-          {mine ? (
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mine.selected}
-              title={mine.hint}
-              disabled={!mine.selected && !mine.enabled}
-              className={shopChip(mine.selected)}
-              onClick={() => !mine.selected && mine.onSelect()}
-            >
-              <span>{mine.label}</span>
-              {mine.count ? <span className={shopChipCount(mine.selected)}>{mine.count}</span> : null}
-            </button>
-          ) : null}
           {SHOP_CONTINENTS.map((value) => {
             const members = inContinent(value);
-            const selected = !mine?.selected && value === continent;
+            const selected = value === continent;
             return (
               <button
                 key={value}
                 type="button"
-                role="tab"
-                aria-selected={selected}
-                // "All" is the way back from "Mine", so it is never disabled.
+                aria-pressed={selected}
                 disabled={!selected && value !== "all" && members.length === 0}
                 className={shopChip(selected)}
                 onClick={() => onContinent(selected ? "all" : value)}
@@ -129,42 +108,45 @@ export function ClientShopFilters({
             );
           })}
         </div>
-        {mine?.selected ? null : (
-          <>
+        <button
+          type="button"
+          aria-pressed={rentable.pressed}
+          className={shopChip(rentable.pressed)}
+          onClick={rentable.onClick}
+        >
+          <CircleDot className={cn("h-3.5 w-3.5", rentable.pressed ? "text-sky-600" : "text-slate-400")} aria-hidden />
+          <span className="whitespace-nowrap">{rentable.label}</span>
+        </button>
+        <CompactSelect
+          ariaLabel={t("clientMarket.shop.sort")}
+          value={sort}
+          onChange={(value) => onSort(value as ShopSort)}
+          triggerClassName="h-9 min-w-32"
+          options={SHOP_SORTS.map(value => ({ value, label: t(`clientMarket.shop.sort.${value}`) }))}
+        />
+        <label className="flex h-9 w-44 shrink-0 grow items-center gap-1.5 rounded-md border border-input bg-white px-2.5 text-sm shadow-sm hover:border-slate-400 focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring sm:grow-0">
+          <Search className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />
+          <input
+            type="search"
+            aria-label={t("clientMarket.shop.search")}
+            placeholder={t("clientMarket.shop.search")}
+            value={query}
+            className="min-w-0 flex-1 bg-transparent text-xs outline-none [&::-webkit-search-cancel-button]:hidden"
+            onChange={(event) => onQuery(event.target.value)}
+          />
+          {query ? (
             <button
               type="button"
-              aria-pressed={rentable.pressed}
-              className={shopChip(rentable.pressed)}
-              onClick={rentable.onClick}
+              aria-label={t("common.reset")}
+              className={cn("rounded active:bg-slate-100", focusRing)}
+              onClick={() => onQuery("")}
             >
-              <CircleDot className={cn("h-3.5 w-3.5", rentable.pressed ? "text-sky-600" : "text-slate-400")} aria-hidden />
-              <span className="whitespace-nowrap">{rentable.label}</span>
+              <X className="h-3.5 w-3.5 text-slate-400" aria-hidden />
             </button>
-            <label className="flex h-9 w-44 shrink-0 grow items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 text-sm shadow-sm hover:border-slate-300 focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary sm:grow-0">
-              <Search className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />
-              <input
-                type="search"
-                aria-label={t("clientMarket.shop.search")}
-                placeholder={t("clientMarket.shop.search")}
-                value={query}
-                className="min-w-0 flex-1 bg-transparent text-xs outline-none [&::-webkit-search-cancel-button]:hidden"
-                onChange={(event) => onQuery(event.target.value)}
-              />
-              {query ? (
-                <button
-                  type="button"
-                  aria-label={t("common.reset")}
-                  className="rounded active:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-                  onClick={() => onQuery("")}
-                >
-                  <X className="h-3.5 w-3.5 text-slate-400" aria-hidden />
-                </button>
-              ) : null}
-            </label>
-          </>
-        )}
+          ) : null}
+        </label>
       </div>
-      {countries.length > 0 && !mine?.selected ? (
+      {countries.length > 0 ? (
         <div
           className="-mx-1 flex min-w-0 gap-1 overflow-x-auto px-1 pb-1 [scrollbar-width:thin]"
           role="group"
@@ -180,7 +162,6 @@ export function ClientShopFilters({
                 type="button"
                 aria-pressed={selected}
                 aria-label={t(selected ? "clientMarket.shop.clearCountry" : "clientMarket.shop.selectCountry", { name })}
-                title={card.idle > 0 ? t("clientMarket.shop.priceFrom", { price: priceOf(card) }) : undefined}
                 className={shopChip(selected)}
                 onClick={() => onCountry(selected ? "" : card.code)}
               >
@@ -344,21 +325,19 @@ export function ClientHardware({ listing }: { listing: Pick<OnlineListing, "hard
 
 type ClientReliabilityData = Pick<
   OnlineListing,
-  "onlineRate24h" | "observedMinutes24h" | "observationCoverage24h" | "registeredAt" | "onlineRate30d" | "observedMinutes30d" | "observedDays30d"
+  "onlineRate24h" | "observedMinutes24h" | "observationCoverage24h" | "registeredAt" | "onlineRate30d" | "observedMinutes30d" | "observedDays30d" |
+  "observedAt" | "healthy" | "availability"
 >;
 
 /**
  * 30-day online rate (24 hours on Routers that do not report 30 days) and how
  * long this Client has been connected to the Router.
  */
-export function ClientReliability({ listing, inline = false }: { listing: ClientReliabilityData; inline?: boolean }) {
+export function ClientReliability({ listing, inline = false, showProbe = false }: { listing: ClientReliabilityData; inline?: boolean; showProbe?: boolean }) {
   const { t, locale } = useLocaleText();
-  const monthly = listing.onlineRate30d !== undefined;
-  const observed = monthly ? listing.observedMinutes30d ?? 0 : listing.observedMinutes24h;
-  const rate = observed > 0 ? (monthly ? listing.onlineRate30d ?? null : listing.onlineRate24h) : null;
-  const thin = monthly
-    ? (listing.observedDays30d ?? 0) < 3
-    : listing.observationCoverage24h < 50;
+  const { monthly, rate, sufficient } = shopReliability(listing);
+  const probeStatus = listing.availability === "offline" ? "online.offline" : listing.healthy ? "clientMarket.shop.reachable" : null;
+  const percentage = rate == null ? null : new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 1 }).format(rate / 100);
   const pair = inline
     ? "grid grid-cols-[auto_auto] items-baseline justify-start gap-x-2"
     : "grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-2";
@@ -367,21 +346,20 @@ export function ClientReliability({ listing, inline = false }: { listing: Client
       <div className={pair}>
         <dt className="text-muted-foreground">{t(monthly ? "clientMarket.shop.uptime30d" : "clientMarket.shop.uptime")}</dt>
         <dd className="font-semibold tabular-nums text-foreground">
-          {rate == null
-            ? t("clientMarket.shop.noSamples")
-            : new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 1 }).format(rate / 100)}
+          {percentage == null ? t("clientMarket.shop.noSamples") : sufficient ? percentage : (
+            <span className="text-amber-800">{inline ? percentage + " · " : ""}{t("clientMarket.shop.thinSamples")}</span>
+          )}
         </dd>
-        {rate != null && thin ? (
-          <dd className={cn("col-span-2 text-[11px] text-muted-foreground", !inline && "mt-0.5 text-right")}>
-            {monthly
-              ? t("clientMarket.shop.observedDays", { count: listing.observedDays30d ?? 0 })
-              : t("clientMarket.shop.samples", { count: listing.observedMinutes24h })}
-          </dd>
-        ) : null}
       </div>
+      {showProbe && listing.observedAt && probeStatus ? (
+        <div className={pair}>
+          <dt className="text-muted-foreground">{t("clientMarket.shop.lastProbe")}</dt>
+          <dd className="font-medium text-foreground">{t(probeStatus)}</dd>
+        </div>
+      ) : null}
       {listing.registeredAt ? (
         <div className={pair} title={t("clientMarket.shop.registeredSince")}>
-          <dt className="text-muted-foreground">{t("dashboard.runningDuration")}</dt>
+          <dt className="text-muted-foreground">{t("clientMarket.shop.connectedAge")}</dt>
           <dd className="font-semibold tabular-nums text-foreground">{formatAgeDaysOrHours(listing.registeredAt, locale)}</dd>
         </div>
       ) : null}
@@ -446,7 +424,6 @@ export function ClientOfferCard({
   extra?: React.ReactNode;
 }) {
   const { t } = useLocaleText();
-  const availability = onlineListingAvailability(listing);
   const { price, monthly, term } = useListingPrice()(listing);
   const name = clientDisplayName(listing);
   const nameId = `client-offer-name-${listing.installationId}`;
@@ -455,15 +432,16 @@ export function ClientOfferCard({
       id={`market-client-${listing.installationId}`}
       tabIndex={-1}
       aria-labelledby={nameId}
-      className="group flex min-w-0 scroll-mt-20 flex-col gap-3 rounded-xl border border-border bg-card p-4 shadow-sm transition-all duration-300 hover:-translate-y-0.5 hover:shadow-md motion-reduce:transition-none motion-reduce:hover:translate-y-0"
+      className="flex min-w-0 scroll-mt-20 flex-col gap-3 rounded-xl border border-border bg-card p-3 shadow-sm transition-colors hover:border-slate-300"
     >
-      <header className="grid min-w-0 gap-1.5">
-        <ClientEgressLine listing={listing} emphasize />
+      <header className="flex min-w-0 items-start justify-between gap-2">
         {onOpen ? (
           <button
             type="button"
             id={nameId}
-            className={cn("w-fit max-w-full truncate rounded text-left text-sm font-semibold tracking-tight text-foreground hover:text-accent", focusRing)}
+            title={name}
+            aria-haspopup="dialog"
+            className={cn("min-w-0 truncate rounded text-left text-sm font-semibold text-foreground hover:text-accent", focusRing)}
             onClick={onOpen}
           >
             {name}
@@ -471,47 +449,52 @@ export function ClientOfferCard({
         ) : (
           <h3 id={nameId} className="truncate text-sm font-semibold tracking-tight text-foreground">{name}</h3>
         )}
-        {listing.physicalHost && listing.title?.trim() ? (
-          <p
-            className="truncate font-mono text-[11px] text-slate-600"
-            title={t("clientMarket.shop.hostName", { host: listingHost(listing) })}
-          >
-            {listingHost(listing)}
-          </p>
-        ) : null}
-        {listing.sellerEmail ? (
-          <p className="truncate text-[11px] text-muted-foreground" title={listing.sellerEmail}>
-            {t("clientMarket.shop.seller", { email: listing.sellerEmail })}
-          </p>
-        ) : null}
+        <span className="shrink-0 whitespace-nowrap text-sm font-semibold tabular-nums text-foreground">
+          {price}{monthly ? <span className="text-xs font-normal text-muted-foreground">{t("online.perMonth")}</span> : null}
+        </span>
       </header>
-      <ClientReliability listing={listing} />
-      <ClientHardware listing={listing} />
-      <footer className="mt-auto flex flex-wrap items-end justify-between gap-2 border-t border-border pt-3">
-        <div className="min-w-0">
-          <strong className="text-base tabular-nums text-foreground">{price}</strong>
-          {monthly ? <span className="text-xs text-muted-foreground">{t("online.perMonth")}</span> : null}
-          {term ? <p className="text-xs text-muted-foreground">{term}</p> : null}
-        </div>
-        {availability === "available" ? (
-          <button
-            type="button"
-            disabled={busy}
-            aria-describedby={nameId}
-            onClick={onRent}
-            className={cn(
-              "inline-flex h-9 items-center rounded-lg px-3 text-xs font-semibold transition-colors disabled:opacity-60 border border-slate-300 bg-white text-slate-900 shadow-sm hover:border-slate-400 hover:bg-slate-50 active:bg-slate-100",
-              focusRing,
-            )}
-          >
-            {t(authenticated ? "clientMarket.shop.rent" : "clientMarket.shop.guestRent")}
-          </button>
-        ) : (
-          <span className="rounded-full bg-muted px-2.5 py-1 text-xs text-muted-foreground">{t(onlineStatusKey(availability))}</span>
-        )}
+      <div className="grid min-w-0 gap-1.5">
+        <ClientEgressLine listing={listing} emphasize />
+        {listing.physicalHost ? (
+          <span className="truncate text-xs text-muted-foreground" title={t("clientMarket.shop.hostName", { host: listingHost(listing) })}>
+            {listingHost(listing)}
+          </span>
+        ) : null}
+      </div>
+      <ClientReliability listing={listing} showProbe />
+      <footer className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2.5">
+        {term ? <span className="min-w-0 text-xs text-muted-foreground">{term}</span> : null}
+        <ClientOfferAction listing={listing} authenticated={authenticated} busy={busy} onRent={onRent} describedBy={nameId} />
       </footer>
       {extra}
     </article>
+  );
+}
+
+export function ClientOfferAction({ listing, authenticated, busy, onRent, describedBy }: {
+  listing: OnlineListing;
+  authenticated: boolean;
+  busy: boolean;
+  onRent: () => void;
+  describedBy?: string;
+}) {
+  const { t } = useLocaleText();
+  const action = onlineListingBuyerAction(listing, authenticated);
+  const reason = authenticated ? listing.buyerBlockReason : undefined;
+  if (action === "unavailable" || reason === "approval_pending") {
+    const label = reason === "approval_pending" ? "clientMarket.shop.approvalPending"
+      : reason === "free_allowance_exhausted" ? "clientMarket.shop.freeAllowanceUsed"
+        : reason === "paid_offer_unavailable" ? "clientMarket.shop.paymentUnavailable"
+          : onlineStatusKey(onlineListingAvailability(listing));
+    return <span className="text-xs font-medium text-muted-foreground">{t(label)}</span>;
+  }
+  const label = action === "login" ? "clientMarket.shop.guestRent"
+    : action === "request_access" ? "clientMarket.shop.requestRent" : "clientMarket.shop.rent";
+  return (
+    <Button size="sm" variant={action === "request_access" ? "outline" : "primary"} className="ml-auto h-9 shrink-0"
+      isDisabled={busy} aria-describedby={describedBy} onPress={onRent}>
+      {t(label)}
+    </Button>
   );
 }
 
@@ -597,7 +580,7 @@ export function OnlineSellingToolbar({
         {t("clientMarket.shop.filter.listed")}
         {listedCount ? <span className="ml-1.5 tabular-nums text-slate-400">{listedCount}</span> : null}
       </h3>
-      <label className="ml-auto flex h-9 w-44 shrink-0 grow items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 text-sm shadow-sm hover:border-slate-300 focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary sm:grow-0">
+      <label className="ml-auto flex h-9 w-44 shrink-0 grow items-center gap-1.5 rounded-md border border-input bg-white px-2.5 text-sm shadow-sm hover:border-slate-400 focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring sm:grow-0">
         <Search className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />
         <input
           aria-label={t("clientMarket.shop.sellingSearch")}
@@ -610,7 +593,7 @@ export function OnlineSellingToolbar({
           <button
             type="button"
             aria-label={t("common.reset")}
-            className="rounded active:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+            className={cn("rounded active:bg-slate-100", focusRing)}
             onClick={() => onQuery("")}
           >
             <X className="h-3.5 w-3.5 text-slate-400" aria-hidden />

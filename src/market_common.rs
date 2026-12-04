@@ -133,24 +133,38 @@ fn ensure_free_usage_scope_tx(
     .map_err(map_db("read persistent free usage balance"))
 }
 
-pub(crate) fn free_usage_available_tx(
+pub(crate) fn read_free_usage_remaining_tx(
     conn: &Connection,
     buyer_user_id: &str,
     supplier_user_id: &str,
     product_kind: &str,
     service_ref: &str,
     free_duration_days: u32,
-    now: &str,
-) -> Result<bool, AppError> {
-    Ok(free_usage_remaining_tx(
-        conn,
-        buyer_user_id,
-        supplier_user_id,
-        product_kind,
-        service_ref,
-        free_duration_days,
-        now,
-    )? > 0)
+    reserved_supplier_seconds: i64,
+) -> Result<i64, AppError> {
+    let allowance_seconds = free_usage_allowance_seconds(free_duration_days)?;
+    conn.query_row(
+        "SELECT MIN(
+            COALESCE((SELECT MAX(MAX(allowance_seconds, ?5) - granted_seconds, 0)
+                      FROM market_free_usage_ledgers
+                      WHERE buyer_user_id=?1 AND supplier_user_id=?2 AND product_kind=?3
+                        AND scope_kind='service' AND scope_ref=?4), ?5),
+            MAX(COALESCE((SELECT MAX(MAX(allowance_seconds, ?5) - granted_seconds, 0)
+                      FROM market_free_usage_ledgers
+                      WHERE buyer_user_id=?1 AND supplier_user_id=?2 AND product_kind=?3
+                        AND scope_kind='supplier' AND scope_ref=?2), ?5) - ?6, 0)
+        )",
+        params![
+            buyer_user_id,
+            supplier_user_id,
+            product_kind,
+            service_ref,
+            allowance_seconds,
+            reserved_supplier_seconds
+        ],
+        |row| row.get(0),
+    )
+    .map_err(map_db("read proposed free usage balance"))
 }
 
 pub(crate) fn free_usage_remaining_tx(
@@ -193,9 +207,10 @@ pub(crate) fn claim_free_usage_tx(
     product_kind: &str,
     service_ref: &str,
     free_duration_days: u32,
+    granted_seconds: i64,
     now: &str,
-) -> Result<i64, AppError> {
-    let granted_seconds = free_usage_remaining_tx(
+) -> Result<bool, AppError> {
+    let available = free_usage_remaining_tx(
         conn,
         buyer_user_id,
         supplier_user_id,
@@ -204,8 +219,8 @@ pub(crate) fn claim_free_usage_tx(
         free_duration_days,
         now,
     )?;
-    if granted_seconds <= 0 {
-        return Ok(0);
+    if granted_seconds <= 0 || granted_seconds > available {
+        return Ok(false);
     }
     for (scope_kind, scope_ref) in [("service", service_ref), ("supplier", supplier_user_id)] {
         conn.execute(
@@ -226,7 +241,7 @@ pub(crate) fn claim_free_usage_tx(
         )
         .map_err(map_db("claim persistent free usage"))?;
     }
-    Ok(granted_seconds)
+    Ok(true)
 }
 
 fn latest_health_observation_tx(
@@ -371,19 +386,35 @@ mod tests {
     fn free_usage_is_persistent_and_scoped_to_buyer_supplier_and_product() {
         let conn = crate::test_support::database().unwrap();
         let now = "2026-10-26T00:00:00Z";
-        assert!(free_usage_available_tx(&conn, "buyer", "seller", "share", "a", 1, now).unwrap());
         assert_eq!(
-            claim_free_usage_tx(&conn, "buyer", "seller", "share", "a", 1, now).unwrap(),
+            read_free_usage_remaining_tx(&conn, "buyer", "seller", "share", "a", 1, 0).unwrap(),
             86_400
         );
+        assert_eq!(
+            read_free_usage_remaining_tx(&conn, "buyer", "seller", "share", "a", 1, 80_000)
+                .unwrap(),
+            6_400
+        );
+        let ledger_rows: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM market_free_usage_ledgers",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(ledger_rows, 0);
+        assert!(
+            claim_free_usage_tx(&conn, "buyer", "seller", "share", "a", 1, 86_400, now).unwrap()
+        );
         for service in ["a", "b"] {
-            assert!(
-                !free_usage_available_tx(&conn, "buyer", "seller", "share", service, 1, now)
-                    .unwrap()
-            );
             assert_eq!(
-                claim_free_usage_tx(&conn, "buyer", "seller", "share", service, 1, now).unwrap(),
+                read_free_usage_remaining_tx(&conn, "buyer", "seller", "share", service, 1, 0)
+                    .unwrap(),
                 0
+            );
+            assert!(
+                !claim_free_usage_tx(&conn, "buyer", "seller", "share", service, 1, 86_400, now)
+                    .unwrap()
             );
         }
         for (buyer, seller, product) in [
@@ -391,11 +422,17 @@ mod tests {
             ("buyer", "other", "share"),
             ("buyer", "seller", "client_host"),
         ] {
-            assert!(free_usage_available_tx(&conn, buyer, seller, product, "a", 1, now).unwrap());
+            assert_eq!(
+                read_free_usage_remaining_tx(&conn, buyer, seller, product, "a", 1, 0).unwrap(),
+                86_400
+            );
         }
+        assert!(
+            claim_free_usage_tx(&conn, "buyer", "seller", "share", "a", 2, 43_200, now).unwrap()
+        );
         assert_eq!(
-            claim_free_usage_tx(&conn, "buyer", "seller", "share", "a", 2, now).unwrap(),
-            86_400
+            read_free_usage_remaining_tx(&conn, "buyer", "seller", "share", "a", 2, 0).unwrap(),
+            43_200
         );
     }
 

@@ -159,6 +159,33 @@ fn basis_tx(conn: &Connection, installation: &str) -> Result<Basis, AppError> {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+struct ShareImpact {
+    listed_shares: i64,
+    open_seat_rentals: i64,
+}
+
+fn share_impact_tx(conn: &Connection, lease_id: &str) -> Result<ShareImpact, AppError> {
+    conn.query_row(
+        "SELECT
+           (SELECT COUNT(*) FROM online_client_share_bindings b
+            JOIN share_market_listings l ON l.share_id=b.share_id
+            WHERE b.lease_id=?1 AND l.status='active'),
+           (SELECT COUNT(*) FROM online_client_share_bindings b
+            JOIN share_market_subscriptions s ON s.share_id=b.share_id
+            WHERE b.lease_id=?1 AND s.status NOT IN ('released','grant_failed'))",
+        params![lease_id],
+        |row| {
+            Ok(ShareImpact {
+                listed_shares: row.get(0)?,
+                open_seat_rentals: row.get(1)?,
+            })
+        },
+    )
+    .map_err(db_error("read Shares affected by Client termination"))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct Preview {
     preview_id: String,
     expires_at: String,
@@ -172,6 +199,7 @@ struct Preview {
     compensation_units: i64,
     #[serde(serialize_with = "serialize_units")]
     return_units: i64,
+    share_impact: ShareImpact,
     #[serde(skip_serializing_if = "Option::is_none")]
     next_rental_trial: Option<crate::market_client_trials::TrialState>,
     trial_seconds_remaining: Option<i64>,
@@ -251,6 +279,7 @@ fn preview_tx(
         remaining_units: b.remaining,
         compensation_units: cap,
         return_units: b.remaining - cap,
+        share_impact: share_impact_tx(conn, installation)?,
         next_rental_trial: b
             .contract
             .as_deref()

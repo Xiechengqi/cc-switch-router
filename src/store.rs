@@ -26800,19 +26800,31 @@ fn list_installation_health_checks(
 pub(crate) fn installation_health_minutes_24h(
     conn: &Connection,
 ) -> Result<HashMap<String, (usize, usize)>, AppError> {
+    installation_health_minutes_24h_for(conn, None)
+}
+
+pub(crate) fn installation_health_minutes_24h_for(
+    conn: &Connection,
+    installation_ids: Option<&str>,
+) -> Result<HashMap<String, (usize, usize)>, AppError> {
     let now = Utc::now().timestamp();
+    let scope = match installation_ids {
+        Some(_) => "AND installation_id IN (SELECT value FROM json_each(?3))",
+        None => "AND ?3 IS NULL",
+    };
     let mut stmt = conn
-        .prepare(
+        .prepare(&format!(
             "SELECT installation_id,
                 COUNT(DISTINCT CASE WHEN status='healthy' THEN checked_at / 60 END),
                 COUNT(DISTINCT checked_at / 60)
            FROM installation_health_checks
           WHERE checked_at BETWEEN ?1 AND ?2 AND status IN ('healthy','unhealthy')
+            {scope}
           GROUP BY installation_id",
-        )
+        ))
         .map_err(|e| AppError::Internal(format!("prepare installation health minutes: {e}")))?;
     let rows = stmt
-        .query_map(params![now - 86400, now], |row| {
+        .query_map(params![now - 86400, now, installation_ids], |row| {
             let healthy = row.get::<_, usize>(1)?.min(ONLINE_WINDOW_MINUTES);
             let observed = row.get::<_, usize>(2)?.min(ONLINE_WINDOW_MINUTES);
             Ok((row.get::<_, String>(0)?, (healthy, observed)))

@@ -15,10 +15,10 @@ import { KeyRound, Loader2 } from "lucide-react";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import { ClientTerminationDialog } from "@/components/market/client-termination-dialog";
 import type { MessageKey } from "@/lib/i18n";
+import { getCurrentClientSellerItems } from "@/lib/client-seller-summary";
 import {
-  getOnlineListings,
+  getOnlineListing,
   onlineMarketError,
-  onlineRequest,
   type OnlineListing,
   type OnlineSellerItem,
 } from "@/lib/online-client-market";
@@ -63,7 +63,7 @@ export function ClientRentalButton({
     setLoading(true);
     try {
       // The board does not carry the listing; checkout needs its current revision.
-      const listing = (await getOnlineListings()).listings.find((item) => item.installationId === installationId);
+      const listing = await getOnlineListing(installationId);
       if (!listing || !onlineListingRentable(listing)) toast.danger(t("clientRentals.rentUnavailable"));
       else setRent((current) => ({ listing, request: (current?.request ?? 0) + 1 }));
     } catch (cause) {
@@ -198,13 +198,13 @@ function SellerTools({ installationId, onTerminationOpen }: { installationId: st
   React.useEffect(() => {
     const control = new AbortController();
     void Promise.all([
-      getOnlineListings(control.signal),
-      onlineRequest<{ items: OnlineSellerItem[] }>("seller-inventory", "GET", undefined, control.signal),
+      getOnlineListing(installationId, control.signal),
+      getCurrentClientSellerItems({ installationId, signal: control.signal }),
     ])
-      .then(([shop, seller]) => {
+      .then(([listing, seller]) => {
         if (control.signal.aborted) return;
-        setListings(shop.listings.filter((listing) => listing.installationId === installationId));
-        setItems(seller.items);
+        setListings(listing ? [listing] : []);
+        setItems(seller);
         setError("");
         setLoaded(true);
       })

@@ -1,28 +1,20 @@
 import { shareAccountPresentation } from "../share-account-presentation";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
-  catalogNeedsRuntimeSync,
-  catalogSeatPreview,
   filterMarketListings,
-  filterMergedCatalogListings,
-  initialCatalogSeat,
   listingMatchesOwner,
   catalogOwnerOptions,
   listingFamilyTabs,
   MARKET_CATALOG_PAGE_SIZE,
-  MARKET_RENTAL_HISTORY_PAGE_SIZE,
   marketShareCardSeatPreview,
   pageCountForSize,
-  rentalHistoryPageStart,
-  mergeCatalogWithRentedListings,
   pageForShareId,
   paginateListings,
-  preserveCatalogSeat,
-  rentedShareIdsFromSubscriptions,
   sortCatalogListings,
-  sortMergedCatalogListings} from "./buyer-catalog-utils";
+  shareSeatBuyerAction,
+  isImmediatelyRentable,
+} from "./buyer-catalog-utils";
 import {
   integrityReasonText,
   marketProviderStatusView,
@@ -41,17 +33,6 @@ import type {
 
 const seat = (id: string, status = "available", readOnly = false) => ({ id, status, readOnly });
 
-test("multiple idle seats require an explicit selection", () => {
-  assert.equal(initialCatalogSeat([seat("a"), seat("b")]), undefined);
-  assert.equal(initialCatalogSeat([seat("a")])?.id, "a");
-});
-
-test("catalog runtime sync polling only activates for stale runtime evidence", () => {
-  assert.equal(catalogNeedsRuntimeSync([]), false);
-  assert.equal(catalogNeedsRuntimeSync([{ serviceBlockReason: "share_offline" }]), false);
-  assert.equal(catalogNeedsRuntimeSync([{ serviceBlockReason: "runtime_stale" }]), true);
-});
-
 test("retired prepaid subscription states do not revive an old status label", () => {
   assert.equal(
     subscriptionStatusKey("active_prepaid"),
@@ -61,37 +42,6 @@ test("retired prepaid subscription states do not revive an old status label", ()
 
 test("current paid wallet access does not claim to be postpaid", () => {
   assert.equal(subscriptionStatusKey("active_postpaid"), "shareMarket.subscription.activePaid");
-});
-
-test("a selected seat is preserved by id without falling back", () => {
-  assert.equal(preserveCatalogSeat([seat("b")], "a"), undefined);
-  assert.equal(preserveCatalogSeat([seat("a"), seat("b")], "b")?.id, "b");
-});
-
-test("catalog seat rows rent free seats directly, open the drawer otherwise, and isolate nested Rent activation", () => {
-  const source = (file: string) => readFileSync(new URL(file, import.meta.url), "utf8");
-  const row = source("./market-share-card.tsx").split("export function CatalogSeatPreviewList")[0];
-  assert.match(row, /data-no-card-open=\{interactive \|\| undefined\}/);
-  assert.match(row, /onClick=\{interactive \? \(event\) => \{\s*event\.stopPropagation\(\);\s*onSelect\?\.\(\)/);
-  assert.match(row, /if \(event\.target !== event\.currentTarget\) return/);
-  assert.match(row, /event\.preventDefault\(\);\s*event\.stopPropagation\(\);\s*if \(!event\.repeat\) onSelect\?\.\(\)/);
-  assert.match(row, /event\.stopPropagation\(\);\s*onRent\(\)/);
-  const catalog = source("./buyer-catalog.tsx");
-  assert.match(catalog, /onOpen=\{\(seat\) => seat \? onOpenSeat\(seat\) : onOpen\(\)\}/);
-  assert.match(catalog, /onOpenSeat=\{\(seat\) => openSeat\(listing, seat\)\}/);
-  assert.match(catalog, /if \(!listing\.isOwner && isSeatIdle\(seat\) && \["rent", "login", "approval"\]\.includes\(action\)\) return void triggerSeat\(\{ listing, seat \}\);\s*setSelected\(\{ listing, seat \}\)/);
-  assert.match(catalog, /const checkout = useShareSeatCheckout\(/);
-  assert.match(catalog, /onPresented: \(\) => setSelected\(null\)/);
-  assert.match(catalog, /await checkout.open\(item\)/);
-  assert.doesNotMatch(catalog, /CatalogSeatDialog|seatSelection/);
-  assert.match(catalog, /const pausePolling = checkout.interactionActive \|\|/);
-});
-
-test("compact cards preview at most two idle seats", () => {
-  assert.deepEqual(
-    catalogSeatPreview([seat("a"), seat("busy", "occupied"), seat("b"), seat("c")]).map((item) => item.id),
-    ["a", "b"],
-  );
 });
 
 test("workspace cards keep at most two seat rows and prefer the caller's seats", () => {
@@ -137,7 +87,7 @@ test("family and search filters match catalog listing fields", () => {
   assert.deepEqual(listingFamilyTabs(listings).map((item) => item.value), ["anthropic", "openai"]);
   // Tabs count every Share, and only rentable ones once "只看可租" is on; a family never disappears.
   assert.deepEqual(listingFamilyTabs(listings).map((item) => item.count), [1, 1]);
-  assert.deepEqual(listingFamilyTabs(listings, true).map((item) => item.count), [0, 1]);
+  assert.deepEqual(listingFamilyTabs(listings, listings.slice(0, 1)).map((item) => item.count), [0, 1]);
   assert.deepEqual(filterMarketListings(listings, "openai", "").map((item) => item.id), ["openai"]);
   assert.deepEqual(filterMarketListings(listings, "all", "opus").map((item) => item.id), ["anthropic"]);
   assert.deepEqual(filterMarketListings(listings, "all", "", ["other@example.com"]).map((item) => item.id), ["anthropic"]);
@@ -521,141 +471,46 @@ const rental = (
   pricingModel: extra.pricingModel || "free",
 });
 
-test("closed rented listings are merged over the public catalog copy", () => {
-  const publicListing = listing("public", { shareId: "share-a", status: "active", createdAt: "2026-01-02T00:00:00Z" });
-  const otherPublic = listing("other", { shareId: "share-b", createdAt: "2026-01-03T00:00:00Z" });
-  const closedRented = listing("closed", { shareId: "share-a", status: "closed", createdAt: "2026-01-01T00:00:00Z" });
-  const merged = mergeCatalogWithRentedListings([publicListing, otherPublic], [closedRented]);
-  assert.deepEqual(merged.map((item) => `${item.shareId}:${item.status}`).sort(), [
-    "share-a:closed",
-    "share-b:active",
-  ]);
-});
-
-test("owner filter matches email independently of the Share search box", () => {
+test("owner filter matches email and highlights a rental with the returned subscription ID", () => {
   const openaiRented = listing("openai-rented", {
-    shareId: "share-openai",
     ownerEmail: "alice@example.com",
-    providerFamily: "openai",
-    providerFamilies: ["openai"],
+    viewerSubscriptionId: "subscription-a",
     shareName: "alpha",
   });
-  const anthropicRented = listing("anthropic-rented", {
-    shareId: "share-anthropic",
-    ownerEmail: "bob@example.com",
-    providerFamily: "anthropic",
-    providerFamilies: ["anthropic"],
-    shareName: "bravo",
-  });
-  const openaiPublic = listing("openai-public", {
-    shareId: "share-public",
-    ownerEmail: "alice@example.com",
-    providerFamily: "openai",
-    providerFamilies: ["openai"],
-    shareName: "charlie",
-  });
-  const rentedShareIds = new Set(["share-openai"]);
-  const listings = [openaiRented, anthropicRented, openaiPublic];
+  const anthropic = listing("anthropic", { ownerEmail: "bob@example.com", shareName: "bravo" });
+  const openai = listing("openai-public", { ownerEmail: "alice@example.com", shareName: "charlie" });
+  const listings = [anthropic, openaiRented, openai];
   assert.equal(listingMatchesOwner(openaiRented, ["alice@example.com"]), true);
-  assert.equal(listingMatchesOwner(anthropicRented, ["alice@example.com"]), false);
-  assert.deepEqual(
-    catalogOwnerOptions(listings, rentedShareIds).map((item) => item.value),
-    ["alice@example.com", "bob@example.com"],
-  );
-  assert.equal(catalogOwnerOptions(listings, rentedShareIds)[0].rented, true);
-  assert.deepEqual(
-    filterMergedCatalogListings(listings, {
-      mine: false,
-      family: "all",
-      query: "",
-      owner: ["alice@example.com"],
-      rentedShareIds,
-    }).map((item) => item.id),
-    ["openai-rented", "openai-public"],
-  );
-  assert.deepEqual(
-    filterMergedCatalogListings(listings, {
-      mine: true,
-      family: "all",
-      query: "",
-      owner: ["alice@example.com", "bob@example.com"],
-      rentedShareIds,
-    }).map((item) => item.id),
-    ["openai-rented"],
-  );
+  assert.equal(listingMatchesOwner(anthropic, ["alice@example.com"]), false);
+  assert.deepEqual(catalogOwnerOptions(listings).map((item) => item.value), ["alice@example.com", "bob@example.com"]);
+  assert.equal(catalogOwnerOptions(listings)[0].rented, true);
+  assert.deepEqual(filterMarketListings(listings, "all", "", ["alice@example.com"]).map((item) => item.id), ["openai-rented", "openai-public"]);
 });
 
-test("mine filter is orthogonal to family and search", () => {
-  const openaiRented = listing("openai-rented", {
-    shareId: "share-openai",
-    providerFamily: "openai",
-    providerFamilies: ["openai"],
-    shareName: "alpha",
-  });
-  const anthropicRented = listing("anthropic-rented", {
-    shareId: "share-anthropic",
-    providerFamily: "anthropic",
-    providerFamilies: ["anthropic"],
-    shareName: "bravo",
-  });
-  const openaiPublic = listing("openai-public", {
-    shareId: "share-public",
-    providerFamily: "openai",
-    providerFamilies: ["openai"],
-    shareName: "charlie",
-  });
-  const rentedShareIds = new Set(["share-openai", "share-anthropic"]);
-  const listings = [openaiRented, anthropicRented, openaiPublic];
-  assert.deepEqual(
-    filterMergedCatalogListings(listings, { mine: true, family: "all", query: "", rentedShareIds }).map((item) => item.id),
-    ["openai-rented", "anthropic-rented"],
-  );
-  assert.deepEqual(
-    filterMergedCatalogListings(listings, { mine: true, family: "openai", query: "", rentedShareIds }).map((item) => item.id),
-    ["openai-rented"],
-  );
-  assert.deepEqual(
-    filterMergedCatalogListings(listings, { mine: true, family: "all", query: "bravo", rentedShareIds }).map((item) => item.id),
-    ["anthropic-rented"],
-  );
-});
-
-test("public Market Provider filter is independent from owner and family filters", () => {
-  const selected = listing("selected-provider", {
-    marketProviderId: "mp_selected",
-    ownerEmail: "alice@example.com",
-    providerFamily: "openai",
-  });
-  const other = listing("other-provider", {
-    marketProviderId: "mp_other",
-    ownerEmail: "alice@example.com",
-    providerFamily: "openai",
-  });
-  assert.deepEqual(
-    filterMergedCatalogListings([selected, other], {
-      mine: false,
-      family: "openai",
-      query: "",
-      owner: ["alice@example.com"],
-      marketProviderId: "mp_selected",
-      rentedShareIds: new Set(),
-    }).map((item) => item.id),
-    ["selected-provider"],
-  );
-});
-
-test("rented listings sort ahead of public catalog and attention stays first", () => {
-  const publicNew = listing("public-new", { shareId: "share-public", createdAt: "2026-03-01T00:00:00Z" });
-  const rentedHealthy = listing("rented-healthy", { shareId: "share-healthy", createdAt: "2026-01-01T00:00:00Z" });
-  const rentedFailed = listing("rented-failed", { shareId: "share-failed", createdAt: "2026-02-01T00:00:00Z" });
-  const sorted = sortMergedCatalogListings(
-    [publicNew, rentedHealthy, rentedFailed],
-    [
-      rental("healthy", { shareId: "share-healthy", status: "active_free", updatedAt: "2026-03-01T00:00:00Z" }),
-      rental("failed", { shareId: "share-failed", status: "grant_failed", updatedAt: "2026-01-01T00:00:00Z" }),
-    ],
-  );
-  assert.deepEqual(sorted.map((item) => item.id), ["rented-failed", "rented-healthy", "public-new"]);
+test("idle inventory, approval, and ownership are distinct from direct buyer availability", () => {
+  const readySeat = {
+    ...seat("seat-a"),
+    canRent: true,
+    publiclyAvailable: true,
+    rentPrerequisitesMet: true,
+    eligibility: { allowed: true, status: "allowed" },
+  } as ShareMarketSeat;
+  const approvalSeat = {
+    ...readySeat,
+    canRent: false,
+    eligibility: { allowed: false, status: "access_required" },
+  } satisfies ShareMarketSeat;
+  const offlineSeat = { ...readySeat, canRent: false, publiclyAvailable: false, rentPrerequisitesMet: false };
+  const publicListing = listing("public");
+  assert.equal(shareSeatBuyerAction(publicListing, readySeat, true), "rent");
+  assert.equal(shareSeatBuyerAction(publicListing, approvalSeat, true), "approval");
+  assert.equal(shareSeatBuyerAction(publicListing, offlineSeat, false), "unavailable");
+  assert.equal(shareSeatBuyerAction(publicListing, approvalSeat, false), "login");
+  assert.equal(shareSeatBuyerAction({ ...publicListing, isOwner: true }, readySeat, true), "unavailable");
+  assert.equal(shareSeatBuyerAction({ ...publicListing, viewerSubscriptionId: "existing" }, readySeat, true), "unavailable");
+  assert.equal(shareSeatBuyerAction(publicListing, { ...readySeat, status: "occupied" }, true), "unavailable");
+  assert.deepEqual(["rent", "login", "approval", "unavailable"].map((action) =>
+    isImmediatelyRentable(action as ReturnType<typeof shareSeatBuyerAction>)), [true, true, false, false]);
 });
 
 test("Provider rank changes only the enabled recommended order", () => {
@@ -675,16 +530,16 @@ test("Provider rank changes only the enabled recommended order", () => {
 
   for (const mode of ["off", "shadow"]) {
     assert.deepEqual(
-      sortCatalogListings(listings, [], "recommended", mode).map((item) => item.id),
+      sortCatalogListings(listings, (entry) => entry.seats, "recommended", mode).map((item) => item.id),
       ["legacy-first", "rank-first"],
     );
   }
   assert.deepEqual(
-    sortCatalogListings(listings, [], "recommended", "on").map((item) => item.id),
+    sortCatalogListings(listings, (entry) => entry.seats, "recommended", "on").map((item) => item.id),
     ["rank-first", "legacy-first"],
   );
   assert.deepEqual(
-    sortCatalogListings(listings, [], "idle", "on").map((item) => item.id),
+    sortCatalogListings(listings, (entry) => entry.seats, "idle", "on").map((item) => item.id),
     ["legacy-first", "rank-first"],
   );
 });
@@ -702,40 +557,29 @@ test("catalog pagination clamps and can locate a focused share", () => {
   assert.equal(pageForShareId(listings, "missing"), 1);
 });
 
-test("rented share ids ignore completed history", () => {
-  const ids = rentedShareIdsFromSubscriptions([
-    rental("live", { shareId: "share-live", status: "active_postpaid" }),
-    rental("done", { shareId: "share-done", status: "released" }),
-  ]);
-  assert.deepEqual([...ids], ["share-live"]);
-});
-
 test("rental history paginates five rows at a time", () => {
   const rows = Array.from({ length: 12 }, (_, index) => ({ id: `history-${index}` }));
-  const first = paginateListings(rows, 1, MARKET_RENTAL_HISTORY_PAGE_SIZE);
+  const first = paginateListings(rows, 1, 5);
   assert.equal(first.items.length, 5);
   assert.equal(first.pageCount, 3);
   assert.deepEqual(first.items.map((item) => item.id), ["history-0", "history-1", "history-2", "history-3", "history-4"]);
-  assert.equal(paginateListings(rows, 3, MARKET_RENTAL_HISTORY_PAGE_SIZE).items.length, 2);
+  assert.equal(paginateListings(rows, 3, 5).items.length, 2);
 });
 
 test("rental history page count uses the full total, not the loaded page", () => {
-  assert.equal(pageCountForSize(12, MARKET_RENTAL_HISTORY_PAGE_SIZE), 3);
-  assert.equal(pageCountForSize(5, MARKET_RENTAL_HISTORY_PAGE_SIZE), 1);
-  assert.equal(pageCountForSize(0, MARKET_RENTAL_HISTORY_PAGE_SIZE), 1);
+  assert.equal(pageCountForSize(12, 5), 3);
+  assert.equal(pageCountForSize(5, 5), 1);
+  assert.equal(pageCountForSize(0, 5), 1);
   const loaded = Array.from({ length: 5 }, (_, index) => ({ id: `history-${index}` }));
-  const first = paginateListings(loaded, 1, MARKET_RENTAL_HISTORY_PAGE_SIZE, 12);
+  const first = paginateListings(loaded, 1, 5, 12);
   assert.equal(first.page, 1);
   assert.equal(first.pageCount, 3);
   assert.equal(first.total, 12);
   assert.equal(first.items.length, 5);
-  const second = paginateListings(loaded, 2, MARKET_RENTAL_HISTORY_PAGE_SIZE, 12);
+  const second = paginateListings(loaded, 2, 5, 12);
   assert.equal(second.page, 2);
   assert.equal(second.pageCount, 3);
   assert.equal(second.items.length, 0);
-  assert.equal(rentalHistoryPageStart(1), 0);
-  assert.equal(rentalHistoryPageStart(2), 5);
-  assert.equal(rentalHistoryPageStart(2) >= loaded.length, true);
 });
 
 

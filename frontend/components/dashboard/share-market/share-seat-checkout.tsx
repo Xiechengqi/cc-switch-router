@@ -1,16 +1,6 @@
 "use client";
-/*
- * Renting a Share seat: one dialog, three steps.
- *
- *   confirm → (topup) → success
- *
- * The confirm step shows only what a buyer decides on: the price, how the
- * rental starts (trial only, or keep it after the trial), what happens when
- * the trial or month ends, and whether it can be ended early. Everything else
- * sits in the collapsed details. An expired quote is refreshed silently; the
- * buyer is only told when the price or terms actually changed.
- */
 import * as React from "react";
+import Link from "next/link";
 import { Button, Modal } from "@heroui/react";
 import { CheckCircle2, ChevronDown, CircleSlash, Info, Loader2, RefreshCw, ShieldCheck, Wallet } from "lucide-react";
 import { useAuth } from "@/components/auth/auth-provider";
@@ -18,15 +8,16 @@ import { useLocaleText } from "@/components/i18n/locale-provider";
 import { marketEligibilityFromError } from "@/components/common/seller-approval-dialog";
 import { ShareConnectCredentials } from "@/components/dashboard/share-connect-dialog";
 import { InPlaceTopup } from "@/components/market/in-place-topup";
-import { ApiError, quoteShareMarketSeat, rentShareMarketSeat } from "@/lib/api";
+import { ApiError, getShareRentalOrderStatus, quoteShareMarketSeat, rentShareMarketSeat } from "@/lib/api";
 import { readAuthState } from "@/lib/auth";
+import { shareMarketTenantHref } from "@/lib/dashboard-nav";
 import { sameLoginContext } from "@/lib/password-auth";
 import { formatUnitsCentsDown, formatUnitsCentsUp, suggestedTopupAmount } from "@/lib/market-wallet-money";
 import { formatMarketPrice } from "@/lib/market-money";
 import { notifyMarketBalanceChanged } from "@/lib/market-balance-events";
 import { shareCheckoutState, isWalletQuoteConflict, isUnknownShareCheckoutError } from "@/lib/share-checkout";
 import { SHARE_APP_LABELS } from "@/lib/share-app";
-import type { MarketEligibility, ShareMarketListing, ShareMarketRentAppService, ShareMarketRentQuote, ShareMarketSeat } from "@/lib/types";
+import type { MarketEligibility, ShareMarketListing, ShareMarketRentAppService, ShareMarketRentQuote, ShareMarketSeat, ShareRentalOrderStatus } from "@/lib/types";
 import { formatTokenMillions } from "@/lib/token-units";
 import { formatUsdLimit } from "@/lib/share-value-quota";
 import { cn } from "@/lib/utils";
@@ -47,8 +38,7 @@ import {
 export type ShareCheckoutSeat = { listing: ShareMarketListing; seat: ShareMarketSeat };
 type RentTarget = ShareCheckoutSeat & { quote: ShareMarketRentQuote; idempotencyKey: string };
 type Step = "confirm" | "topup";
-type Outcome = "trialOnly" | "trial" | "paid" | "free";
-type Success = { item?: ShareCheckoutSeat; outcome: Outcome; trialHours: string };
+type Receipt = ShareRentalOrderStatus & { subdomain?: string };
 
 function rentAppLabel(app: string) {
   return isCoreShareApp(app) ? SHARE_APP_LABELS[app] : app;
@@ -74,8 +64,9 @@ function termsFingerprint(quote: ShareMarketRentQuote) {
   return JSON.stringify([
     o.pricingModel, o.dailyRateMinor ?? null, o.cyclePriceMinor ?? null, o.serviceDurationDays ?? null,
     o.parallelLimit ?? null, o.tokenLimit ?? null, o.tokenPeriod, o.valueQuota ?? null,
-    o.trial?.tokenBudget ?? null, o.trial?.valueBudgetUsdMicros ?? null, quote.trialSecondsRemaining > 0,
+    o.trial?.tokenBudget ?? null, o.trial?.valueBudgetUsdMicros ?? null, quote.trialSecondsRemaining,
     o.terminationPolicy?.rateBps ?? null, o.terminationPolicy?.earlyTermination ?? null,
+    o.service.apps, o.service.allowedOperations ?? null,
   ]);
 }
 
@@ -102,7 +93,7 @@ export function useShareSeatCheckout({
   const [afterTrial, setAfterTrial] = React.useState<ShareAfterTrial>("end");
   const [step, setStep] = React.useState<Step>("confirm");
   const [topupBusy, setTopupBusy] = React.useState(false);
-  const [success, setSuccess] = React.useState<Success | null>(null);
+  const [receipt, setReceipt] = React.useState<Receipt | null>(null);
   const [busySeatId, setBusySeatId] = React.useState("");
   const [error, setError] = React.useState("");
   const [rentNotice, setRentNotice] = React.useState("");
@@ -119,11 +110,38 @@ export function useShareSeatCheckout({
     pending.current = null;
     setStateScope(scope);
     setRentTarget(null); setQuoting(null); setBusySeatId(""); setUnknown(false); setError(""); setRentNotice("");
-    setStep("confirm"); setSuccess(null); setTopupBusy(false);
+    setStep("confirm"); setReceipt(null); setTopupBusy(false);
     const recovery = scope ? readShareCheckoutRecovery(scope) : null;
     if (recovery?.pending) { pending.current = recovery.pending; setUnknown(true); }
     return () => { ++generation.current; quoteController.current?.abort(); };
   }, [scope]);
+  const receiptId = receipt?.subscriptionId;
+  const receiptState = receipt?.state;
+  React.useEffect(() => {
+    if (!scope || stateScope !== scope || !receiptId || receiptState !== "pending") return;
+    const controller = new AbortController();
+    let timer: number;
+    const refresh = async () => {
+      if (document.visibilityState === "visible") {
+        try {
+          const next = await getShareRentalOrderStatus(receiptId, controller.signal);
+          if (controller.signal.aborted) return;
+          if (next.subscriptionId === receiptId && next.state !== "pending") {
+            setReceipt((current) => current?.subscriptionId === receiptId ? { ...current, state: next.state } : current);
+            return;
+          }
+        } catch (reason) {
+          if (reason instanceof ApiError && [401, 403, 404].includes(reason.status)) return;
+        }
+      }
+      if (!controller.signal.aborted) timer = window.setTimeout(() => void refresh(), 3_000);
+    };
+    timer = window.setTimeout(() => void refresh(), 3_000);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [receiptId, receiptState, scope, stateScope]);
   const guard = () => {
     const epoch = generation.current;
     const auth = readAuthState();
@@ -149,7 +167,7 @@ export function useShareSeatCheckout({
       if (!current()) return;
       const draft = readShareCheckoutRecovery(scope)?.draft;
       const sameSeat = draft?.shareId === item.listing.shareId && draft.seatId === item.seat.id;
-      setStale(false); setUnknown(false); setStep("confirm"); setSuccess(null);
+      setStale(false); setUnknown(false); setStep("confirm"); setReceipt(null);
       setRentAutoRenew(sameSeat ? draft.autoRenew : false);
       setAfterTrial(sameSeat && draft.afterTrial ? draft.afterTrial : "end");
       onPresented?.();
@@ -199,15 +217,6 @@ export function useShareSeatCheckout({
 
   const trialOnlyFor = (target: RentTarget | null) => !!target && offersTrialOnly(target.quote) && afterTrial === "end";
   const autoRenewFor = (target: RentTarget | null) => !!target && target.quote.offer.pricingModel === "prepaid_calendar_month" && !trialOnlyFor(target);
-  const outcomeFor = (target: RentTarget | null, request: { afterTrial?: ShareAfterTrial }): Outcome => {
-    if (request.afterTrial === "end") return "trialOnly";
-    // Only seats with trial time left are sent with an after-trial choice.
-    if (request.afterTrial === "continue") return "trial";
-    if (!target) return "paid";
-    if (isFreeOffer(target.quote.offer)) return "free";
-    return target.quote.trialSecondsRemaining > 0 ? "trial" : "paid";
-  };
-
   const confirmRent = async () => {
     if (flight.current || (!rentTarget && !pending.current)) return;
     const current = guard();
@@ -243,11 +252,10 @@ export function useShareSeatCheckout({
       pending.current = null; setUnknown(false);
       clearShareCheckoutRecovery(scope);
       if (actor) notifyMarketBalanceChanged(actor);
-      const item = target ?? restoreTarget?.(request);
-      setSuccess({
-        item: item ? { listing: item.listing, seat: item.seat } : undefined,
-        outcome: outcomeFor(target, request),
-        trialHours: target ? (target.quote.trialSecondsRemaining / 3_600).toFixed(1) : "",
+      setReceipt({
+        subscriptionId: result.subscriptionId,
+        state: result.state ?? "pending",
+        subdomain: (target ?? restoreTarget?.(request))?.listing.subdomain,
       });
       setRentTarget(null); setRentNotice(""); setStale(false); setStep("confirm");
       // A refresh failure must not turn a successful purchase into an unknown purchase.
@@ -295,11 +303,11 @@ export function useShareSeatCheckout({
     if (flight.current || pending.current || topupBusy) return;
     clearShareCheckoutRecovery(scope);
     setRentTarget(null); setRentAutoRenew(false); setRentNotice(""); setStale(false); setError("");
-    setStep("confirm"); setSuccess(null);
+    setStep("confirm"); setReceipt(null);
   };
   const restored = React.useRef("");
   React.useEffect(() => {
-    if (!scope || rentTarget || quoting || unknown || success || flight.current || pending.current) return;
+    if (!scope || rentTarget || quoting || unknown || receipt || flight.current || pending.current) return;
     const draft = readShareCheckoutRecovery(scope)?.draft;
     if (!draft) return;
     const key = `${scope}:${draft.shareId}:${draft.seatId}`;
@@ -308,7 +316,7 @@ export function useShareSeatCheckout({
       restored.current = key;
       void open(target);
     }
-  }, [scope, restoreTarget, rentTarget, quoting, unknown, success]);
+  }, [scope, restoreTarget, rentTarget, quoting, unknown, receipt]);
 
   const visible = stateScope === scope && login === valueReadinessActor();
   const busy = !!busySeatId || topupBusy;
@@ -367,7 +375,7 @@ export function useShareSeatCheckout({
     : { tone: "calm" as const, text: t("shareRent.terms.allowed", { rate: policy.rateBps / 100 }) };
 
   const action: "retry" | "topup" | "confirm" = unknown ? "confirm"
-    : checkout.unsupported ? "retry" : shortfall ? "topup" : "confirm";
+    : stale || checkout.unsupported ? "retry" : shortfall ? "topup" : "confirm";
   const confirmLabel = unknown ? t("shareCheckout.retry")
     : isFree ? t("shareRent.action.free")
     : trialOnly ? t("shareRent.action.trialOnly")
@@ -377,9 +385,9 @@ export function useShareSeatCheckout({
   const topupAmount = funding ? suggestedTopupAmount(funding.shortfallUnits) : null;
   const requiredUnits = funding ? (BigInt(funding.availableUnits) + BigInt(funding.shortfallUnits)).toString() : "0";
 
-  const isOpen = visible && !passwordSettingsOpen && (!!rentTarget || !!quoting || unknown || !!success);
-  const title = success
-    ? t(success.outcome === "trialOnly" ? "shareRent.success.trialOnly" : success.outcome === "trial" ? "shareRent.success.trial" : "shareRent.success.rented")
+  const isOpen = visible && !passwordSettingsOpen && (!!rentTarget || !!quoting || unknown || !!receipt);
+  const title = receipt
+    ? t(`shareRent.receipt.${receipt.state}`)
     : step === "topup" ? t("shareRent.topup.title")
     : rentTarget ? t("shareRent.title", { position: rentTarget.quote.offer.seatPosition })
     : t("shareMarket.rentConfirm.title");
@@ -391,10 +399,10 @@ export function useShareSeatCheckout({
         <Modal.Header>
           <div className="min-w-0 pr-8">
             <Modal.Heading className="flex items-center gap-2 break-words">
-              {success ? <CheckCircle2 className="size-5 shrink-0 text-success" aria-hidden /> : step === "topup" ? <Wallet className="size-5 shrink-0 text-muted-foreground" aria-hidden /> : null}
+              {receipt?.state === "ready" ? <CheckCircle2 className="size-5 shrink-0 text-success" aria-hidden /> : step === "topup" ? <Wallet className="size-5 shrink-0 text-muted-foreground" aria-hidden /> : null}
               {title}
             </Modal.Heading>
-            {rentTarget && !success ? <p className="mt-1 truncate text-xs text-muted-foreground" title={rentTarget.quote.offer.shareName}>{rentTarget.quote.offer.shareName}</p> : null}
+            {rentTarget ? <p className="mt-1 truncate text-xs text-muted-foreground" title={rentTarget.quote.offer.shareName}>{rentTarget.quote.offer.shareName}</p> : null}
           </div>
         </Modal.Header>
         <Modal.Body className="grid min-h-0 min-w-0 flex-1 content-start gap-4 overflow-y-auto overscroll-contain sm:max-h-[76dvh]">
@@ -402,8 +410,8 @@ export function useShareSeatCheckout({
           {unknown ? <p role="alert" className="rounded-lg bg-warning/10 px-3 py-2 text-sm text-amber-900">{t("shareCheckout.unknown")}</p> : null}
           {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
 
-          {success ? (
-            <SuccessStep success={success} />
+          {receipt ? (
+            <ReceiptStep receipt={receipt} />
           ) : step === "topup" && rentTarget && funding ? (
             <InPlaceTopup
               active={isOpen && step === "topup"}
@@ -436,7 +444,7 @@ export function useShareSeatCheckout({
                       <label
                         key={value}
                         className={cn(
-                          "grid min-h-11 cursor-pointer content-start gap-0.5 rounded-xl border px-3 py-2.5 transition-all duration-200 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent has-[:focus-visible]:ring-offset-2",
+                          "grid min-h-11 cursor-pointer content-start gap-0.5 rounded-xl border px-3 py-2.5 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-inset has-[:focus-visible]:ring-ring",
                           afterTrial === value ? "border-accent bg-accent/5 shadow-[0_4px_14px_rgba(0,82,255,0.12)]" : "border-border hover:border-accent/30",
                           (busy || unknown) && "cursor-not-allowed opacity-60",
                         )}
@@ -467,7 +475,7 @@ export function useShareSeatCheckout({
                   </span>
                   <span className="relative shrink-0">
                     <input type="checkbox" className="peer sr-only" checked={rentAutoRenew} disabled={busy || unknown} onChange={(event) => setRentAutoRenew(event.target.checked)} />
-                    <span className="block h-6 w-11 rounded-full bg-slate-300 transition-colors after:absolute after:left-1 after:top-1 after:size-4 after:rounded-full after:bg-white after:content-[''] after:transition-transform peer-checked:bg-accent peer-checked:after:translate-x-5 peer-focus-visible:ring-2 peer-focus-visible:ring-accent peer-focus-visible:ring-offset-2" aria-hidden />
+                    <span className="block h-6 w-11 rounded-full bg-slate-300 transition-colors after:absolute after:left-1 after:top-1 after:size-4 after:rounded-full after:bg-white after:content-[''] after:transition-transform peer-checked:bg-accent peer-checked:after:translate-x-5 peer-focus-visible:ring-2 peer-focus-visible:ring-inset peer-focus-visible:ring-ring" aria-hidden />
                   </span>
                 </label>
               ) : null}
@@ -490,7 +498,7 @@ export function useShareSeatCheckout({
               {rentNotice ? <p role="status" className="rounded-lg bg-accent/5 px-3 py-2 text-sm leading-5 text-accent">{rentNotice}</p> : null}
 
               <details className="group rounded-xl bg-muted/40 px-3">
-                <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 rounded-sm py-2 text-sm font-medium text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
+                <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 rounded-sm py-2 text-sm font-medium text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
                   <span className="flex min-w-0 items-center gap-2">
                     <Info className="size-4 shrink-0" aria-hidden />
                     <span className="whitespace-nowrap">{t("shareMarket.rentConfirm.details")}</span>
@@ -539,8 +547,13 @@ export function useShareSeatCheckout({
           ) : null}
         </Modal.Body>
         <Modal.Footer className="flex-wrap justify-between gap-2">
-          {success ? (
-            <Button className="ml-auto min-h-11" variant="primary" onPress={closeRentDialog}>{t("shareRent.done")}</Button>
+          {receipt ? (
+            <>
+              <Button className="min-h-11" variant="ghost" onPress={closeRentDialog}>{t("shareRent.done")}</Button>
+              <Link href={shareMarketTenantHref(receipt.subscriptionId)} className="button button--primary min-h-11" onClick={closeRentDialog}>
+                {t("shareRent.receipt.open")}
+              </Link>
+            </>
           ) : step === "topup" ? (
             <Button className="min-h-11" variant="ghost" isDisabled={busy} onPress={() => { setStep("confirm"); setError(""); }}>{t("shareRent.topup.back")}</Button>
           ) : (
@@ -568,27 +581,22 @@ export function useShareSeatCheckout({
       </Modal.Dialog>
     </Modal.Container>
   </Modal.Backdrop>);
-  return { open, dialog, busySeatId: visible ? busySeatId : "", error: visible ? error : "", setError, interactionActive: visible && (!!rentTarget || !!quoting || !!busySeatId || unknown || !!success) };
+  return { open, dialog, busySeatId: visible ? busySeatId : "", error: visible ? error : "", setError, interactionActive: visible && (!!rentTarget || !!quoting || !!busySeatId || unknown || !!receipt) };
 }
 
-function SuccessStep({ success }: { success: Success }) {
+function ReceiptStep({ receipt }: { receipt: Receipt }) {
   const { t } = useLocaleText();
-  const subdomain = success.item?.listing.subdomain;
   return (
     <div className="grid gap-4">
-      <p className="text-sm leading-6">
-        {success.outcome === "trialOnly" ? (success.trialHours ? t("shareRent.success.trialOnlyBody", { hours: success.trialHours }) : t("shareRent.success.trialOnlyBodyNoHours"))
-          : success.outcome === "trial" ? (success.trialHours ? t("shareRent.success.trialBody", { hours: success.trialHours }) : t("shareRent.success.trialBodyNoHours"))
-          : t("shareRent.success.paidBody")}
+      <p role="status" className="text-sm leading-6">
+        {t(`shareRent.receipt.${receipt.state}Body`)}
       </p>
-      {subdomain ? (
+      {receipt.state === "ready" && receipt.subdomain ? (
         <section className="grid gap-3 rounded-xl border border-border px-4 py-3">
           <h3 className="text-sm font-semibold">{t("shareRent.success.connect")}</h3>
-          <ShareConnectCredentials subdomain={subdomain} />
-          <p className="text-xs leading-5 text-muted-foreground">{t("shareRent.success.activation")}</p>
+          <ShareConnectCredentials subdomain={receipt.subdomain} />
         </section>
       ) : null}
-      <p className="text-xs leading-5 text-muted-foreground">{t("shareRent.success.manage")}</p>
     </div>
   );
 }

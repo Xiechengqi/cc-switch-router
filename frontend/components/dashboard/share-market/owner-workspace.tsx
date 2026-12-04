@@ -1647,6 +1647,7 @@ export function ShareMarketOwnerWorkspace({
     {({ renderListingActions, openReopenListing, error }) => {
       const listingOccupancyLabel = (listing: ShareMarketListing) => {
         if (listing.status === "closed") return t("shareMarket.closed");
+        if (listing.shareOnline && listing.serviceState === "unavailable") return t("shareMarket.blockReason.service_unavailable");
         const counts = listingOccupancyCounts(listing);
         return t("shareMarket.catalog.occupancy", { idle: counts.idle, total: counts.total || listing.seats.length });
       };

@@ -9,15 +9,21 @@ import * as React from "react";
 import { useAuth } from "@/components/auth/auth-provider";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import { RentalAuditWorkspace, type RentalAuditConfig } from "@/components/market/rental-audit-workspace";
+import { readAuthState } from "@/lib/auth";
 import { AUDIT_ATTENTION, AUDIT_STATUSES, getRentalAudit, getRentalAuditDetail, type AuditDetail, type AuditRecord } from "@/lib/client-rental-audit";
 import { rentalAuditMessagesEn } from "@/lib/client-rental-audit-messages";
 import { formatWalletUnits } from "@/lib/market-wallet-money";
 import type { MessageKey } from "@/lib/i18n";
+import { useLoginContextKey } from "@/lib/use-login-context";
 
 /** The Router owner, or nobody. Shared by the market tabs and this panel. */
 export function useRentalAuditActor() {
   const { session } = useAuth();
-  return session?.authenticated && session.canAuditClientMarket === true ? session.user?.id : undefined;
+  const login = useLoginContextKey();
+  const browserEmail = readAuthState().email?.trim().toLowerCase();
+  if (!session?.authenticated || session.canAuditClientMarket !== true || !session.user) return undefined;
+  if (browserEmail && browserEmail !== session.user.email.trim().toLowerCase()) return undefined;
+  return `${session.user.id}:${login}`;
 }
 
 /** Remounted per account so no previous owner's emails or money remain. */

@@ -88,10 +88,9 @@ try {
     return json(route, {});
   });
   const panel = () => page.getByTestId("client-rental-audit");
-  const rows = () => panel().getByTestId("rental-audit-row");
+  const rows = () => panel().locator("tbody tr[data-record-key]");
   const detail = () => page.getByTestId("rental-audit-detail");
-  const detailDialog = () => page.getByRole("dialog", { name: "Rental audit details", exact: true });
-  const toggle = () => rows().first().getByRole("button");
+  const toggle = () => rows().first().locator("[data-record-expand]");
   // The audit is an Owner-only tab beside "My listings"; it reads only while selected.
   const auditTab = () => page.getByRole("tab", { name: /^(Rental audit|租用审计)$/ });
   const openAudit = async () => {
@@ -149,8 +148,9 @@ try {
   await panel().getByRole("button", { name: "Reset", exact: true }).click(); await panel().getByText("53 matching records · page 1 / 11", { exact: true }).waitFor();
   await rows().first().getByText("historical-client-1", { exact: true }).click();
   await detail().getByText("Identity captured at order creation", { exact: false }).waitFor();
-  assert.equal(await toggle().getAttribute("aria-haspopup"), "dialog");
-  assert.equal(await detailDialog().count(), 1, "details use a dialog without growing the five-row list");
+  assert.equal(await toggle().getAttribute("aria-expanded"), "true");
+  assert.equal(await rows().first().locator("xpath=following-sibling::tr[1]").getByTestId("rental-audit-detail").count(), 1,
+    "the detail belongs to the row immediately above it");
   await detail().getByText("$0.05 / month", { exact: true }).waitFor();
   await detail().getByText("Manual / ends at period expiry", { exact: true }).waitFor();
   assert.ok(await detail().getByText("$0.005", { exact: true }).count() > 0);
@@ -164,15 +164,14 @@ try {
   const termination = page.getByRole("dialog", { name: "Client termination", exact: true });
   await termination.getByRole("alert").waitFor(); await termination.getByRole("button", { name: "Close", exact: true }).click();
   assert.equal(await detail().count(), 1, "closing termination returns to the audit details");
-  await page.keyboard.press("Escape"); await detail().waitFor({ state: "hidden" });
+  await toggle().click(); await detail().waitFor({ state: "hidden" });
   await toggle().focus(); await page.keyboard.press("Enter"); await detail().getByText("$0.05 / month", { exact: true }).waitFor();
-  await page.keyboard.press("Escape"); await detail().waitFor({ state: "hidden" });
+  await page.keyboard.press("Enter"); await detail().waitFor({ state: "hidden" });
   await toggle().focus(); await page.keyboard.press("Space"); await detail().getByText("$0.05 / month", { exact: true }).waitFor();
-  await page.keyboard.press("Escape"); await detail().waitFor({ state: "hidden" });
   await rows().nth(1).getByRole("button").click();
   await detail().getByText("lease:original-client-2", { exact: true }).waitFor();
-  assert.equal(await detail().count(), 1, "only the selected rental has a detail dialog");
-  await page.keyboard.press("Escape"); await detail().waitFor({ state: "hidden" });
+  assert.equal(await detail().count(), 1, "opening a second rental collapses the first");
+  assert.equal(await toggle().getAttribute("aria-expanded"), "false");
   await panel().getByRole("button", { name: "Next", exact: true }).click();
   await panel().getByText("53 matching records · page 2 / 11", { exact: true }).waitFor();
   assert.equal(await detail().count(), 0, "pagination never restores a previous detail");
@@ -181,8 +180,7 @@ try {
 
   auditFailure = true; await panel().getByRole("button", { name: "Refresh audit", exact: true }).click();
   await panel().getByRole("alert").waitFor();
-  await page.getByRole("listbox", {name:"Continent",exact:true}).waitFor();
-  assert.equal(await page.getByRole("button",{name:"Add host",exact:true}).count(),0);
+  assert.equal(await auditTab().getAttribute("aria-selected"), "true");
   auditFailure = false; await panel().getByRole("button", { name: "Refresh audit", exact: true }).click();
   await panel().getByRole("alert").waitFor({ state: "hidden" });
 
@@ -199,7 +197,7 @@ try {
   });
   await switchActor("buyer"); await panel().waitFor({ state: "hidden" }); await detail().waitFor({ state: "hidden" });
   releaseDetail?.(); holdDetail = false;
-  await switchActor("admin"); await page.getByRole("listbox", { name: "Continent", exact: true }).waitFor();
+  await switchActor("admin"); await page.getByRole("tab", { name: "Shop for a Client", exact: true }).waitFor();
   assert.equal(await panel().count(), 0);
   await switchActor(""); await goto(undefined, false); assert.equal(await panel().count(), 0);
   await switchActor("owner"); await openAudit(); await panel().getByText("53 matching records · page 1 / 11", { exact: true }).waitFor();
@@ -212,13 +210,13 @@ try {
     const before = await panel().boundingBox();
     await toggle().focus(); await page.keyboard.press("Enter");
     await detail().getByText("original-provider@example.test", { exact: true }).waitFor();
-    const box = await detail().boundingBox(); assert.ok(box.x >= 0 && box.x + box.width <= width + 1, `detail dialog overflows at ${locale}/${width}`);
+    const box = await detail().boundingBox(); assert.ok(box.x >= 0 && box.x + box.width <= width + 1, `detail row overflows at ${locale}/${width}`);
     const after = await panel().boundingBox();
-    assert.equal(before.height, after.height, `details must not grow the fixed audit card at ${locale}/${width}`);
+    assert.ok(after.height > before.height, `detail row expands the table at ${locale}/${width}`);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `detail page overflow at ${locale}/${width}`);
-    await page.keyboard.press("Escape"); await detail().waitFor({ state: "hidden" });
+    await toggle().click(); await detail().waitFor({ state: "hidden" });
   }
   assert.equal(writes.length, 0, `audit must remain read-only: ${writes.join(",")}`);
   assert.deepEqual(errors, []);
-  console.log("Client rental audit: fixed-height five-row list, filter and lazy detail dialogs, click/keyboard access, Owner-only capability, numbered pages and direct jumps, exact sub-cent money, independent paged periods/events, termination entry, isolated failures, revoked-access clearing, account-change cancellation, no screenshots, private browser storage or writes; EN/ZH at six widths passed");
+  console.log("Client rental audit: five records per page, lazy inline details, keyboard controls, Owner access, page jump, exact amounts, period and event pagination, termination, error recovery and account changes passed");
 } finally { releaseDetail?.(); await page?.close(); await browser?.close(); await new Promise(resolve => server.close(resolve)); }

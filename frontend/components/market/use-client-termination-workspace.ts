@@ -25,11 +25,13 @@ export function useClientTerminationWorkspace(actor?: string) {
   }, [actor]);
   React.useEffect(() => {
     generation.current++; request.current?.abort(); request.current = null; signature.current = "";
-    setLoaded(null); setError(false); void refresh();
+    setLoaded(null); setError(false);
+    if (!actor) return;
+    void refresh();
     const tick = () => { if (document.visibilityState === "visible") void refresh(); };
     const timer = window.setInterval(tick, 20000);
     document.addEventListener("visibilitychange", tick);
     return () => { generation.current++; request.current?.abort(); window.clearInterval(timer); document.removeEventListener("visibilitychange", tick); };
-  }, [refresh]);
+  }, [actor, refresh]);
   return { workspace: loaded && loaded.actor === actor ? loaded.value : null, error, revision, refresh };
 }

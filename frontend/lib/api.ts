@@ -102,6 +102,7 @@ import type {
   ShareMarketReopenListingInput,
   ShareMarketReopenListingResponse,
   ShareMarketRentQuote,
+  ShareRentalOrderStatus,
   MarketAccessDashboard,
   MarketAccessInboxSummary,
   MarketAccessRequest,
@@ -1664,9 +1665,10 @@ export async function getShareMarketOwnedListings(signal?: AbortSignal) {
   );
 }
 
-export async function getShareMarketRentedListings(signal?: AbortSignal) {
+export async function getShareMarketRentedListings(signal?: AbortSignal, shareId?: string) {
+  const query = shareId ? `?${new URLSearchParams({ shareId })}` : "";
   return fetchShareMarketCached<ShareMarketOwnedListings>(
-    "/v1/share-market/me/rented-listings",
+    `/v1/share-market/me/rented-listings${query}`,
     signal,
   );
 }
@@ -1688,6 +1690,21 @@ export async function getShareMarketOwnedShares(signal?: AbortSignal) {
   return parseJson<ShareMarketOwnedShare[]>(
     await authFetch("/v1/share-market/owned-shares", { cache: "no-store", signal }),
   );
+}
+
+export async function getShareMarketSellerSummary(signal?: AbortSignal) {
+  return parseJson<{ canSell: boolean }>(await authFetch("/v1/share-market/me/seller-summary", {
+    cache: "no-store", signal,
+  }, readAuthState()));
+}
+
+export async function getShareRentalOrderStatus(id: string, signal?: AbortSignal, legacyShareId = false) {
+  const path = `/v1/share-market/me/subscriptions/${encodeURIComponent(id)}`;
+  const timeout = AbortSignal.timeout(10_000);
+  return parseJson<ShareRentalOrderStatus>(await authFetch(legacyShareId ? `${path}?legacyShareId=true` : path, {
+    cache: "no-store",
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+  }, readAuthState()));
 }
 
 export async function createShareMarketListing(shareId: string, seats: ShareMarketSeatInput[]) {
@@ -1776,7 +1793,7 @@ export async function rentShareMarketSeat(
   afterTrial: "continue" | "end" = "continue",
 ) {
   const actor = readAuthState();
-  return parseJson<{ ok: true; subscriptionId: string; replayed: boolean }>(
+  return parseJson<{ ok: true; replayed: boolean } & ShareRentalOrderStatus>(
     await authFetch(`/v1/share-market/seats/${encodeURIComponent(seatId)}/rent`, {
       method: "POST",
       signal: AbortSignal.timeout(25_000),

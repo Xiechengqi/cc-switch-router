@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Button, Modal, TextArea } from "@heroui/react";
+import { Alert, Button, Modal, TextArea } from "@heroui/react";
 import { CompactSelect } from "@/components/common/compact-select";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import { ClientUpgradeControl } from "@/components/dashboard/client-upgrade-button";
@@ -42,6 +42,7 @@ export function LeaseActions({
   const [busy, setBusy] = React.useState(false);
   const [message, setMessage] = React.useState("");
   const [error, setError] = React.useState("");
+  const shareImpact = preview?.preview.shareImpact;
   const openHref = "/client-market/leases/" + encodeURIComponent(id) + "/open";
   const reset = () => {
     setError("");
@@ -117,13 +118,15 @@ export function LeaseActions({
       {!ending && status}
       <Modal.Backdrop
         isOpen={ending}
+        isDismissable={!busy}
         onOpenChange={(v) => {
           if (!busy) setEnding(v);
         }}
       >
         <Modal.Container placement="center">
           <Modal.Dialog className="w-[min(460px,calc(100vw-2rem))]">
-            <Modal.Header>
+            <Modal.CloseTrigger isDisabled={busy} />
+            <Modal.Header className="pr-12">
               <Modal.Heading>{t("online.end")}</Modal.Heading>
             </Modal.Header>
             <Modal.Body className="grid gap-3">
@@ -138,6 +141,27 @@ export function LeaseActions({
                     {t("clientTermination.return")} ·{" "}
                     {formatWalletUnits(preview.preview.returnUnits, "$", locale)}
                   </p>
+                  {shareImpact && (shareImpact.listedShares > 0 || shareImpact.openSeatRentals > 0) ? (
+                    <Alert status="warning">
+                      <div className="grid w-full min-w-0 gap-1">
+                        <p className="font-medium">{t("clientTermination.shareImpact")}</p>
+                        <dl className="grid gap-1 text-xs tabular-nums">
+                          {shareImpact.listedShares > 0 ? (
+                            <div className="flex justify-between gap-3">
+                              <dt>{t("clientTermination.shareImpactListings")}</dt>
+                              <dd>{shareImpact.listedShares.toLocaleString(locale)}</dd>
+                            </div>
+                          ) : null}
+                          {shareImpact.openSeatRentals > 0 ? (
+                            <div className="flex justify-between gap-3">
+                              <dt>{t("clientTermination.shareImpactRentals")}</dt>
+                              <dd>{shareImpact.openSeatRentals.toLocaleString(locale)}</dd>
+                            </div>
+                          ) : null}
+                        </dl>
+                      </div>
+                    </Alert>
+                  ) : null}
                   <div className="grid gap-1.5">
                     <span className="text-xs font-medium text-muted-foreground">{t("clientTermination.reason")}</span>
                     <CompactSelect
@@ -170,10 +194,12 @@ export function LeaseActions({
               {status}
             </Modal.Body>
             <Modal.Footer>
-              <Button variant="ghost" isDisabled={busy} onPress={() => setEnding(false)}>
+              <Button variant="ghost" className="min-h-11" isDisabled={busy} onPress={() => setEnding(false)}>
                 {t("common.cancel")}
               </Button>
               <Button
+                variant="primary"
+                className="min-h-11"
                 isDisabled={busy || (reason !== "voluntary" && !terminationExplanationValid(claim))}
                 onPress={() =>
                   void run(async () => {

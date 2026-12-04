@@ -262,43 +262,27 @@ fn activate(c: &Connection, id: &str, l: &Rental, now: i64) -> Result<(), AppErr
     if let Some(contract) = wallet::contract_for_product_tx(c, "client_host", &l.id)? {
         wallet::activate_contract_tx(c, &contract, &at, &at)?;
     }
-    let days: Option<u32> = c
+    let (days, free_seconds): (Option<u32>, i64) = c
         .query_row(
-            "SELECT q.free_days FROM online_client_leases r JOIN online_client_quotes q ON q.id=r.quote_id WHERE r.id=?1",
+            "SELECT q.free_days, r.grant_until-r.created_at
+             FROM online_client_leases r JOIN online_client_quotes q ON q.id=r.quote_id WHERE r.id=?1",
             params![l.id],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .market()?;
     if let Some(days) = days {
-        if crate::market_common::free_usage_remaining_tx(
+        if !crate::market_common::claim_free_usage_tx(
             c,
             &l.buyer,
             &l.seller,
             "client_host",
             id,
             days,
+            free_seconds,
             &at,
-        )? < l.until - now
-        {
+        )? {
             return fence(c, id, &l.id, now);
         }
-        let seconds = crate::market_common::claim_free_usage_tx(
-            c,
-            &l.buyer,
-            &l.seller,
-            "client_host",
-            id,
-            days,
-            &at,
-        )?;
-        if seconds <= 0 {
-            return Err(conflict("free allowance unavailable at activation"));
-        }
-        c.execute(
-            "UPDATE online_client_leases SET grant_until=min(grant_until,?2) WHERE id=?1",
-            params![l.id, now + seconds],
-        )
-        .market()?;
     }
     c.execute("UPDATE online_client_leases SET state='active',activated_at=?2 WHERE id=?1 AND state='starting'",params![l.id,now]).market()?;
     c.execute("UPDATE public_hosts SET lifecycle='active',revision=revision+1,updated_at=?2 WHERE subject_id=?1 AND kind='client' AND lifecycle='disabled'",params![l.id,at]).market()?;
@@ -1220,6 +1204,59 @@ mod tests {
         let migrated = current(&conn, "physical").unwrap().unwrap();
         assert_eq!(migrated.id, lease.id);
         assert_eq!(migrated.management_version, 2);
+    }
+
+    #[test]
+    fn finite_free_quotes_reserve_supplier_allowance_until_activation() {
+        let conn = crate::test_support::database().unwrap();
+        let tx = conn.transaction().unwrap();
+        listed(&tx);
+        crate::test_support::online_listing(&tx, "second", "owner", "owner@example.org");
+        tx.execute(
+            "UPDATE online_client_listings SET free_days=CASE installation_id WHEN 'physical' THEN 1 ELSE 2 END",
+            [],
+        )
+        .unwrap();
+
+        let buyer = actor("alpha");
+        let quote = |id| {
+            create_quote(
+                &tx,
+                id,
+                &buyer,
+                &Quote {
+                    revision: 1,
+                    auto_renew: false,
+                },
+            )
+            .unwrap()
+        };
+        let first = quote("physical");
+        let stale = quote("second");
+        assert_eq!(first["terms"]["freeSecondsRemaining"], 86_400);
+        assert_eq!(stale["terms"]["freeSecondsRemaining"], 172_800);
+        commit_quote(&tx, first["id"].as_str().unwrap(), &buyer, false).unwrap();
+        assert!(matches!(
+            commit_quote(&tx, stale["id"].as_str().unwrap(), &buyer, false),
+            Err(AppError::Conflict(_))
+        ));
+
+        let second = quote("second");
+        assert_eq!(second["terms"]["freeSecondsRemaining"], 86_400);
+        commit_quote(&tx, second["id"].as_str().unwrap(), &buyer, false).unwrap();
+        let granted = || {
+            tx.query_row(
+            "SELECT granted_seconds FROM market_free_usage_ledgers WHERE scope_kind='supplier' AND buyer_user_id='alpha' AND supplier_user_id='owner'",
+            [],
+            |row| row.get::<_, i64>(0),
+        ).unwrap()
+        };
+        for (id, total) in [("second", 86_400), ("physical", 172_800)] {
+            let rental = current(&tx, id).unwrap().unwrap();
+            activate(&tx, id, &rental, stamp()).unwrap();
+            assert_eq!(current(&tx, id).unwrap().unwrap().state, "active");
+            assert_eq!(granted(), total);
+        }
     }
 
     #[test]

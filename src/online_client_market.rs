@@ -51,7 +51,12 @@ async fn actor(s: &ServerState, h: &HeaderMap) -> Result<AuthSession, AppError> 
 }
 pub fn router() -> Router<ServerState> {
     Router::new()
-        .route("/v1/client-market/online/listings", get(listings))
+        .route(
+            "/v1/client-market/online/listings",
+            get(listings).layer(axum::middleware::from_fn(
+                crate::client_market_audit::private_response,
+            )),
+        )
         .route(
             "/v1/client-market/online/installations/:id/preflight",
             post(preflight),
@@ -84,7 +89,12 @@ pub fn router() -> Router<ServerState> {
             post(quote),
         )
         .route("/v1/client-market/online/quotes/:id/commit", post(commit))
-        .route("/v1/client-market/online/leases", get(mine))
+        .route(
+            "/v1/client-market/online/leases",
+            get(mine).layer(axum::middleware::from_fn(
+                crate::client_market_audit::private_response,
+            )),
+        )
         .route(
             "/v1/client-market/online/seller-inventory",
             get(seller_inventory),
@@ -903,8 +913,7 @@ async fn unlist(State(s): State<ServerState>, Path(id): Path<String>, h: HeaderM
     Ok(Json(json!({"state":"unlisted"})))
 }
 
-/// Owner-only intent/delivery status, available even after runtime GC. It never
-/// brings an unlisted Client back into the public or current selling inventory.
+/// Owner-only intent and delivery status, available after runtime cleanup.
 async fn listing_status(
     State(s): State<ServerState>,
     Path(id): Path<String>,
@@ -952,6 +961,7 @@ struct Terms {
     self_rental: bool,
     price: i64,
     days: Option<u32>,
+    free_seconds_remaining: Option<i64>,
     trial: i64,
     /// The Client's own subdomain when the tenant is served on it; `None`
     /// keeps the legacy `rent-…` alias for Clients without that capability.
@@ -973,6 +983,26 @@ fn lease_host_label(tx: &Connection, id: &str) -> Result<Option<String>, AppErro
     .market()
     .map(Option::flatten)
 }
+
+fn pending_free_seconds_by_seller(
+    conn: &Connection,
+    buyer: &str,
+) -> Result<HashMap<String, i64>, AppError> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT r.seller_id, SUM(MAX(r.grant_until - r.created_at, 0))
+         FROM online_client_leases r JOIN online_client_quotes q ON q.id=r.quote_id
+         WHERE r.buyer_id=?1 AND r.state='starting' AND r.cutoff_at IS NULL
+           AND q.free_days IS NOT NULL AND q.cycle_price_minor=0
+         GROUP BY r.seller_id",
+        )
+        .market()?;
+    stmt.query_map(params![buyer], |row| Ok((row.get(0)?, row.get(1)?)))
+        .market()?
+        .collect::<crate::db::Result<_>>()
+        .market()
+}
+
 fn buyable(
     tx: &Transaction<'_>,
     id: &str,
@@ -991,13 +1021,14 @@ fn buyable(
         .market()?
         .ok_or_else(|| conflict("Client availability or offer changed"))?;
     let self_rental = seller == a.user_id;
-    let t = Terms {
+    let mut t = Terms {
         seller,
         revision,
         listing_price,
         self_rental,
         price: if self_rental { 0 } else { listing_price },
         days: if self_rental { None } else { days },
+        free_seconds_remaining: None,
         trial: if self_rental { 0 } else { trial },
         host_label: lease_host_label(tx, id)?,
     };
@@ -1019,17 +1050,24 @@ fn buyable(
         crate::market_provider_finance::require_paid_offer_setup_tx(tx, &t.seller)?
     }
     if let Some(d) = t.days {
-        if !crate::market_common::free_usage_available_tx(
+        let pending = pending_free_seconds_by_seller(tx, &a.user_id)?;
+        let remaining = crate::market_common::read_free_usage_remaining_tx(
             tx,
             &a.user_id,
             &t.seller,
             "client_host",
             id,
             d,
-            &Utc::now().to_rfc3339(),
-        )? {
-            return Err(conflict("free rental allowance exhausted"));
+            pending.get(&t.seller).copied().unwrap_or_default(),
+        )?;
+        if remaining <= 0 {
+            return Err(AppError::coded_conflict(
+                "CLIENT_FREE_ALLOWANCE_EXHAUSTED",
+                "free rental allowance exhausted",
+                json!({}),
+            ));
         }
+        t.free_seconds_remaining = Some(remaining);
     }
     Ok(t)
 }
@@ -1083,7 +1121,8 @@ fn create_quote(
     let projection = json!({
         "managementVersion":2, "revision": terms.revision, "listingPriceMinor": terms.listing_price, "selfRental": terms.self_rental,
         "cyclePriceMinor": terms.price, "trialSeconds": trial_seconds,
-        "freeDays": terms.days, "autoRenew": auto_renew, "currency": "USD",
+        "freeDays": terms.days, "freeSecondsRemaining": terms.free_seconds_remaining,
+        "autoRenew": auto_renew, "currency": "USD",
         "healthPolicy": "utc_hour_10_of_12_v1", "terminationPolicy": termination,
         "hostLabel": terms.host_label,
     });
@@ -1107,7 +1146,7 @@ fn create_quote(
     )
     .market()?;
     Ok(
-        json!({"id": quote_id, "expiresAt": expires_at, "terms": projection, "walletFunding": funding}),
+        json!({"id": quote_id, "expiresAt": expires_at, "expiresInSeconds": expires_at - now.timestamp(), "terms": projection, "walletFunding": funding}),
     )
 }
 #[derive(Deserialize)]
@@ -1160,21 +1199,21 @@ fn commit_quote(
     if let Some(v) = replay {
         return Ok(v);
     }
-    let (id, rev, auto, trial_epoch, trial, price, days, self_rental, listing_price, host_label) = tx
+    let (id, rev, auto, trial_epoch, trial, price, days, self_rental, listing_price, host_label, free_seconds_remaining) = tx
         .query_row(
             "SELECT installation_id, revision, auto_renew, trial_epoch, json_extract(projection_json,'$.trialSeconds'),
                     cycle_price_minor, free_days, coalesce(json_extract(projection_json,'$.selfRental'),0),
                     coalesce(json_extract(projection_json,'$.listingPriceMinor'),cycle_price_minor),
-                    json_extract(projection_json,'$.hostLabel')
+                    json_extract(projection_json,'$.hostLabel'), json_extract(projection_json,'$.freeSecondsRemaining')
                FROM online_client_quotes WHERE id=?1 AND buyer_id=?2 AND expires_at>unixepoch() AND json_extract(projection_json,'$.managementVersion')=2",
             params![q, a.user_id],
             |r| Ok((r.get::<_,String>(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get::<_,i64>(4)?,
                 r.get::<_,i64>(5)?, r.get::<_,Option<u32>>(6)?, r.get::<_,bool>(7)?, r.get::<_,i64>(8)?,
-                r.get::<_,Option<String>>(9)?)),
+                r.get::<_,Option<String>>(9)?, r.get::<_,Option<i64>>(10)?)),
         )
         .optional()
         .market()?
-        .ok_or_else(|| conflict("quote expired"))?;
+    .ok_or_else(|| AppError::coded_conflict("CLIENT_RENT_QUOTE_EXPIRED", "quote expired", json!({})))?;
     let t = buyable(tx, &id, a, rev)?;
     // The subdomain is part of what was quoted: a renamed or downgraded Client
     // must be quoted again.
@@ -1190,7 +1229,8 @@ fn commit_quote(
         t.self_rental,
         t.listing_price,
         t.host_label.as_deref(),
-    ) {
+    ) || free_seconds_remaining.is_some() && free_seconds_remaining != t.free_seconds_remaining
+    {
         return Err(conflict("Client offer changed"));
     }
     // Trial-only needs a paid offer with trial time left and no renewal.
@@ -1236,26 +1276,13 @@ fn commit_quote(
         now.timestamp() + trial.max(86400)
     } else if t.price > 0 {
         crate::market_common::next_calendar_month_at(now, now.day())?.timestamp()
-    } else if let Some(days) = t.days {
-        now.timestamp()
-            + crate::market_common::free_usage_remaining_tx(
-                tx,
-                &a.user_id,
-                &t.seller,
-                "client_host",
-                &id,
-                days,
-                &date,
-            )?
+    } else if let Some(seconds) = t.free_seconds_remaining {
+        now.timestamp() + seconds
     } else {
         (now + Duration::days(30)).timestamp()
     };
     let seq = advance(tx, &id)?;
     tx.execute("INSERT INTO online_client_leases(id,installation_id,quote_id,buyer_id,tenant_email,seller_id,alias,state,sequence,grant_until,created_at,management_version,host_label) VALUES(?1,?2,?3,?4,?5,?6,?7,'starting',?8,?9,?10,2,?11)",params![lease,id,q,a.user_id,a.email,t.seller,alias,seq,until,now.timestamp(),t.host_label]).market()?;
-    // The alias host is the lease's entry gate in both modes: disabled until the
-    // Client confirms the workspace, tombstoned when the lease ends. It only
-    // routes for legacy leases; a lease on the Client's own subdomain routes
-    // through that subdomain (`lease_for_host`).
     crate::public_hosts::claim(
         tx,
         crate::public_hosts::NewPublicHost {
@@ -1345,10 +1372,111 @@ async fn end(
     ))
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ListingsQuery {
     include_available_hours24: Option<bool>,
+    installation_id: Option<String>,
+    #[serde(default)]
+    owned_only: bool,
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum BuyerAction {
+    Rent,
+    SelfRent,
+    RequestAccess,
+    Login,
+    Unavailable,
+}
+
+struct ListingOffer {
+    id: String,
+    seller: String,
+    availability: String,
+    price: i64,
+    free_days: Option<u32>,
+    owner_rental: bool,
+}
+
+type BuyerEligibility = (BuyerAction, Option<&'static str>);
+
+fn buyer_eligibility(
+    conn: &Connection,
+    buyer: Option<&AuthSession>,
+    offer: &ListingOffer,
+    seller_eligibility: &mut HashMap<(String, bool), BuyerEligibility>,
+    pending_free_seconds: &HashMap<String, i64>,
+) -> Result<BuyerEligibility, AppError> {
+    if offer.availability != "available" {
+        return Ok((BuyerAction::Unavailable, None));
+    }
+    let Some(buyer) = buyer else {
+        return Ok((BuyerAction::Login, None));
+    };
+    if buyer.user_id == offer.seller {
+        return Ok((
+            if offer.owner_rental {
+                BuyerAction::SelfRent
+            } else {
+                BuyerAction::Unavailable
+            },
+            None,
+        ));
+    }
+
+    let paid = offer.price > 0;
+    let key = (offer.seller.clone(), paid);
+    let seller_view = if let Some(action) = seller_eligibility.get(&key) {
+        *action
+    } else {
+        let eligibility = crate::market_access::market_eligibility_tx(
+            conn,
+            &offer.seller,
+            &buyer.user_id,
+            &buyer.email,
+            "client_host",
+            paid.then_some(offer.price),
+            Some("USD"),
+        )?;
+        let view = if !eligibility.allowed {
+            (
+                BuyerAction::RequestAccess,
+                eligibility.request.is_some().then_some("approval_pending"),
+            )
+        } else if paid {
+            match crate::market_provider_finance::require_paid_offer_setup_tx(conn, &offer.seller) {
+                Ok(()) => (BuyerAction::Rent, None),
+                Err(AppError::Forbidden(_)) => {
+                    (BuyerAction::Unavailable, Some("paid_offer_unavailable"))
+                }
+                Err(other) => return Err(other),
+            }
+        } else {
+            (BuyerAction::Rent, None)
+        };
+        seller_eligibility.insert(key, view);
+        view
+    };
+    if let (BuyerAction::Rent, Some(days)) = (seller_view.0, offer.free_days) {
+        if crate::market_common::read_free_usage_remaining_tx(
+            conn,
+            &buyer.user_id,
+            &offer.seller,
+            "client_host",
+            &offer.id,
+            days,
+            pending_free_seconds
+                .get(&offer.seller)
+                .copied()
+                .unwrap_or_default(),
+        )? <= 0
+        {
+            return Ok((BuyerAction::Unavailable, Some("free_allowance_exhausted")));
+        }
+    }
+    Ok(seller_view)
 }
 
 // Previous shop bundles expect a count of completed UTC hours on the unqualified URL.
@@ -1376,32 +1504,61 @@ async fn listings(
     Query(query): Query<ListingsQuery>,
     h: HeaderMap,
 ) -> Reply {
-    let me = crate::api::resolve_router_session(&s, &h)
-        .await?
-        .map(|s| s.user_id);
+    let viewer = crate::api::resolve_router_session(&s, &h).await?;
+    let me = viewer.as_ref().map(|viewer| viewer.user_id.as_str());
+    if query.owned_only && me.is_none() {
+        return Err(AppError::Unauthorized("login required".into()));
+    }
     let c = s.store.conn.lock().await;
-    let health = crate::store::installation_health_minutes_24h(&c)?;
-    let month = online_minutes_30d(&c)?;
+    let scoped_installations = if let Some(id) = query.installation_id.as_deref() {
+        Some(json!([id]).to_string())
+    } else if query.owned_only {
+        let mut rows = c
+            .prepare("SELECT installation_id FROM online_client_listings WHERE seller_id=?1")
+            .market()?;
+        let ids = rows
+            .query_map(params![me], |row| row.get::<_, String>(0))
+            .market()?
+            .collect::<crate::db::Result<Vec<_>>>()
+            .market()?;
+        Some(json!(ids).to_string())
+    } else {
+        None
+    };
+    let health =
+        crate::store::installation_health_minutes_24h_for(&c, scoped_installations.as_deref())?;
+    let month = online_minutes_30d(&c, scoped_installations.as_deref())?;
     let legacy_hours = query
         .include_available_hours24
-        .unwrap_or(true)
-        .then(|| legacy_available_hours(&c, me.as_deref()))
+        .unwrap_or(scoped_installations.is_none())
+        .then(|| legacy_available_hours(&c, me))
         .transpose()?;
-    let mut stmt = c.prepare(
+    let owner_filter = if query.owned_only {
+        "AND l.seller_id=?1"
+    } else {
+        ""
+    };
+    let item_filter = if query.installation_id.is_some() {
+        "AND l.installation_id=?2"
+    } else {
+        "AND ?2 IS NULL"
+    };
+    let mut stmt = c.prepare(&format!(
         "SELECT l.installation_id, l.revision, l.state, l.cycle_price_minor, l.free_days, l.trial_hours,
                 l.country_code, l.egress_ip, l.check_json, l.probe_healthy, l.observed_at, l.seller_id IS ?1,
                 l.occupied, t.subdomain, coalesce(i.last_seen_ip!=l.egress_ip,0), mp.id,
                 l.probe_error, o.delivery_attempts, i.created_at, l.availability, l.exclusive_management, l.owner_rental,
-                l.title, l.owner_email
+                l.title, l.owner_email, l.seller_id
          FROM online_client_supply l
          JOIN installations i ON i.id=l.installation_id
          JOIN installation_client_tunnels t ON t.installation_id=l.installation_id
          LEFT JOIN market_provider_profiles mp ON mp.user_id=l.seller_id
          LEFT JOIN online_client_operations o ON o.installation_id=l.installation_id
-         WHERE l.state='listed' OR (l.seller_id=?1 AND (l.state!='unlisted' OR EXISTS(SELECT 1 FROM online_client_leases active WHERE active.installation_id=l.installation_id AND active.released_at IS NULL)))
+         WHERE (l.state='listed' OR (l.seller_id=?1 AND (l.state!='unlisted' OR EXISTS(SELECT 1 FROM online_client_leases active WHERE active.installation_id=l.installation_id AND active.released_at IS NULL))))
+           {owner_filter} {item_filter}
          ORDER BY (l.availability='available') DESC, i.created_at, l.installation_id"
-    ).market()?;
-    let rows = stmt.query_map(params![me], |r| {
+    )).market()?;
+    let rows = stmt.query_map(params![me, query.installation_id], |r| {
         let installation: String = r.get(0)?;
         let check = r.get::<_, Option<String>>(8)?
             .and_then(|value| serde_json::from_str::<Value>(&value).ok()).unwrap_or_default();
@@ -1416,9 +1573,17 @@ async fn listings(
         let rate_30d = (observed_30d > 0).then(|| {
             crate::store::observed_online_rate(online_30d as usize, observed_30d as usize)
         });
+        let offer = ListingOffer {
+            id: installation,
+            seller: r.get(24)?,
+            availability: r.get(19)?,
+            price: r.get(3)?,
+            free_days: r.get(4)?,
+            owner_rental: r.get(21)?,
+        };
         let mut item = json!({
-            "installationId": installation, "revision": r.get::<_, i64>(1)?, "state": r.get::<_, String>(2)?,
-            "cyclePriceMinor": r.get::<_, i64>(3)?, "freeDays": r.get::<_, Option<i64>>(4)?,
+            "installationId": offer.id, "revision": r.get::<_, i64>(1)?, "state": r.get::<_, String>(2)?,
+            "cyclePriceMinor": offer.price, "freeDays": offer.free_days,
             "trialHours": r.get::<_, i64>(5)?, "country": r.get::<_, Option<String>>(6)?,
             "egressIp": crate::store::visible_host_ip(r.get(7)?, owned), "egressDiffers": r.get::<_, bool>(14)?,
             "hardware": check["hardware"], "healthy": r.get::<_, bool>(9)?, "observedAt": r.get::<_, Option<i64>>(10)?,
@@ -1428,31 +1593,63 @@ async fn listings(
             "providerId": r.get::<_, Option<String>>(15)?,
             "lastError": if owned { r.get::<_, Option<String>>(16)? } else { None },
             "attempts": if owned { r.get::<_, Option<i64>>(17)? } else { None },
-            "registeredAt": r.get::<_, String>(18)?, "availability": r.get::<_, String>(19)?,
-            "exclusiveManagement": r.get::<_, bool>(20)?, "ownerRental": r.get::<_, bool>(21)?,
+            "registeredAt": r.get::<_, String>(18)?, "availability": offer.availability,
+            "exclusiveManagement": r.get::<_, bool>(20)?, "ownerRental": offer.owner_rental,
             "onlineRate24h": rate, "observedMinutes24h": observed,
             "observationCoverage24h": crate::store::observation_coverage(observed),
             "onlineRate30d": rate_30d, "observedMinutes30d": observed_30d, "observedDays30d": observed_days_30d,
             "title": r.get::<_, Option<String>>(22)?, "sellerEmail": r.get::<_, String>(23)?,
         });
         if let Some(hours) = &legacy_hours {
-            item["availableHours24"] = json!(hours.get(&installation).copied().unwrap_or_default());
+            item["availableHours24"] = json!(hours.get(&offer.id).copied().unwrap_or_default());
         }
-        Ok(item)
+        Ok((item, offer))
     }).market()?.collect::<crate::db::Result<Vec<_>>>().market()?;
-    Ok(Json(json!({"listings":rows})))
+    let mut seller_eligibility = HashMap::new();
+    let pending_free_seconds = match me {
+        Some(buyer)
+            if !query.owned_only && rows.iter().any(|(_, offer)| offer.free_days.is_some()) =>
+        {
+            pending_free_seconds_by_seller(&c, buyer)?
+        }
+        _ => HashMap::new(),
+    };
+    let mut listings = Vec::with_capacity(rows.len());
+    for (mut item, offer) in rows {
+        let (action, reason) = buyer_eligibility(
+            &c,
+            viewer.as_ref(),
+            &offer,
+            &mut seller_eligibility,
+            &pending_free_seconds,
+        )?;
+        item["buyerAction"] = json!(action);
+        if let Some(reason) = reason {
+            item["buyerBlockReason"] = json!(reason);
+        }
+        listings.push(item);
+    }
+    Ok(Json(json!({"listings":listings})))
 }
 /// Online and observed minutes over the last 30 UTC days, and how many of
 /// those days have any observation, from the retained daily rollup.
-fn online_minutes_30d(c: &Connection) -> Result<HashMap<String, (i64, i64, i64)>, AppError> {
+fn online_minutes_30d(
+    c: &Connection,
+    installation_ids: Option<&str>,
+) -> Result<HashMap<String, (i64, i64, i64)>, AppError> {
+    let scope = match installation_ids {
+        Some(_) => "AND installation_id IN (SELECT value FROM json_each(?1))",
+        None => "AND ?1 IS NULL",
+    };
     let mut stmt = c
-        .prepare(
+        .prepare(&format!(
             "SELECT installation_id, SUM(online_minutes), SUM(observed_minutes), SUM(observed_minutes>0)
                FROM installation_online_days WHERE day_utc>=date('now','-29 days')
+               {scope}
               GROUP BY installation_id",
-        )
+        ))
         .market()?;
-    stmt.query_map([], |r| {
+    stmt.query_map(params![installation_ids], |r| {
         Ok((r.get::<_, String>(0)?, (r.get(1)?, r.get(2)?, r.get(3)?)))
     })
     .market()?
@@ -1482,6 +1679,8 @@ struct SellerItem {
     termination_id: Option<String>,
     title: Option<String>,
     paused: bool,
+    host_sync_pending: bool,
+    sync_retry_available: bool,
     /// A scheduled reclaim that has not been cancelled.
     reclaim_effective_at: Option<i64>,
     reclaim_mode: Option<String>,
@@ -1504,16 +1703,107 @@ struct SellerItem {
     income_units: Option<String>,
 }
 
-async fn seller_inventory(State(s): State<ServerState>, headers: HeaderMap) -> Reply {
+const SELLER_HISTORY_PAGE_SIZE: i64 = 5;
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum SellerInventoryView {
+    Current,
+    History,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SellerInventoryQuery {
+    view: Option<SellerInventoryView>,
+    installation_id: Option<String>,
+    search: Option<String>,
+    page: Option<u32>,
+}
+
+#[derive(Default)]
+struct SellerInventoryScope<'a> {
+    seller_id: &'a str,
+    installation_id: Option<&'a str>,
+    view: Option<&'a str>,
+    search: &'a str,
+}
+
+const SELLER_RENTAL_SCOPE: &str = "r.seller_id=?1
+    AND (?2 IS NULL OR (l.seller_id=r.seller_id AND l.installation_id=?2))
+    AND (?3 IS NULL OR (r.state='released')=(?3='history'))
+    AND (?4='' OR instr(lower(coalesce(r.host_label,r.alias)),?4)>0
+          OR instr(lower(coalesce(l.title,'')),?4)>0 OR instr(lower(r.tenant_email),?4)>0)";
+
+async fn seller_inventory(
+    State(s): State<ServerState>,
+    Query(q): Query<SellerInventoryQuery>,
+    headers: HeaderMap,
+) -> Reply {
     let seller = actor(&s, &headers).await?;
     let conn = s.store.conn.lock().await;
+    let mode = match q.view {
+        Some(SellerInventoryView::History) => Some("history"),
+        Some(SellerInventoryView::Current) => Some("current"),
+        None => None,
+    };
+    let search = if mode == Some("history") {
+        q.search.as_deref().unwrap_or("").trim().to_lowercase()
+    } else {
+        String::new()
+    };
+    let scope = SellerInventoryScope {
+        seller_id: &seller.user_id,
+        installation_id: q.installation_id.as_deref(),
+        view: mode,
+        search: &search,
+    };
+    if mode != Some("history") {
+        return Ok(Json(
+            json!({ "items": seller_items(&conn, &scope, -1, 0)? }),
+        ));
+    }
+    let tx = conn.transaction().market()?;
+    let total: i64 = tx
+        .query_row(
+            &format!(
+                "SELECT COUNT(*) FROM online_client_leases r
+                  JOIN online_client_quotes q ON q.id=r.quote_id
+                  JOIN online_client_listings l ON l.installation_id=r.installation_id
+                  WHERE {SELLER_RENTAL_SCOPE}"
+            ),
+            params![
+                scope.seller_id,
+                scope.installation_id,
+                scope.view,
+                scope.search
+            ],
+            |row| row.get(0),
+        )
+        .market()?;
+    let last = (total / SELLER_HISTORY_PAGE_SIZE
+        + i64::from(total % SELLER_HISTORY_PAGE_SIZE != 0))
+    .max(1);
+    let page = i64::from(q.page.unwrap_or(1)).clamp(1, last);
+    let items = seller_items(
+        &tx,
+        &scope,
+        SELLER_HISTORY_PAGE_SIZE,
+        (page - 1) * SELLER_HISTORY_PAGE_SIZE,
+    )?;
+    tx.commit().market()?;
     Ok(Json(
-        json!({ "items": seller_items(&conn, &seller.user_id)? }),
+        json!({ "items": items, "total": total, "page": page, "pageSize": SELLER_HISTORY_PAGE_SIZE }),
     ))
 }
 
-fn seller_items(conn: &Connection, seller_id: &str) -> Result<Vec<SellerItem>, AppError> {
-    let mut stmt = conn.prepare(
+fn seller_items(
+    conn: &Connection,
+    scope: &SellerInventoryScope<'_>,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<SellerItem>, AppError> {
+    let mut stmt = conn.prepare(&format!(
         "SELECT r.id, coalesce(r.host_label,r.alias), r.state, q.cycle_price_minor, r.tenant_email, r.grant_until, r.created_at,
                 CASE WHEN l.seller_id=r.seller_id THEN l.installation_id END,(SELECT t.id FROM client_market_terminations t WHERE t.installation_id=r.id),
                 l.title, l.paused_at IS NOT NULL,
@@ -1526,46 +1816,64 @@ fn seller_items(conn: &Connection, seller_id: &str) -> Result<Vec<SellerItem>, A
                     SELECT max(unixepoch(p.period_start),r.activated_at) FROM market_platform_contracts k
                       JOIN market_platform_periods p ON p.contract_id=k.id AND p.sequence=k.current_period_sequence
                      WHERE k.product_kind='client_host' AND k.product_ref=r.id),r.activated_at) END,
-                (SELECT k.id FROM market_platform_contracts k WHERE k.product_kind='client_host' AND k.product_ref=r.id)
+                (SELECT k.id FROM market_platform_contracts k WHERE k.product_kind='client_host' AND k.product_ref=r.id),
+                l.seller_id=r.seller_id AND l.unlist_pending=1, 0
            FROM online_client_leases r JOIN online_client_quotes q ON q.id=r.quote_id
            JOIN online_client_listings l ON l.installation_id=r.installation_id
-          WHERE r.seller_id=?1
+          WHERE {SELLER_RENTAL_SCOPE}
           UNION ALL
-         SELECT l.installation_id, t.subdomain, l.availability,
+         SELECT l.installation_id, coalesce(t.subdomain,l.installation_id), coalesce(inventory.availability,'unavailable'),
                 l.cycle_price_minor, NULL, NULL, l.updated_at, l.installation_id,NULL,
-                l.title, l.paused_at IS NOT NULL, NULL, NULL, 0, NULL, NULL, NULL, NULL, NULL
-           FROM online_client_supply l JOIN installation_client_tunnels t ON t.installation_id=l.installation_id
-          WHERE l.seller_id=?1 AND l.state!='unlisted' AND NOT EXISTS (
+                l.title, l.paused_at IS NOT NULL, NULL, NULL, 0, NULL, NULL, NULL, NULL, NULL, l.unlist_pending=1,
+                EXISTS(SELECT 1 FROM online_client_operations o WHERE o.installation_id=l.installation_id AND o.sequence=l.sequence
+                  AND (l.state='locking' OR (l.unlist_pending=1 AND json_extract(o.request_json,'$.action.operation')='unlist')))
+           FROM online_client_listings l LEFT JOIN online_client_supply inventory ON inventory.installation_id=l.installation_id
+           LEFT JOIN installation_client_tunnels t ON t.installation_id=l.installation_id
+          WHERE l.seller_id=?1 AND (?2 IS NULL OR l.installation_id=?2) AND (?3 IS NULL OR ?3='current')
+            AND ((l.state!='unlisted' AND inventory.installation_id IS NOT NULL AND t.subdomain IS NOT NULL)
+                 OR (?3='current' AND l.unlist_pending=1)) AND NOT EXISTS (
                 SELECT 1 FROM online_client_leases r WHERE r.installation_id=l.installation_id AND r.released_at IS NULL)
-          ORDER BY 7 DESC, 1"
-    ).market()?;
+          ORDER BY 7 DESC, 1 LIMIT ?5 OFFSET ?6"
+    )).market()?;
     let items = stmt
-        .query_map(params![seller_id], |row| {
-            Ok(SellerItem {
-                id: row.get(0)?,
-                listing_id: row.get(7)?,
-                label: row.get(1)?,
-                state: row.get(2)?,
-                cycle_price_minor: row.get(3)?,
-                tenant_email: row.get(4)?,
-                expires_at: row.get(5)?,
-                termination_id: row.get(8)?,
-                title: row.get(9)?,
-                paused: row.get(10)?,
-                reclaim_effective_at: row.get(11)?,
-                reclaim_mode: row.get(12)?,
-                reclaimable: row.get(13)?,
-                started_at: row.get(14)?,
-                ended_at: row.get(15)?,
-                end_reason: row.get(16)?,
-                billing_from: row.get(17)?,
-                contract_id: row.get(18)?,
-                available_seconds: None,
-                unavailable_seconds: None,
-                settled_through: None,
-                income_units: None,
-            })
-        })
+        .query_map(
+            params![
+                scope.seller_id,
+                scope.installation_id,
+                scope.view,
+                scope.search,
+                limit,
+                offset
+            ],
+            |row| {
+                Ok(SellerItem {
+                    id: row.get(0)?,
+                    listing_id: row.get(7)?,
+                    label: row.get(1)?,
+                    state: row.get(2)?,
+                    cycle_price_minor: row.get(3)?,
+                    tenant_email: row.get(4)?,
+                    expires_at: row.get(5)?,
+                    termination_id: row.get(8)?,
+                    title: row.get(9)?,
+                    paused: row.get(10)?,
+                    host_sync_pending: row.get(19)?,
+                    sync_retry_available: row.get(20)?,
+                    reclaim_effective_at: row.get(11)?,
+                    reclaim_mode: row.get(12)?,
+                    reclaimable: row.get(13)?,
+                    started_at: row.get(14)?,
+                    ended_at: row.get(15)?,
+                    end_reason: row.get(16)?,
+                    billing_from: row.get(17)?,
+                    contract_id: row.get(18)?,
+                    available_seconds: None,
+                    unavailable_seconds: None,
+                    settled_through: None,
+                    income_units: None,
+                })
+            },
+        )
         .market()?
         .collect::<crate::db::Result<Vec<SellerItem>>>()
         .market()?;
@@ -1599,10 +1907,12 @@ fn seller_items(conn: &Connection, seller_id: &str) -> Result<Vec<SellerItem>, A
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct LeaseListQuery {
     #[serde(default)]
     current: bool,
     focus: Option<String>,
+    lease_id: Option<String>,
 }
 
 async fn mine(
@@ -1635,9 +1945,10 @@ async fn mine(
         LEFT JOIN market_platform_periods p ON p.contract_id=c.id AND p.sequence=c.current_period_sequence
         LEFT JOIN market_wallet_holds h ON h.id=c.activation_hold_id WHERE r.buyer_id=?1
         AND (NOT ?2 OR r.released_at IS NULL OR r.id=?3)
+        AND (?4 IS NULL OR r.id=?4)
         ORDER BY r.released_at IS NULL DESC,r.created_at DESC LIMIT CASE WHEN ?2 THEN -1 ELSE 200 END").market()?;
     let rows = stmt
-        .query_map(params![a.user_id, query.current, query.focus], |r| {
+        .query_map(params![a.user_id, query.current, query.focus, query.lease_id], |r| {
             let alias: String = r.get(2)?;
             let share: Option<String> = r.get(26)?;
             Ok(json!({
@@ -1835,7 +2146,19 @@ mod inventory_tests {
         );
         conn.execute("UPDATE online_client_quotes SET cycle_price_minor=350", [])
             .unwrap();
-        let rows = seller_items(&conn, "seller").unwrap();
+        let inventory = |seller_id| {
+            seller_items(
+                &conn,
+                &SellerInventoryScope {
+                    seller_id,
+                    ..Default::default()
+                },
+                -1,
+                0,
+            )
+            .unwrap()
+        };
+        let rows = inventory("seller");
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].listing_id.as_deref(), Some("physical"));
         assert_eq!(rows[0].tenant_email.as_deref(), Some("buyer@example.test"));
@@ -1849,16 +2172,30 @@ mod inventory_tests {
             [],
         )
         .unwrap();
-        let old = seller_items(&conn, "seller").unwrap();
+        let old = inventory("seller");
         assert_eq!(old.len(), 1);
         assert_eq!(old[0].state, "released");
         assert_eq!(old[0].cycle_price_minor, 350);
         assert!(old[0].listing_id.is_none());
-        let new = seller_items(&conn, "next").unwrap();
+        let new = inventory("next");
         assert_eq!(new.len(), 1);
         assert_eq!(new[0].id, "physical");
         assert_eq!(new[0].cycle_price_minor, 800);
         assert!(new[0].tenant_email.is_none());
-        assert!(seller_items(&conn, "buyer").unwrap().is_empty());
+        assert!(inventory("buyer").is_empty());
+        let current = SellerInventoryScope {
+            seller_id: "seller",
+            view: Some("current"),
+            ..Default::default()
+        };
+        assert!(seller_items(&conn, &current, -1, 0).unwrap().is_empty());
+        let history = SellerInventoryScope {
+            seller_id: "seller",
+            view: Some("history"),
+            search: "buyer@",
+            ..Default::default()
+        };
+        assert_eq!(seller_items(&conn, &history, 5, 0).unwrap()[0].id, "lease");
+        assert!(seller_items(&conn, &history, 5, 5).unwrap().is_empty());
     }
 }

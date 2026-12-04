@@ -317,6 +317,8 @@ pub struct ListingView {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub service_reasons: Vec<String>,
     pub is_owner: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub viewer_subscription_id: Option<String>,
     pub can_view_account_identity: bool,
     pub can_delete: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -378,6 +380,7 @@ pub struct SeatView {
     pub termination_terms: crate::share_market_termination::Policy,
     pub offer_revision: i64,
     pub is_free: bool,
+    pub publicly_available: bool,
     pub can_rent: bool,
     pub rent_prerequisites_met: bool,
     pub seller_approval_required: bool,
@@ -865,6 +868,27 @@ pub struct CommitRentQuoteResponse {
     pub ok: bool,
     pub subscription_id: String,
     pub replayed: bool,
+    pub state: ShareRentalOrderState,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ShareRentalOrderState {
+    Pending,
+    Ready,
+    Failed,
+    Inactive,
+}
+
+impl From<&str> for ShareRentalOrderState {
+    fn from(status: &str) -> Self {
+        match status {
+            SUB_GRANT_PENDING => Self::Pending,
+            SUB_ACTIVE_FREE | SUB_ACTIVE_POSTPAID | SUB_ACTIVE_PREPAID => Self::Ready,
+            SUB_GRANT_FAILED => Self::Failed,
+            _ => Self::Inactive,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -925,6 +949,14 @@ pub fn router() -> Router<ServerState> {
         .route(
             "/v1/share-market/me/subscriptions",
             get(list_my_subscriptions),
+        )
+        .route(
+            "/v1/share-market/me/subscriptions/:id",
+            get(get_my_subscription_status),
+        )
+        .route(
+            "/v1/share-market/me/seller-summary",
+            get(get_seller_summary),
         )
         .route("/v1/share-market/owned-shares", get(list_owned_shares))
         .route("/v1/share-market/listings/:id", delete(close_listing))
@@ -4941,25 +4973,33 @@ fn catalog_seats(
     Ok(by_listing)
 }
 
-fn active_rented_share_ids(
+fn viewer_active_share_subscriptions(
     conn: &Connection,
     viewer_user_id: &str,
-) -> Result<HashSet<String>, AppError> {
+) -> Result<HashMap<String, String>, AppError> {
     if viewer_user_id.is_empty() {
-        return Ok(HashSet::new());
+        return Ok(HashMap::new());
     }
-    conn.prepare(
-        "SELECT DISTINCT share_id
+    let mut statement = conn
+        .prepare(
+            "SELECT share_id, id
          FROM share_market_subscriptions
          WHERE renter_user_id = ?1
-           AND status NOT IN ('released', 'grant_failed')",
-    )
-    .and_then(|mut statement| {
-        statement
-            .query_map(params![viewer_user_id], |row| row.get::<_, String>(0))?
-            .collect::<Result<HashSet<_>, _>>()
-    })
-    .map_err(map_db("read active Share Market rentals"))
+           AND status NOT IN ('released', 'grant_failed')
+         ORDER BY created_at DESC, id DESC",
+        )
+        .map_err(map_db("prepare active Share Market rentals"))?;
+    let rows = statement
+        .query_map(params![viewer_user_id], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .map_err(map_db("query active Share Market rentals"))?;
+    let mut subscriptions = HashMap::new();
+    for row in rows {
+        let (share_id, id) = row.map_err(map_db("read active Share Market rentals"))?;
+        subscriptions.entry(share_id).or_insert(id);
+    }
+    Ok(subscriptions)
 }
 
 #[derive(Debug, Default)]
@@ -5853,7 +5893,7 @@ impl AppStore {
         let provider_contacts = provider_contacts(&conn, &related_user_ids)?;
         let mut performance_by_share = share_market_performance(&conn, &catalog_share_ids)?;
         let reliability_by_share = share_market_reliability(&conn, &catalog_share_ids)?;
-        let viewer_active_share_ids = active_rented_share_ids(&conn, viewer_user_id)?;
+        let viewer_subscriptions = viewer_active_share_subscriptions(&conn, viewer_user_id)?;
         let rank_projections = crate::market_provider_rank::latest_rank_projections(&conn)?;
         let mut eligibility_by_supplier_pricing = HashMap::<
             (String, String, Option<String>),
@@ -5890,6 +5930,8 @@ impl AppStore {
         ) in listing_rows
         {
             let is_owner = viewer.is_some_and(|value| value.user_id == owner_user_id);
+            let viewer_cannot_rent_own_share = is_owner
+                || viewer.is_some_and(|session| owner_email.eq_ignore_ascii_case(&session.email));
             let share_online = !subdomain.is_empty() && active_subdomains.contains(&subdomain);
             let support = ShareSupport {
                 claude: enabled_claude != 0,
@@ -5983,7 +6025,8 @@ impl AppStore {
                 push_reason(&mut service_reasons, reason.clone());
             }
             let (provider_family, provider_families) = listing_provider_families(&app_capabilities);
-            let viewer_already_renting = viewer_active_share_ids.contains(&share_id);
+            let viewer_subscription_id = viewer_subscriptions.get(&share_id).cloned();
+            let viewer_already_renting = viewer_subscription_id.is_some();
             let viewer_has_direct_grant = viewer.is_some_and(|session| {
                 grants
                     .get(&session.email.to_ascii_lowercase())
@@ -6060,39 +6103,38 @@ impl AppStore {
                         )
                     })
                     .transpose()?;
-                let base_rent_prerequisites = viewer.is_some_and(|session| {
-                    status == "active"
-                        && share_status == "active"
-                        && share_online
-                        && service_available
-                        && current_owner_email.eq_ignore_ascii_case(&owner_email)
-                        && seat.status == SEAT_AVAILABLE
-                        && seat.retired_at.is_none()
-                        && session.user_id != owner_user_id
-                        && !viewer_already_renting
-                        && !viewer_has_direct_grant
-                });
+                let listing_active = status == "active"
+                    && share_status == "active"
+                    && current_owner_email.eq_ignore_ascii_case(&owner_email);
+                let seat_idle = seat.status == SEAT_AVAILABLE && seat.retired_at.is_none();
+                let publicly_available =
+                    listing_active && share_online && service_available && seat_idle;
+                let base_rent_prerequisites = publicly_available
+                    && viewer.is_some()
+                    && !viewer_cannot_rent_own_share
+                    && !viewer_already_renting
+                    && !viewer_has_direct_grant;
                 let seller_approval_required =
                     base_rent_prerequisites && eligibility.status == "access_required";
                 let can_rent = base_rent_prerequisites && eligibility.allowed;
                 let rent_block_reason = if can_rent {
                     None
-                } else if is_owner {
+                } else if viewer_cannot_rent_own_share {
                     Some("owner".to_string())
                 } else if viewer_already_renting {
                     Some("already_renting".to_string())
                 } else if viewer_has_direct_grant {
                     Some("direct_access".to_string())
-                } else if viewer.is_none() {
-                    Some("login_required".to_string())
-                } else if status != "active" || share_status != "active" {
+                } else if !listing_active {
                     Some("share_unavailable".to_string())
                 } else if !share_online {
                     Some("share_offline".to_string())
                 } else if !service_available {
                     Some(rent_block_reason_for_service(service_block_reason.as_deref()).to_string())
-                } else if seat.status != SEAT_AVAILABLE || seat.retired_at.is_some() {
+                } else if !seat_idle {
                     Some("seat_unavailable".to_string())
+                } else if viewer.is_none() {
+                    Some("login_required".to_string())
                 } else if seller_approval_required {
                     Some("approval_required".to_string())
                 } else if !eligibility.allowed {
@@ -6172,6 +6214,7 @@ impl AppStore {
                     trial_hours_override: seat.trial_hours,
                     trial_token_limit_override: seat_trial_token_limit,
                     is_free: offer_price_minor.is_none(),
+                    publicly_available,
                     can_rent,
                     rent_prerequisites_met: base_rent_prerequisites,
                     seller_approval_required,
@@ -6241,6 +6284,7 @@ impl AppStore {
                 service_block_reason,
                 service_reasons,
                 is_owner,
+                viewer_subscription_id,
                 can_view_account_identity: reveal_account,
                 can_delete: delete_capability.can_delete,
                 delete_blocked_reason: delete_capability.blocked_reason.map(str::to_string),
@@ -6499,18 +6543,27 @@ async fn list_my_listings(
     )
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RentedListingQuery {
+    share_id: Option<String>,
+}
+
 async fn list_my_rented_listings(
     State(state): State<ServerState>,
     headers: HeaderMap,
+    Query(query): Query<RentedListingQuery>,
 ) -> Result<Response, AppError> {
     let session = require_session(&state, &headers).await?;
     let active_subdomains = state.proxy.active_subdomains().await;
+    let share_ids = query.share_id.map(|id| [id]);
     let catalog = state
         .store
-        .share_market_catalog_with_scope(
+        .share_market_catalog_filtered(
             Some(&session),
             &active_subdomains,
             ShareMarketCatalogScope::RenterListings,
+            share_ids.as_ref().map(|ids| ids.as_slice()),
         )
         .await?;
     private_etag_json(
@@ -6538,6 +6591,66 @@ async fn list_my_subscriptions(
         )
         .await?;
     private_etag_json(&headers, &page)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ShareSubscriptionStatusQuery {
+    #[serde(default)]
+    legacy_share_id: bool,
+}
+
+async fn get_my_subscription_status(
+    State(state): State<ServerState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(query): Query<ShareSubscriptionStatusQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    let session = require_session(&state, &headers).await?;
+    let conn = state.store.conn.lock().await;
+    let sql = if query.legacy_share_id {
+        "SELECT id, status FROM share_market_subscriptions
+         WHERE renter_user_id = ?1 AND (id = ?2 OR share_id = ?2)
+         ORDER BY (id = ?2) DESC, (status NOT IN ('released', 'grant_failed')) DESC,
+                  created_at DESC, id DESC LIMIT 1"
+    } else {
+        "SELECT id, status FROM share_market_subscriptions WHERE renter_user_id = ?1 AND id = ?2"
+    };
+    let (subscription_id, status): (String, String) = conn
+        .query_row(sql, params![session.user_id, id], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .optional()
+        .map_err(map_db("read Share rental order status"))?
+        .ok_or_else(|| AppError::NotFound("Share rental not found".into()))?;
+    Ok((
+        [(header::CACHE_CONTROL, "private, no-store")],
+        Json(serde_json::json!({
+            "subscriptionId": subscription_id,
+            "state": ShareRentalOrderState::from(status.as_str()),
+        })),
+    ))
+}
+
+async fn get_seller_summary(
+    State(state): State<ServerState>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, AppError> {
+    let session = require_session(&state, &headers).await?;
+    let conn = state.store.conn.lock().await;
+    let can_sell: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM shares WHERE lower(owner_email) = lower(?1))
+                 OR EXISTS(SELECT 1 FROM share_market_listings
+                           WHERE owner_user_id = ?2 AND deleted_at IS NULL)",
+            params![session.email, session.user_id],
+            |row| row.get(0),
+        )
+        .map_err(map_db("read Share Market seller summary"))?;
+    Ok((
+        [(header::CACHE_CONTROL, "private, no-store")],
+        Json(serde_json::json!({ "canSell": can_sell })),
+    ))
 }
 
 async fn list_control_dead_letters(
@@ -9113,7 +9226,7 @@ impl AppStore {
             .map_err(map_db("begin commit Share rent quote"))?;
         let existing = tx
             .query_row(
-                "SELECT id, rent_quote_id, request_fingerprint
+                "SELECT id, rent_quote_id, request_fingerprint, status
                  FROM share_market_subscriptions
                  WHERE renter_user_id = ?1 AND idempotency_key = ?2",
                 params![session.user_id, idempotency_key],
@@ -9122,12 +9235,13 @@ impl AppStore {
                         row.get::<_, String>(0)?,
                         row.get::<_, Option<String>>(1)?,
                         row.get::<_, Option<String>>(2)?,
+                        row.get::<_, String>(3)?,
                     ))
                 },
             )
             .optional()
             .map_err(map_db("read idempotent Share rental"))?;
-        if let Some((subscription_id, stored_quote_id, stored_fingerprint)) = existing {
+        if let Some((subscription_id, stored_quote_id, stored_fingerprint, status)) = existing {
             if stored_quote_id.as_deref() != Some(quote_id)
                 || stored_fingerprint.as_deref() != Some(fingerprint.as_str())
             {
@@ -9141,6 +9255,7 @@ impl AppStore {
                 ok: true,
                 subscription_id,
                 replayed: true,
+                state: ShareRentalOrderState::from(status.as_str()),
             });
         }
         if !share_online {
@@ -9280,6 +9395,7 @@ impl AppStore {
             ok: true,
             subscription_id,
             replayed: false,
+            state: ShareRentalOrderState::Pending,
         })
     }
 }
@@ -16388,12 +16504,14 @@ mod tests {
             .await
             .expect("commit frozen Share quote");
         assert!(!committed.replayed);
+        assert!(matches!(committed.state, ShareRentalOrderState::Pending));
         let replayed = store
             .share_market_commit_rent_quote(&renter, &seat_a, &quote_a.id, "quote-replay")
             .await
             .expect("replay committed Share quote");
         assert!(replayed.replayed);
         assert_eq!(replayed.subscription_id, committed.subscription_id);
+        assert!(matches!(replayed.state, ShareRentalOrderState::Pending));
 
         store
             .conn

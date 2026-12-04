@@ -68,24 +68,14 @@ test("Client listing dialog: Router select, no consent checkbox, no dividers, tr
   assert.match(css, /@layer base \{\s*a \{\s*color: inherit;/, "link colors must not override Tailwind utilities");
 });
 
-test("Client catalog: a Mine tab left of All shows the buyer's rentals and their history", () => {
+test("Client catalog links to account rentals and focuses the new order after checkout", () => {
   const shop = readFileSync(new URL("./online-shop.tsx", import.meta.url), "utf8");
   const catalog = readFileSync(new URL("./shop-catalog.tsx", import.meta.url), "utf8");
   const market = readFileSync(new URL("./online-market.tsx", import.meta.url), "utf8");
-  // The Mine chip renders before the continent chips and is disabled with nothing rented.
-  assert.match(shop, /\{mine \? \([\s\S]*?disabled=\{!mine\.selected && !mine\.enabled\}[\s\S]*?SHOP_CONTINENTS\.map\(/);
-  assert.match(shop, /const selected = !mine\?\.selected && value === continent;/);
-  assert.match(catalog, /mine\?\.selected \? \(\s*mine\.view\s*\) :/);
-  assert.match(catalog, /clientMarket\.catalog\.mineDisabledHint/);
-  // Guests and buyers without any rental cannot pick Mine.
-  assert.match(market, /const mineEnabled = authenticated && !!rentalCounts && rentalCounts\.current \+ rentalCounts\.history > 0;/);
-  // Rental history appears only under Mine.
-  assert.match(market, /mine=\{\{[\s\S]*?<ClientRentalRecords historyOnly/);
-  assert.equal(market.match(/<ClientRentalRecords/g)?.length, 1);
-  // Running rentals show only under Mine too; an order switches to it.
-  assert.equal(market.match(/<MyClientRentals/g)?.length, 1);
-  assert.match(market, /mine=\{\{[\s\S]*?<MyClientRentals/);
-  assert.match(market, /setNewLease\(id\);[\s\S]*?setMineSelected\(true\);/);
+  assert.doesNotMatch(shop + catalog, /mine\?\.selected|mineCount|SHOP_MINE_KEY/);
+  assert.match(market, /href=\{clientMarketTenantHref\(\)\}/);
+  assert.match(market, /router\.push\(clientMarketTenantHref\(id\)\)/);
+  assert.match(catalog, /ClientOfferAction/);
 });
 
 test("the tenant's rental card follows the Share card and opens the console in the dashboard window", () => {
@@ -102,53 +92,31 @@ test("the tenant's rental card follows the Share card and opens the console in t
   assert.doesNotMatch(actions, /backup|lease\.downloaded/);
 });
 
-test("every rental history block uses the shared Share-style section titled 租用历史", () => {
-  const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
-  for (const path of [
-    "./rental-records.tsx",
-    "./seller-workspace.tsx",
-    "../account-share-rentals.tsx",
-    "../share-market/seller-rental-history.tsx",
-  ]) {
-    assert.match(read(path), /<RentalHistorySection\b/, `${path} must use RentalHistorySection`);
-  }
-  assert.match(read("./seller-workspace.tsx"), /<MarketPagination page=\{shownHistoryPage\}/);
-  assert.match(read("../../../lib/client-market-shop-messages.ts"), /"lease\.history": "租用历史"/);
-  assert.match(read("../../common/rental-history-section.tsx"), /className="text-sm font-semibold text-muted-foreground"/);
-});
-
-test("Share catalog: All sits right of Mine, history only under Mine, seller history in My listings", () => {
-  const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
-  const filters = read("../share-market/market-listing-filters.tsx");
-  assert.match(filters, /shareMarket\.catalog\.mine[\s\S]*?shareMarket\.catalog\.all/);
-  const buyer = read("../share-market/buyer-catalog.tsx");
-  assert.match(buyer, /const mineEnabled = authed && \(rentedShareIds\.size > 0 \|\| historyCount > 0\);/);
-  assert.match(buyer, /mineEnabled=\{mineEnabled\}/);
-  assert.match(buyer, /\{mine \? \(\s*<AccountShareRentals\s+historyOnly/);
-  assert.match(read("../share-market/owner-workspace.tsx"), /<ShareSellerRentalHistory\b/);
+test("Client seller history reads a page on demand and shares the expandable table", () => {
+  const source = readFileSync(new URL("./seller-workspace.tsx", import.meta.url), "utf8");
+  assert.match(source, /if \(installationId \|\| !historyOpen\) return/);
+  assert.match(source, /getClientSellerHistory\(historyPage, search, controller\.signal\)/);
+  assert.match(source, /<ExpandableRecordTable[\s\S]*?rows=\{history\.page\.items\}/);
+  assert.match(source, /<MarketPagination page=\{history\.page\.page\}/);
 });
 
 test("continent and country counts follow the listings on screen, rented ones included unless rentable-only is on", () => {
   const shop = readFileSync(new URL("./online-shop.tsx", import.meta.url), "utf8");
   const catalog = readFileSync(new URL("./shop-catalog.tsx", import.meta.url), "utf8");
   // The cards come from the pool the toggle filters, so `total` is what the list shows.
-  assert.match(catalog, /const pool = listed\.filter\(\(item\) => !rentableOnly \|\| onlineListingRentable\(item\)\);\s*const cards = sortShopCountries\(aggregateOnlineShopCountries\(pool\)/);
+  assert.match(catalog, /const pool = listed\.filter\(\(item\) => !rentableOnly \|\| onlineListingDirectlyRentable\(item\)\)/);
+  assert.match(catalog, /sortShopCountries\(aggregateOnlineShopCountries\(pool\)/);
   assert.match(shop, /list\.reduce\(\(sum, card\) => sum \+ card\.total, 0\)/);
   assert.match(shop, /<span className=\{shopChipCount\(selected\)\}>\{card\.total\}<\/span>/);
   assert.doesNotMatch(shop, /\{card\.idle\}<\/span>|sum \+ card\.idle/);
 });
 
-test("both shops remember the \"Mine\" tab across a reload", () => {
+test("Client remembers the market tab and gives explicit catalog links precedence", () => {
   const market = readFileSync(new URL("./online-market.tsx", import.meta.url), "utf8");
-  const buyer = readFileSync(new URL("../share-market/buyer-catalog.tsx", import.meta.url), "utf8");
-  assert.match(market, /const \[mineSelected, setMineSelected\] = usePersistentState\(SHOP_MINE_KEY, false\);/);
-  // Until the counts arrive a remembered "Mine" stays; a known-empty one falls back.
-  assert.match(market, /const mine = mineSelected && authenticated && \(rentalCounts === null \|\| mineEnabled\);/);
-  assert.match(buyer, /const \[mineChosen, setMine\] = usePersistentState\(SHARE_CATALOG_MINE_KEY, initialMine\);/);
-  // A `?view=rentals` link still opens "Mine" over a remembered "All".
-  assert.match(buyer, /if \(initialMine\) setMine\(true\);/);
-  // A remembered "Mine" with nothing behind it shows the catalog, without forgetting the choice.
-  assert.match(buyer, /const mine = mineChosen && mineEnabled;/);
+  assert.match(market, /useMarketTabPreference\("client"\)/);
+  assert.match(market, /explicitDestination\s*\? clientMarketWorkspaceFromQuery/);
+  assert.match(market, /"provider", "focus"/);
+  assert.match(market, /if \(view === "audit"\) return/);
 });
 
 test("the listing picker shows each Client in two lines: flag, name and state; then IP and facts", () => {
