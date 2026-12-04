@@ -8,8 +8,8 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { chromium } from "playwright";
 
-// Exercises the real Router iframe component and the built Client application
-// on distinct browser origins. Only local authentication/terminal APIs are fixtures.
+// Exercises the real Router iframe and built Client on distinct browser origins.
+// The provider link and sign-in page are local fixtures for browser navigation.
 const frontend = fileURLToPath(new URL("../", import.meta.url));
 const clientDist = process.env.CLIENT_WEB_DIST || resolve(frontend, "../../tokenswitch-client/web-dist");
 const temporary = await mkdtemp(resolve(tmpdir(), "client-web-login-"));
@@ -17,6 +17,7 @@ const tickets = new Map();
 const tokens = new Set();
 const calls = [];
 let clientOrigin;
+let providerOrigin;
 let browser;
 const contentTypes = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".ttf": "font/ttf" };
 
@@ -35,9 +36,23 @@ const listen = async (server) => {
 };
 const close = (server) => new Promise((ready) => { server.closeAllConnections(); server.close(ready); });
 
+// A provider can require its sign-in document to open in an independent tab.
+const provider = createServer((_request, response) => {
+  response.writeHead(200, {
+    "content-type": "text/html",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "X-Frame-Options": "DENY",
+  });
+  response.end("<h1>Provider sign-in</h1>");
+});
+
 const client = createServer(async (request, response) => {
   try {
     const path = new URL(request.url, clientOrigin).pathname;
+    if (path === "/oauth-link") {
+      response.writeHead(200, { "content-type": "text/html" });
+      return response.end(`<a href="${providerOrigin}/authorize" target="_blank" rel="noopener noreferrer">Authorize</a>`);
+    }
     const token = request.headers["x-tokenswitch-client-web-session"];
     calls.push({ path, token });
     if (path === "/web-api/auth/router-exchange") {
@@ -88,12 +103,15 @@ const parent = createServer(async (request, response) => {
 });
 
 try {
+  providerOrigin = `http://127.0.0.1:${await listen(provider)}`;
   clientOrigin = `http://client.router.test:${await listen(client)}`;
   const parentOrigin = `http://router.test:${await listen(parent)}`;
   const entry = `import React from 'react'; import {createRoot} from 'react-dom/client';
     import {ClientConsoleIframe} from ${JSON.stringify(resolve(frontend, "components/dashboard/client-console/client-console-iframe.tsx"))};
     localStorage.setItem('tokenswitch_router_auth_v2',JSON.stringify({accessToken:'router-long-lived-token',email:'owner@example.test',expiresAt:'2100-01-01',loginEpoch:'login'}));
-    createRoot(document.getElementById('root')).render(React.createElement(ClientConsoleIframe,{window:{id:'one',clientId:'client',kind:'terminal',url:${JSON.stringify(`${clientOrigin}/?view=terminal&embed=1`)},title:'Client',reloadKey:0}}));`;
+    const terminal = location.pathname !== '/console';
+    const url = new URL(terminal ? '/?view=terminal&embed=1' : '/oauth-link', ${JSON.stringify(clientOrigin)}).href;
+    createRoot(document.getElementById('root')).render(React.createElement(ClientConsoleIframe,{window:{id:'one',clientId:'client',kind:terminal?'terminal':'console',url,title:'Client',reloadKey:0}}));`;
   await build({ stdin: { contents: entry, resolveDir: frontend, loader: "tsx" }, outfile: resolve(temporary, "app.js"), bundle: true,
     define: { "process.env.NODE_ENV": '"production"' }, jsx: "automatic", plugins: [{ name: "fixture-contexts", setup(builder) {
       builder.onResolve({ filter: /^@\// }, (args) => {
@@ -115,6 +133,7 @@ try {
   await page.waitForTimeout(1_000);
   const frame = page.frames().find((frame) => frame.url().startsWith(clientOrigin));
   assert.ok(frame);
+  assert.equal(await page.locator("iframe").evaluate(el => el.sandbox.contains("allow-popups-to-escape-sandbox")), false);
   try { await frame.waitForSelector(".xterm", { timeout: 20_000 }); }
   catch (error) { console.error({ calls, errors, body: await frame.locator("body").innerText() }); throw error; }
   assert.ok(calls.some((call) => call.path === "/web-api/context" && tokens.has(call.token)));
@@ -126,10 +145,22 @@ try {
   await page.evaluate(() => { localStorage.removeItem("tokenswitch_router_auth_v2"); window.dispatchEvent(new Event("router-auth-changed")); });
   await page.waitForTimeout(500);
   assert.ok(calls.some((call) => call.path === "/web-api/auth/router-logout"));
+
+  await page.goto(parentOrigin + "/console");
+  const link = page.frameLocator("iframe").getByRole("link", { name: "Authorize" });
+  await link.waitFor();
+  assert.equal(page.context().pages().length, 1);
+  const [popup] = await Promise.all([page.context().waitForEvent("page"), link.click()]);
+  await popup.waitForLoadState("domcontentloaded");
+  assert.equal(await popup.locator("body").innerText(), "Provider sign-in");
+  assert.equal(popup.url(), providerOrigin + "/authorize");
+  assert.equal(await popup.evaluate(() => window.opener === null && document.referrer === ""), true);
+  assert.equal(page.url(), parentOrigin + "/console");
+  assert.ok(await link.isVisible());
   assert.deepEqual(errors, []);
-  console.log("Client cross-origin owner login and terminal stream passed; logout revoked the window credential.");
+  console.log("Client owner login, terminal stream, logout and manually opening the provider sign-in tab passed.");
 } finally {
   await browser?.close();
-  await Promise.all([close(parent), close(client)]);
+  await Promise.all([close(parent), close(client), close(provider)]);
   await rm(temporary, { recursive: true, force: true });
 }
