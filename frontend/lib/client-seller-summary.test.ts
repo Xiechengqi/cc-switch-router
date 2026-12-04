@@ -15,7 +15,6 @@ test("seller summary accepts only whole counts and an explicit verdict", () => {
 
 test("My listings follows the server's verdict and falls back to the catalog", () => {
   const online = readFileSync(new URL("../components/dashboard/client-market/online-market.tsx", import.meta.url), "utf8");
-  assert.match(online, /const canSell = authenticated && sellerSummary\?\.canSell === true;/);
-  assert.match(online, /showSelling = canSell \|\| \(!sellingKnown && workspace === "selling"\)/);
-  assert.match(online, /if \(view === workspace\) return;\s*selectWorkspace\("catalog"\);/);
+  assert.match(online, /showSelling = authenticated && \(sellerSummary\?\.canSell === true \|\| sellerSummary === null && requested === "selling"\)/);
+  assert.match(online, /const view = \(requested === "selling" && showSelling\)[^?]*\? requested : "catalog"/);
 });

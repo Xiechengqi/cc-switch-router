@@ -62,9 +62,10 @@ test("every event name the server may send has a label", () => {
 
 test("only the Router owner gets the Share audit tab, and it pauses market polling", () => {
   const workspace = source("components/dashboard/share-market/share-market-workspace.tsx");
-  assert.match(workspace, /showAuditTab = authed && session\?\.canAuditClientMarket === true/);
-  assert.match(workspace, /showAuditTab \? \[\{ id: "audit" as const/);
-  assert.match(workspace, /if \(authLoading \|\| workspace === "audit"\) return;/);
-  assert.match(workspace, /showAuditTab && workspaceValue === "audit" \? \(\s*<ShareRentalAuditPanel/);
+  assert.match(workspace, /canAudit=\{authed && session\?\.canAuditClientMarket === true\}/);
+  assert.match(workspace, /canAudit \? \[\{ id: "audit" as const/);
+  assert.match(workspace, /\(requested === "audit" && !canAudit\)[^?]*\?\s*"catalog"/);
+  assert.match(workspace, /if \(workspace === "audit" \|\| legacyRentals \|\| pausePolling\) return;/);
+  assert.match(workspace, /workspace === "audit" \? <ShareRentalAuditPanel\b/);
   assert.match(source("components/dashboard/share-market/rental-audit-panel.tsx"), /<ShareAudit key=\{actor\}/);
 });

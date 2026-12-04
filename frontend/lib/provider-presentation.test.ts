@@ -68,6 +68,9 @@ test("a provider tab shows its category's logo, and categories without one fall 
   const markup = renderToStaticMarkup(createElement(ShareProviderLogo, { provider: { providerIdentity: providerCategoryIdentity("unknown", "en") } }));
   assert.match(markup, /aria-label="Unknown provider"/);
   const filters = readFileSync(new URL("../components/dashboard/share-market/market-listing-filters.tsx", import.meta.url), "utf8");
-  assert.match(filters, /<ShareProviderLogo provider=\{\{ providerIdentity: providerCategoryIdentity\(item\.value, locale\) \}\} size=\{16\} \/>/);
-  assert.doesNotMatch(filters, /<span>\{providerCategoryLabel\(item\.value, locale\)\}<\/span>/);
+  const categoryTab = filters.match(/<ShareProviderLogo\b([^<>]*)\/>\s*<span className="tabular-nums">\{[^}]+\}<\/span>/);
+  assert.ok(categoryTab, "the category tab shows a logo followed by the listing count");
+  assert.match(categoryTab[1], /\bproviderIdentity:\s*providerCategoryIdentity\(/);
+  assert.match(categoryTab[1], /\bsize=\{16\}/);
+  assert.doesNotMatch(filters, /<span\b[^>]*>\s*\{\s*providerCategoryLabel\(/);
 });

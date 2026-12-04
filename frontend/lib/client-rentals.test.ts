@@ -58,7 +58,7 @@ test("current rental actions require a valid matching live lifecycle", () => {
     assert.throws(() => parseClientRentalDetail({ ...detail(), record: current, rental: { ...rental, ...patch } }, record().id));
   }
 });
-test("buyer receipts stay on the market page and the market gates Owner audit before any read", () => {
+test("buyer checkout opens rental records and the market gates Owner audit before any read", () => {
   assert.match(source("components/dashboard/account-client-section.tsx"), /role === "user"[\s\S]*<ClientRentalRecords/);
   const market = source("components/dashboard/client-market-page.tsx");
   assert.doesNotMatch(market, /<ClientRentalRecords/);
@@ -75,13 +75,14 @@ test("buyer receipts stay on the market page and the market gates Owner audit be
   // The audit is an owner-only tab: it reads only while mounted, remounts per
   // account and aborts its reads when the owner leaves the tab.
   const audit = source("components/dashboard/client-market/rental-audit-panel.tsx");
-  assert.match(audit, /session\.canAuditClientMarket === true/);
+  assert.match(audit, /if \(!session\?\.authenticated \|\| session\.canAuditClientMarket !== true \|\| !session\.user\) return undefined;/);
   assert.match(audit, /<ClientAudit key=\{actor\}/);
   const workspace = source("components/market/rental-audit-workspace.tsx");
   assert.match(workspace, /return \(\) => controller\.abort\(\);/);
   assert.doesNotMatch(workspace, /localStorage|sessionStorage/);
   assert.doesNotMatch(market, /<ClientRentalAuditPanel/);
   const online = source("components/dashboard/client-market/online-market.tsx");
+  assert.match(online, /canAudit=\{!!actor && session\?\.canAuditClientMarket === true\}/);
   assert.match(online, /canAudit \? \[\{ id: "audit" as const/);
   assert.match(online, /view === "audit" \? \([\s\S]*?<ClientRentalAuditPanel/);
   assert.match(online, /showSelling \? \[\{ id: "selling" as const/);
