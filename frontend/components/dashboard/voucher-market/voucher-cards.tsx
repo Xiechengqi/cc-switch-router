@@ -17,9 +17,11 @@ import {
 } from "@/lib/market-vouchers";
 import { cn } from "@/lib/utils";
 import {
+  actionButton,
   chip,
   emptyState,
   PageEnd,
+  useVoucherErrorText,
   useVoucherList,
   useVText,
   type Actions,
@@ -39,11 +41,14 @@ import { VOUCHER_CARD_GRID } from "./voucher-shop";
  * Codes live only in this component's memory and are dropped as soon as a
  * card stops being unused. */
 
-const stateTabs: ["" | VoucherCardState, [string, string]][] = [
+/** `frozen` is a filter, not a state: frozen cards keep theirs (unused or on sale). */
+type StateFilter = "" | VoucherCardState | "frozen";
+const stateTabs: [StateFilter, [string, string]][] = [
   ["", ["In hand", "全部在库"]],
   ["held", ["Unused", "未使用"]],
   ["listed", ["On sale", "挂售中"]],
   ["locked", ["Reserved", "订单锁定"]],
+  ["frozen", ["Frozen", "已冻结"]],
   ["redeemed", ["Redeemed", "已兑换"]],
   ["exported", ["Exported", "已导出"]],
 ];
@@ -78,7 +83,7 @@ export function VoucherCardGrid({
   const t = useVText();
   const selling = mode === "selling";
   const [face, setFace] = React.useState(0);
-  const [state, setState] = React.useState<"" | VoucherCardState>("");
+  const [state, setState] = React.useState<StateFilter>("");
   const list = useVoucherList<Card>("cards", work, orderFilter, false, "", "", {
     face: face ? String(face) : "",
     state,
@@ -90,6 +95,17 @@ export function VoucherCardGrid({
     new Map(),
   );
   const [dialog, setDialog] = React.useState<Dialog | null>(null);
+  const errorText = useVoucherErrorText();
+  /** Cards whose code is being fetched. Flips run on their own, beside other
+   * writes: they never wait for, block or clear the page's busy and error. */
+  const revealing = React.useRef(new Set<string>());
+
+  // An order's cards show in full: face and state filters would hide some.
+  React.useEffect(() => {
+    if (!orderFilter) return;
+    setFace(0);
+    setState("");
+  }, [orderFilter]);
 
   // A new filter starts a new selection.
   React.useEffect(() => setPicked(new Set()), [face, state, orderFilter]);
@@ -148,23 +164,30 @@ export function VoucherCardGrid({
   }
 
   async function fetchCode(id: string) {
+    if (revealing.current.has(id)) return;
+    revealing.current.add(id);
     setCode(id, { kind: "loading" });
     const command = { action: "revealCodes" as const, cardIds: [id] };
-    const quiet = { success: "", quiet: true };
-    let receipt = await work.run(command, undefined, quiet);
-    // A replayed receipt carries no codes; one more request returns them.
-    if (receipt && !receipt.codes)
-      receipt = await work.run(command, undefined, quiet);
-    const found = receipt?.codes?.find((c) => c.cardId === id);
-    setCode(
-      id,
-      found
-        ? { kind: "ready", code: found.code }
-        : {
-            kind: "error",
-            message: t("Could not show the code", "卡密获取失败"),
-          },
-    );
+    try {
+      let receipt = await work.send(command);
+      // A replayed receipt carries no codes; one more request returns them.
+      if (!receipt.codes) receipt = await work.send(command);
+      const found = receipt.codes?.find((c) => c.cardId === id);
+      setCode(
+        id,
+        found
+          ? { kind: "ready", code: found.code }
+          : {
+              kind: "error",
+              message: t("Could not show the code", "卡密获取失败"),
+            },
+      );
+    } catch (e) {
+      // The refusal (limit, frozen, no longer unused) shows on the card.
+      setCode(id, { kind: "error", message: errorText(e) });
+    } finally {
+      revealing.current.delete(id);
+    }
   }
 
   function flip(card: Card) {
@@ -189,18 +212,18 @@ export function VoucherCardGrid({
     setDialog(null);
     setPicked(new Set());
   }
+  /** A flip shows a code without reloading the list; count it as seen. */
+  function seen(cards: Card[]) {
+    const now = new Date().toISOString();
+    return cards.map((c) =>
+      c.revealedAt || codes.get(c.id)?.kind !== "ready"
+        ? c
+        : { ...c, revealedAt: now },
+    );
+  }
   function openList() {
     if (!profile) return onNeedPayment?.();
-    // A flip shows a code without reloading the list; count it as seen.
-    const now = new Date().toISOString();
-    setDialog({
-      kind: "list",
-      cards: held.map((c) =>
-        c.revealedAt || codes.get(c.id)?.kind !== "ready"
-          ? c
-          : { ...c, revealedAt: now },
-      ),
-    });
+    setDialog({ kind: "list", cards: seen(held) });
   }
 
   const totals = summary.reduce(
@@ -235,7 +258,10 @@ export function VoucherCardGrid({
         >
           {stateTabs.map(([value, label]) => {
             const n =
-              value === "held" || value === "listed" || value === "locked"
+              value === "held" ||
+              value === "listed" ||
+              value === "locked" ||
+              value === "frozen"
                 ? count(value)
                 : value === ""
                   ? count("held") +
@@ -315,14 +341,15 @@ export function VoucherCardGrid({
               </button>
             </span>
           ) : null}
-          <button
-            type="button"
-            className={chip(false)}
-            disabled={!list.items.some(canPick)}
-            onClick={pickPage}
+          <Button
+            size="sm"
+            variant="outline"
+            className={actionButton}
+            isDisabled={!list.items.some(canPick)}
+            onPress={pickPage}
           >
             {t("Select page", "全选本页")}
-          </button>
+          </Button>
         </div>
         {summary.length ? (
           <p className="text-xs tabular-nums text-slate-500">
@@ -452,7 +479,7 @@ export function VoucherCardGrid({
               variant={selling ? "outline" : "primary"}
               className="h-9"
               isDisabled={!held.length || work.busy}
-              onPress={() => setDialog({ kind: "export", cards: held })}
+              onPress={() => setDialog({ kind: "export", cards: seen(held) })}
             >
               {t(`Export ${held.length}`, `导出 ${held.length}`)}
             </Button>

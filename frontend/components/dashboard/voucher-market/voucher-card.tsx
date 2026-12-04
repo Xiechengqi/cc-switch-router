@@ -47,7 +47,19 @@ const dot: Record<string, string> = {
   frozen: "bg-rose-500",
 };
 const shell = "aspect-[8/5] min-h-[11.5rem] w-full";
-const when = (at?: string | null) => (at ? new Date(at).toLocaleString() : "");
+/** A date on the card's back: short, with the full time on hover. */
+function When({ at }: { at: string }) {
+  const date = new Date(at);
+  return (
+    <time dateTime={at} title={date.toLocaleString()}>
+      {date.toLocaleDateString(undefined, {
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      })}
+    </time>
+  );
+}
 const tail = (id: string) => `…${id.slice(-8)}`;
 
 /** A face of a card: the tier's fill, edge, pattern and ink. */
@@ -119,7 +131,13 @@ export function VoucherListingCard({
       : money(Math.round((priceMinor * 100) / faceMinor), currency);
 
   return (
-    <li className={cn("flex min-w-0 flex-col", layers > 0 && "voucher-stack")}>
+    <li
+      className={cn(
+        "flex min-w-0 flex-col",
+        // A single card keeps the stack's 10px, so a row's cards line up.
+        layers > 0 ? "voucher-stack" : "pb-[10px]",
+      )}
+    >
       {Array.from({ length: layers }, (_, i) => (
         <Surface
           key={i}
@@ -152,7 +170,7 @@ export function VoucherListingCard({
                   {method}
                 </span>
               </p>
-              <p className="mt-0.5 text-xs">
+              <p className="voucher-muted mt-0.5 text-xs">
                 {t("Per $1 of balance", "每 $1 余额")}{" "}
                 <span className="whitespace-nowrap tabular-nums">{perDollar}</span>
               </p>
@@ -164,7 +182,7 @@ export function VoucherListingCard({
                 {t(`${stock} in stock`, `${stock} 张在售`)}
               </span>
               {mine ? (
-                <span>{t("Mine", "我的")}</span>
+                <span className="voucher-muted">{t("Mine", "我的")}</span>
               ) : sellerTag ? (
                 <span className="font-mono [overflow-wrap:anywhere]">
                   <span className="sr-only">{t("Seller", "卖家")}{" "}</span>
@@ -178,10 +196,15 @@ export function VoucherListingCard({
                 variant="outline"
                 className="ml-auto h-9 shrink-0 outline-offset-[-2px]! outline-ring!"
                 aria-describedby={termsId}
-                isDisabled={busy}
+                // Listed but off sale for now (the server says why at checkout).
+                isDisabled={busy || listing.purchasable === false}
                 onPress={onBuy}
               >
-                {authed ? t("Buy", "购买") : t("Sign in to buy", "登录后购买")}
+                {listing.purchasable === false
+                  ? t("Temporarily unavailable", "暂不可购")
+                  : authed
+                    ? t("Buy", "购买")
+                    : t("Sign in to buy", "登录后购买")}
               </Button>
             )}
           </div>
@@ -351,9 +374,11 @@ export function VoucherCard({
       code.kind === "ready" ? (
         <div className="grid gap-1">
           <div className="flex items-center gap-2">
+            {/* Selectable over the flip layer: a click or drag here never turns the card. */}
             <span
-              className="min-w-0 select-all break-all font-mono text-2xl font-semibold tracking-[0.12em]"
+              className="pointer-events-auto min-w-0 select-all whitespace-nowrap font-mono text-2xl font-semibold tracking-[0.12em]"
               aria-label={t(`Code ${code.code}`, `卡密 ${code.code}`)}
+              onClick={(e) => e.stopPropagation()}
             >
               {grouped(code.code)}
             </span>
@@ -411,7 +436,8 @@ export function VoucherCard({
   const facts: [string, React.ReactNode][] = [
     [t("Card", "卡号"), <span title={card.id}>{tail(card.id)}</span>],
   ];
-  if (card.issuedAt) facts.push([t("Issued", "制卡"), when(card.issuedAt)]);
+  if (card.issuedAt)
+    facts.push([t("Issued", "制卡"), <When at={card.issuedAt} />]);
   if (card.sourceOrderId)
     facts.push([
       t("Bought in", "来源订单"),
@@ -423,7 +449,7 @@ export function VoucherCard({
       <span title={card.orderId}>{tail(card.orderId)}</span>,
     ]);
   if (card.redeemedAt)
-    facts.push([t("Redeemed", "兑换"), when(card.redeemedAt)]);
+    facts.push([t("Redeemed", "兑换"), <When at={card.redeemedAt} />]);
 
   const back = (
     <Surface

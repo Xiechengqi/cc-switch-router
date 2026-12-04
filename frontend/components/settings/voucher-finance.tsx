@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { Button } from "@heroui/react";
 import { useAuth } from "@/components/auth/auth-provider";
 import {
   ExpandableRecordTable,
@@ -10,16 +11,18 @@ import {
 } from "@/components/common/expandable-record-table";
 import { UnderlineTabs } from "@/components/common/underline-tabs";
 import {
-  action,
+  actionButton,
+  emptyState,
+  errorLine,
   field,
   panel,
-  primary,
   Feedback,
   PageEnd,
   ShortId,
   useStatus,
   useVoucherActions,
   useVoucherList,
+  useVoucherPulse,
   useVText,
   type Actions,
 } from "@/components/dashboard/voucher-market/voucher-controls";
@@ -110,12 +113,12 @@ function VoucherSettings({ actor, owner }: { actor: string; owner: boolean }) {
       <section className={panel}>
         <header className="flex flex-wrap items-center justify-between gap-3">
           <h3 className="font-semibold">{t("Voucher market settings", "卡密市场设置")}</h3>
-          <button type="button" className={action} disabled={work.busy} onClick={work.refresh}>
+          <Button size="sm" variant="outline" className={actionButton} isDisabled={work.busy} onPress={work.refresh}>
             {t("Reload saved settings", "重新载入已保存设置")}
-          </button>
+          </Button>
         </header>
         <Feedback work={work} />
-        {error && <p role="alert">{error}</p>}
+        {error && <p role="alert" className={errorLine + " break-words"}>{error}</p>}
         {!draft && !error && <p role="status">{t("Loading…", "加载中…")}</p>}
         {draft && (
           <form
@@ -220,9 +223,15 @@ function VoucherSettings({ actor, owner }: { actor: string; owner: boolean }) {
               ) : null}
             </fieldset>
             {owner ? (
-              <button className={primary + " justify-self-start"} disabled={!valid || !changed || work.busy}>
+              <Button
+                type="submit"
+                size="sm"
+                variant="primary"
+                className={actionButton + " justify-self-start"}
+                isDisabled={!valid || !changed || work.busy}
+              >
                 {t("Save settings", "保存设置")}
-              </button>
+              </Button>
             ) : (
               <p className="text-xs text-muted-foreground">
                 {t("Only the Router owner can change these settings.", "只有 Router Owner 可以修改这些设置。")}
@@ -256,6 +265,8 @@ export function VoucherOperations({
     work = useVoucherActions(actor, true);
   const [view, setView] = React.useState<"cases" | "all" | "inventory">("cases");
   const revision = work.revision + refreshKey;
+  // Orders and cases change under the desk (buyers pay, sellers deliver).
+  useVoucherPulse(work);
   return (
     <div className="grid min-w-0 gap-4">
       <Feedback work={work} />
@@ -351,7 +362,7 @@ function OwnerInventory({ work, revision }: { work: Actions; revision: number })
   }, [revision]);
   return (
     <>
-      {error && <p role="alert">{error}</p>}
+      {error && <p role="alert" className={errorLine + " break-words"}>{error}</p>}
       {overview && (
         <section className={panel}>
           <h3 className="font-semibold">{t("Funded voucher value", "卡密资金")}</h3>
@@ -394,7 +405,9 @@ function OwnerInventory({ work, revision }: { work: Actions; revision: number })
             {t("Card, batch, export or order ID", "卡号、批次、导出或订单编号")}
             <input value={query} maxLength={100} className={field} onChange={(e) => setQuery(e.target.value)} />
           </label>
-          <button className={action}>{t("Find", "查询")}</button>
+          <Button type="submit" size="sm" variant="outline" className={actionButton}>
+            {t("Find", "查询")}
+          </Button>
         </form>
         <ExpandableRecordTable
           rows={list.items}
@@ -455,12 +468,18 @@ function OwnerInventory({ work, revision }: { work: Actions; revision: number })
                     />
                   </label>
                   <div className="flex flex-wrap gap-2">
-                    <button disabled={work.busy || !reason.trim()} className={primary}>
+                    <Button
+                      type="submit"
+                      size="sm"
+                      variant="primary"
+                      className={actionButton}
+                      isDisabled={work.busy || !reason.trim()}
+                    >
                       {selected.frozen ? t("Confirm unfreeze", "确认解冻") : t("Confirm freeze", "确认冻结")}
-                    </button>
-                    <button type="button" className={action} disabled={work.busy} onClick={() => select(null)}>
+                    </Button>
+                    <Button size="sm" variant="outline" className={actionButton} isDisabled={work.busy} onPress={() => select(null)}>
                       {t("Cancel", "取消")}
-                    </button>
+                    </Button>
                   </div>
                 </form>
               )}
@@ -468,7 +487,7 @@ function OwnerInventory({ work, revision }: { work: Actions; revision: number })
           )}
         />
         {!list.items.length && !list.loading && !list.error && (
-          <p>{t("No matching cards.", "没有符合条件的卡密。")}</p>
+          <p className={emptyState}>{t("No matching cards.", "没有符合条件的卡密。")}</p>
         )}
         <PageEnd list={list} />
       </section>

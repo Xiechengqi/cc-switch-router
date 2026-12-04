@@ -20,9 +20,11 @@ import {
 } from "@/lib/market-vouchers";
 import { cn } from "@/lib/utils";
 import {
+  actionButton,
   chip,
   emptyState,
   errorLine,
+  LoadMore,
   QuantityStepper,
   useClaimedError,
   useVText,
@@ -34,24 +36,24 @@ export const VOUCHER_CARD_GRID =
   "grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4";
 
 /**
- * The listing as it is now; null when it is sold out or taken down, "rate"
- * when it is a CNY listing off sale while the exchange rate is stale.
+ * The listing as it is now, looked up by id, with the pricing it was read at.
+ * `now` is null when it is sold out or taken down, "rate" when it is a CNY
+ * listing off sale while the exchange rate is stale, and "unavailable" when it
+ * is still listed but not open to buyers.
  */
-async function currentListing(
-  listing: Listing,
-): Promise<Listing | "rate" | null> {
-  // One face has few sellers; a handful of pages covers it.
-  let before = "";
-  for (let page = 0; page < 5; page++) {
-    const market = await voucherPublicListings(listing.faceMinor, before);
-    const found = market.items.find((l) => l.id === listing.id);
-    if (found) return found.stock > 0 ? found : null;
-    if (listing.currency === "CNY" && market.pricing.usdCnyRateMicros === null)
-      return "rate";
-    if (!market.next) return null;
-    before = market.next;
-  }
-  return null;
+async function currentListing(listing: Listing): Promise<{
+  now: Listing | "rate" | "unavailable" | null;
+  pricing: VoucherPricing;
+}> {
+  const market = await voucherPublicListings(0, "", listing.id);
+  const { pricing } = market;
+  const found = market.items.find((l) => l.id === listing.id);
+  const staleRate =
+    listing.currency === "CNY" && pricing.usdCnyRateMicros === null;
+  if (found && found.stock > 0 && found.purchasable !== false)
+    return { now: found, pricing };
+  if (staleRate) return { now: "rate", pricing };
+  return { now: found && found.stock > 0 ? "unavailable" : null, pricing };
 }
 
 /**
@@ -64,6 +66,10 @@ function useShopListings(face: number, revision: number, pulse: number) {
   const [market, setMarket] = React.useState<PublicVoucherMarket | null>(null);
   const [error, setError] = React.useState("");
   const [loading, setLoading] = React.useState(true);
+  /** "Load more" is reading the next page: the button stays, busy. */
+  const [loadingMore, setLoadingMore] = React.useState(false);
+  /** The cursor of the read that failed, so "Retry" continues from it. */
+  const [failed, setFailed] = React.useState("");
   const generation = React.useRef(0);
   const inFlight = React.useRef(false);
   const pages = React.useRef(0);
@@ -74,7 +80,8 @@ function useShopListings(face: number, revision: number, pulse: number) {
       const request = ++generation.current;
       inFlight.current = true;
       if (!silent) {
-        setLoading(true);
+        if (before) setLoadingMore(true);
+        else setLoading(true);
         setError("");
       }
       try {
@@ -88,12 +95,17 @@ function useShopListings(face: number, revision: number, pulse: number) {
         pages.current = before ? pages.current + 1 : 1;
         if (silent) setError("");
       } catch (e) {
-        if (request === generation.current && !silent)
+        if (request === generation.current && !silent) {
           setError(e instanceof Error ? e.message : String(e));
+          setFailed(before);
+        }
       } finally {
         if (request === generation.current) {
           inFlight.current = false;
-          if (!silent) setLoading(false);
+          if (!silent) {
+            setLoading(false);
+            setLoadingMore(false);
+          }
         }
       }
     },
@@ -110,6 +122,7 @@ function useShopListings(face: number, revision: number, pulse: number) {
     return () => {
       generation.current++;
       inFlight.current = false;
+      setLoadingMore(false);
     };
   }, [face, load, revision]);
   const latest = React.useRef(load);
@@ -117,7 +130,14 @@ function useShopListings(face: number, revision: number, pulse: number) {
   React.useEffect(() => {
     if (pulse) void latest.current("", true);
   }, [pulse]);
-  return { market, error, loading, load };
+  return {
+    market,
+    error,
+    loading,
+    loadingMore,
+    load,
+    retry: () => void load(failed),
+  };
 }
 
 export function VoucherShop({
@@ -147,9 +167,14 @@ export function VoucherShop({
   const t = useVText();
   const [face, setFace] = React.useState(0);
   const showMine = !!mine?.selected;
+  // "Mine" stays mounted once opened, so its pages and filters survive a switch.
+  const [visitedMine, setVisitedMine] = React.useState(showMine);
+  React.useEffect(() => {
+    if (showMine) setVisitedMine(true);
+  }, [showMine]);
   const [buying, setBuying] = React.useState<Listing | null>(null);
   // The listings do not poll while "Mine" replaces them.
-  const { market, error, loading, load } = useShopListings(
+  const { market, error, loading, loadingMore, load, retry } = useShopListings(
     face,
     work.revision,
     showMine ? 0 : work.pulse,
@@ -220,7 +245,11 @@ export function VoucherShop({
         </div>
       </div>
 
-      {showMine ? mine?.view : null}
+      {mine && visitedMine ? (
+        <div hidden={!showMine} className="grid min-w-0">
+          {mine.view}
+        </div>
+      ) : null}
 
       {!showMine && error ? (
         <div
@@ -234,8 +263,8 @@ export function VoucherShop({
           <Button
             size="sm"
             variant="outline"
-            className="h-9"
-            onPress={() => void load()}
+            className={actionButton}
+            onPress={retry}
           >
             {t("Retry", "重试")}
           </Button>
@@ -296,19 +325,13 @@ export function VoucherShop({
         </ul>
       ) : null}
 
+      {/* "Load more" stays in place while its page loads, so focus is not lost. */}
       {showMine ? null : loading ? (
         <p role="status" className="py-6 text-center text-sm text-slate-500">
           {t("Loading…", "加载中…")}
         </p>
       ) : market?.next ? (
-        <Button
-          size="sm"
-          variant="outline"
-          className="h-9 justify-self-center"
-          onPress={() => void load(market.next!)}
-        >
-          {t("Load more", "加载更多")}
-        </Button>
+        <LoadMore list={{ next: market.next, loadingMore, load }} />
       ) : null}
 
       {buying && market ? (
@@ -357,17 +380,19 @@ function VoucherBuyDialog({
    * is a rate move alone; "rate" means the rate went stale and CNY is off sale.
    */
   const [changed, setChanged] = React.useState<
-    "terms" | "price" | "gone" | "rate" | null
+    "terms" | "price" | "gone" | "rate" | "unavailable" | null
   >(null);
+  /** The pricing behind the price on screen; a recheck brings the current one. */
+  const [pricing, setPricing] = React.useState(openedPricing);
   const [checking, setChecking] = React.useState(false);
   const max = Math.min(voucherMaxBatch, listing.stock);
   const [quantity, setN] = React.useState(1);
   const n = Math.min(quantity, Math.max(1, max));
-  const gone = changed === "gone" || changed === "rate";
+  const gone =
+    changed === "gone" || changed === "rate" || changed === "unavailable";
   const price = listing.priceMinor;
   const valid = !gone && !checking && price !== null && n >= 1 && n <= max;
-  const rate =
-    listing.currency === "CNY" ? openedPricing.usdCnyRateMicros : null;
+  const rate = listing.currency === "CNY" ? pricing.usdCnyRateMicros : null;
   const close = () => {
     if (!work.busy) onClose();
   };
@@ -375,25 +400,31 @@ function VoucherBuyDialog({
   const recheck = async () => {
     setChecking(true);
     try {
-      const now = await currentListing(listing);
-      const moved =
-        typeof now !== "object" ||
-        !now ||
+      const { now, pricing: current } = await currentListing(listing);
+      setPricing(current);
+      if (typeof now !== "object" || !now) {
+        // Off sale: the notice below explains it in place of the refusal.
+        work.setError("");
+        onChanged();
+        setChanged(now ?? "gone");
+        return;
+      }
+      const terms =
         now.version !== listing.version ||
-        now.stock !== listing.stock ||
         now.priceMinor !== listing.priceMinor;
-      if (!moved) return; // Some other reason: its error stays.
-      work.setError("");
-      onChanged();
-      if (now === "rate") setChanged("rate");
-      else if (now) {
-        setChanged(
-          now.version === listing.version && now.stock === listing.stock
-            ? "price"
-            : "terms",
-        );
+      if (now.stock !== listing.stock || terms) {
+        onChanged();
         setListing(now);
-      } else setChanged("gone");
+      }
+      // Stock alone, or nothing, moved: the refusal had another reason
+      // (its coded error stays).
+      if (!terms) return;
+      work.setError("");
+      setChanged(
+        now.version === listing.version && now.stock === listing.stock
+          ? "price"
+          : "terms",
+      );
     } catch {
       // Could not reread: the error from the buy stays as it is.
     } finally {
@@ -532,15 +563,20 @@ function VoucherBuyDialog({
                           "The exchange rate just updated. The price above is current; check it and reserve again.",
                           "汇率刚刚更新，上方已是最新售价，请核对后重新锁卡。",
                         )
-                      : gone
+                      : changed === "unavailable"
                         ? t(
-                            "This listing has just sold out or been taken down. Nothing was reserved.",
-                            "该挂售刚刚售罄或已下架，未锁定任何卡密。",
+                            "This listing is not open to buyers right now. Nothing was reserved; try again later.",
+                            "该挂售暂不可购，未锁定任何卡密，请稍后再试。",
                           )
-                        : t(
-                            "Another buyer or the seller just changed this listing. The stock and price above are current; check them and reserve again.",
-                            "该挂售刚被其他买家或卖家更新，上方已是最新库存和售价，请核对后重新锁卡。",
-                          )}
+                        : gone
+                          ? t(
+                              "This listing has just sold out or been taken down. Nothing was reserved.",
+                              "该挂售刚刚售罄或已下架，未锁定任何卡密。",
+                            )
+                          : t(
+                              "Another buyer or the seller just changed this listing. The stock and price above are current; check them and reserve again.",
+                              "该挂售刚被其他买家或卖家更新，上方已是最新库存和售价，请核对后重新锁卡。",
+                            )}
                 </p>
               ) : null}
               {work.error ? (

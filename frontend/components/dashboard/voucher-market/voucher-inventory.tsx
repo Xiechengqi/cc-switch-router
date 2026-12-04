@@ -13,7 +13,7 @@ import {
 } from "@/lib/market-vouchers";
 import { cn } from "@/lib/utils";
 import {
-  action,
+  actionButton,
   errorLine,
   heading,
   useVoucherList,
@@ -69,6 +69,9 @@ export function VoucherInventory({
   const own = useVoucherList<Listing>("myListings", work);
   const profile = payment.data?.payment ?? null;
   const [dialog, setDialog] = React.useState<Dialog | null>(null);
+  /** The dialog to reopen once a just-saved payment setup has been read back:
+   * opening it sooner would show it without one. */
+  const [after, setAfter] = React.useState<Dialog | null>(null);
   const capacity = issueCapacity(access);
   const listings = own.items;
   // Tiers buyers cannot see though they hold stock (an empty one is just sold out).
@@ -77,7 +80,16 @@ export function VoucherInventory({
   );
 
   // A link to a card's order lands here; close whatever was open.
-  React.useEffect(() => setDialog(null), [orderFilter]);
+  React.useEffect(() => {
+    setDialog(null);
+    setAfter(null);
+  }, [orderFilter]);
+
+  React.useEffect(() => {
+    if (!after || !profile || payment.loading) return;
+    setDialog(after);
+    setAfter(null);
+  }, [after, profile, payment.loading]);
 
   const open = (next: Dialog) => {
     work.setError("");
@@ -154,16 +166,17 @@ export function VoucherInventory({
           <span className="min-w-0 break-words">
             {payment.error || own.error}
           </span>
-          <button
-            type="button"
-            className={action}
-            onClick={() => {
+          <Button
+            size="sm"
+            variant="outline"
+            className={actionButton}
+            onPress={() => {
               payment.retry();
               void own.load();
             }}
           >
             {t("Retry", "重试")}
-          </button>
+          </Button>
         </div>
       ) : null}
 
@@ -219,7 +232,10 @@ export function VoucherInventory({
           profile={profile}
           listings={listings}
           onCancel={() => (dialog.then ? open(dialog.then) : cancel())}
-          onDone={() => setDialog(dialog.then ?? null)}
+          onDone={() => {
+            setDialog(null);
+            setAfter(dialog.then ?? null);
+          }}
         />
       ) : null}
     </section>

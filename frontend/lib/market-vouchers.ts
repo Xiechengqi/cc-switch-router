@@ -94,6 +94,8 @@ export type Listing = Pick<VoucherPayment, "currency" | "method"> & {
   mine?: boolean;
   /** Own listings only. */
   hiddenReason?: ListingHiddenReason | null;
+  /** Public listings: false while the seller temporarily cannot sell (shown, not buyable). Missing means true. */
+  purchasable?: boolean;
 };
 export type Order = {
   id: string;
@@ -300,9 +302,11 @@ export async function voucherRead<T>(
 /**
  * Listings without signing in. A signed-in caller's own listings appear marked
  * `mine`; payment accounts stay on the order. `face` is in minor units, 0 for all.
+ * `id` looks up one listing: the page holds it only while buyers can see it.
  */
-export async function voucherPublicListings(face = 0, before = ""): Promise<PublicVoucherMarket> {
+export async function voucherPublicListings(face = 0, before = "", id = ""): Promise<PublicVoucherMarket> {
   const query = new URLSearchParams();
+  if (id) query.set("id", id);
   if (face) query.set("face", String(face));
   if (before) query.set("before", before);
   const search = query.toString();
@@ -417,6 +421,14 @@ export function normalizeVoucherCode(input: string) {
 /** Whether a normalized code has the shape of a current or legacy code. */
 export function isVoucherCode(code: string) {
   return voucherCodePattern.test(code) || legacyCodePattern.test(code);
+}
+/** Codes per redeem submit: each is its own command, so a paste stays bounded. */
+export const VOUCHER_CODES_PER_SUBMIT = 20;
+/** Codes in a paste: any whitespace, comma or semicolon separates them. Case is
+ * kept; duplicates drop. `invalid` is the first one not shaped like a code. */
+export function parseVoucherCodes(text: string) {
+  const codes = [...new Set(text.split(/[\s,;，；]+/).map(normalizeVoucherCode).filter(Boolean))];
+  return { codes, invalid: codes.find((code) => !isVoucherCode(code)) };
 }
 /** Saves text as a file (codes as TXT or JSON); nothing is kept in the browser. */
 export function downloadText(name: string, text: string, type = "text/plain") {

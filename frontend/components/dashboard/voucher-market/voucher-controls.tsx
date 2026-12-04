@@ -1,7 +1,7 @@
 "use client";
 import * as React from "react";
 import { Check, Copy, Minus, Plus } from "lucide-react";
-import { toast } from "@heroui/react";
+import { Button, toast } from "@heroui/react";
 import { notifyMarketBalanceChanged } from "@/lib/market-balance-events";
 import { ApiError } from "@/lib/api";
 import { walletErrorText } from "@/lib/wallet-errors";
@@ -26,13 +26,9 @@ export const field =
   "min-h-9 w-full min-w-0 rounded-md border border-input bg-white px-2.5 py-1.5 text-sm text-foreground shadow-sm hover:border-slate-400 placeholder:text-muted-foreground/50 disabled:cursor-not-allowed disabled:opacity-60";
 export const panel =
   "grid min-w-0 content-start gap-4 rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5";
-export const action =
-  "inline-flex h-9 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 transition-colors duration-200 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900 active:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50";
-// White primary: firmer border and shadow, never a blue fill.
-export const primary = cn(
-  action,
-  "border-slate-300 font-semibold text-slate-900 shadow-sm hover:border-slate-400",
-);
+/** Classes for a HeroUI `<Button size="sm">`: 36px, with its focus outline
+ * drawn inside so a scrolling list, table row or dialog cannot clip it. */
+export const actionButton = "h-9 shrink-0 outline-offset-[-2px]! outline-ring!";
 /** Filter tab or toggle: gray, sky when selected. */
 export function chip(on: boolean) {
   return cn(
@@ -219,18 +215,48 @@ function buyingErrorText(
   const text = e.code ? buyingErrors[e.code] : undefined;
   return text && t(...text);
 }
+/** Maps a failed voucher write to what the user reads, as `run` shows it. */
+export function useVoucherErrorText() {
+  const t = useVText();
+  const { locale, t: translate } = useLocaleText();
+  return (e: unknown) => {
+    const message = e instanceof Error ? e.message : String(e);
+    const coded =
+      e instanceof ApiError && (buyingErrorText(e, t) || codedErrorText(e, t));
+    if (coded) return coded;
+    if (
+      e instanceof ApiError &&
+      e.status === 429 &&
+      !(locale === "zh-CN" && errorZh[message])
+    )
+      return t(
+        "Too many requests. Wait a moment before trying again.",
+        "操作过于频繁，请稍后重试。",
+      );
+    return (
+      (locale === "zh-CN" && errorZh[message]) || walletErrorText(e, translate)
+    );
+  };
+}
 export function useVoucherActions(actor: string, admin = false) {
   const lock = React.useRef(false);
   const alive = React.useRef(true);
   const [busy, setBusy] = React.useState(false);
-  const [error, setError] = React.useState("");
+  const [error, setErrorText] = React.useState("");
+  /** Where the error belongs: "" on the page, or a `scope` passed to `run`
+   * (an order shows its own failure beside it). */
+  const [errorScope, setErrorScope] = React.useState("");
+  const setError = React.useCallback((message: string) => {
+    setErrorText(message);
+    setErrorScope("");
+  }, []);
   const [revision, setRevision] = React.useState(0);
   /** Open dialogs showing `error` themselves; the page line stays quiet. */
   const [claims, setClaims] = React.useState(0);
   /** Background refreshes (useVoucherPulse); unlike `revision`, never shows loading. */
   const [pulse, setPulse] = React.useState(0);
   const t = useVText();
-  const { locale, t: translate } = useLocaleText();
+  const errorText = useVoucherErrorText();
   React.useEffect(() => {
     alive.current = true;
     return () => {
@@ -240,11 +266,12 @@ export function useVoucherActions(actor: string, admin = false) {
   /** Resolves to the receipt, or undefined when the command failed (the error shows inline).
    * `options.success` replaces the toast text; "" sends none. `options.quiet`
    * skips the reload a write normally triggers (a single card flip changes
-   * nothing else on screen, and a reload would drop pages loaded with "more"). */
+   * nothing else on screen, and a reload would drop pages loaded with "more").
+   * `options.scope` files a failure under that scope instead of the page. */
   const run = async (
     command: VoucherCommand,
     done?: (receipt: Receipt) => void,
-    options?: { success?: string; quiet?: boolean },
+    options?: { success?: string; quiet?: boolean; scope?: string },
   ): Promise<Receipt | undefined> => {
     if (lock.current) return;
     lock.current = true;
@@ -263,27 +290,8 @@ export function useVoucherActions(actor: string, admin = false) {
       return receipt;
     } catch (e) {
       if (alive.current) {
-        const message = e instanceof Error ? e.message : String(e);
-        const coded =
-          e instanceof ApiError &&
-          (buyingErrorText(e, t) || codedErrorText(e, t));
-        if (coded) setError(coded);
-        else if (
-          e instanceof ApiError &&
-          e.status === 429 &&
-          !(locale === "zh-CN" && errorZh[message])
-        )
-          setError(
-            t(
-              "Too many requests. Wait a moment before trying again.",
-              "操作过于频繁，请稍后重试。",
-            ),
-          );
-        else
-          setError(
-            (locale === "zh-CN" && errorZh[message]) ||
-              walletErrorText(e, translate),
-          );
+        setErrorText(errorText(e));
+        setErrorScope(options?.scope ?? "");
       }
     } finally {
       lock.current = false;
@@ -299,15 +307,24 @@ export function useVoucherActions(actor: string, admin = false) {
     };
   }, []);
   const beat = React.useCallback(() => setPulse((p) => p + 1), []);
+  /** One write outside the lock, for work that runs beside others (a card
+   * flip): no busy state, no page error, no reload. Throws on failure. */
+  const send = React.useCallback(
+    (command: VoucherCommand) => voucherWrite(actor, command, admin),
+    [actor, admin],
+  );
   return {
+    actor,
     busy,
     error,
+    errorScope,
     revision,
     pulse,
     beat,
     claimed: claims > 0,
     claim,
     run,
+    send,
     refresh: () => setRevision((r) => r + 1),
     setError,
   };
@@ -356,9 +373,10 @@ export function useClaimedError(work: Pick<Actions, "claim">) {
   const { claim } = work;
   React.useEffect(claim, [claim]);
 }
-/** The last failure, inline; successes are toasts. Quiet while a dialog shows it. */
+/** The last page-level failure, inline; successes are toasts. Quiet while a
+ * dialog shows it, or when it belongs to a scope (an order) shown there. */
 export function Feedback({ work }: { work: Actions }) {
-  return work.error && !work.claimed ? (
+  return work.error && !work.claimed && !work.errorScope ? (
     <p role="alert" className={cn(errorLine, "break-words")}>
       {work.error}
     </p>
@@ -478,6 +496,10 @@ export function useVoucherList<T>(
   );
   const [error, setError] = React.useState(""),
     [loading, setLoading] = React.useState(true);
+  /** The page that failed, so Retry continues there; "" is the first page. */
+  const [failed, setFailed] = React.useState("");
+  /** A "Load more" in flight (the button stays, busy); "" loads the first page. */
+  const [loadingMore, setLoadingMore] = React.useState(false);
   const { revision, pulse } = clockOf(clock);
   const generation = React.useRef(0);
   /** The filters last loaded; a write alone refetches without blanking the list. */
@@ -493,6 +515,7 @@ export function useVoucherList<T>(
       inFlight.current = true;
       if (!silent) {
         setLoading(true);
+        setLoadingMore(!!before);
         setError("");
       }
       try {
@@ -515,12 +538,17 @@ export function useVoucherList<T>(
           if (silent) setError("");
         }
       } catch (e) {
-        if (request === generation.current && !silent)
+        if (request === generation.current && !silent) {
           setError(e instanceof Error ? e.message : String(e));
+          setFailed(before);
+        }
       } finally {
         if (request === generation.current) {
           inFlight.current = false;
-          if (!silent) setLoading(false);
+          if (!silent) {
+            setLoading(false);
+            setLoadingMore(false);
+          }
         }
       }
     },
@@ -545,7 +573,17 @@ export function useVoucherList<T>(
   React.useEffect(() => {
     if (pulse) void latest.current("", true);
   }, [pulse]);
-  return { items, next, error, loading, load, first };
+  return {
+    items,
+    next,
+    error,
+    loading,
+    loadingMore,
+    load,
+    /** Reloads the page that failed: "more" continues, the first page starts over. */
+    retry: () => void load(failed),
+    first,
+  };
 }
 export function PageEnd<T>({
   list,
@@ -563,32 +601,53 @@ export function PageEnd<T>({
         )}
       >
         <span className="min-w-0 break-words">{list.error}</span>
-        <button
-          type="button"
-          className={action}
-          onClick={() => void list.load()}
+        <Button
+          size="sm"
+          variant="outline"
+          className={actionButton}
+          onPress={list.retry}
         >
           {t("Retry", "重试")}
-        </button>
+        </Button>
       </div>
     );
+  // "Load more" stays in place while its page loads, so focus is not lost.
+  if (list.next && (!list.loading || list.loadingMore))
+    return <LoadMore list={list} />;
   if (list.loading)
     return (
       <p role="status" className="text-sm text-muted-foreground">
         {t("Loading…", "加载中…")}
       </p>
     );
-  if (list.next)
-    return (
-      <button
-        type="button"
-        className={cn(action, "justify-self-center")}
-        onClick={() => void list.load(list.next!)}
-      >
-        {t("Load more", "加载更多")}
-      </button>
-    );
   return null;
+}
+/** The next page; busy (not removed) while it loads. */
+export function LoadMore({
+  list,
+  className,
+}: {
+  list: Pick<
+    ReturnType<typeof useVoucherList<unknown>>,
+    "next" | "loadingMore" | "load"
+  >;
+  className?: string;
+}) {
+  const t = useVText();
+  return (
+    <Button
+      size="sm"
+      variant="outline"
+      className={cn(actionButton, "justify-self-center", className)}
+      isDisabled={list.loadingMore}
+      aria-busy={list.loadingMore}
+      onPress={() => {
+        if (list.next) void list.load(list.next);
+      }}
+    >
+      {list.loadingMore ? t("Loading…", "加载中…") : t("Load more", "加载更多")}
+    </Button>
+  );
 }
 const statuses: Record<string, [string, string]> = {
   held: ["Unused", "未使用"],
@@ -669,6 +728,45 @@ export function useVoucherView<T>(view: string, clock: VoucherClock) {
     if (pulse) latest.current(true);
   }, [pulse]);
   return { data, error, loading, retry: () => setNonce((n) => n + 1) };
+}
+
+/** Copies `text`; says so for two seconds. */
+export function CopyButton({
+  text,
+  label,
+  className,
+}: {
+  text: string;
+  label: string;
+  className?: string;
+}) {
+  const t = useVText();
+  const [copied, setCopied] = React.useState(false);
+  React.useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 2000);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+  return (
+    <Button
+      size="sm"
+      variant="outline"
+      className={cn(actionButton, className)}
+      onPress={() =>
+        void navigator.clipboard.writeText(text).then(
+          () => setCopied(true),
+          () => setCopied(false),
+        )
+      }
+    >
+      {copied ? (
+        <Check className="h-4 w-4 text-emerald-700" aria-hidden />
+      ) : (
+        <Copy className="h-4 w-4" aria-hidden />
+      )}
+      {copied ? t("Copied", "已复制") : label}
+    </Button>
+  );
 }
 
 /** The last 8 characters of a long id; a click copies all of it. */

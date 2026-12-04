@@ -43,7 +43,11 @@ import {
 } from "./voucher-controls";
 import { VoucherInventory } from "./voucher-inventory";
 import { VoucherMine } from "./voucher-mine";
-import { VoucherOrders } from "./voucher-orders";
+import {
+  VoucherOrders,
+  voucherWaiting,
+  type VoucherWaiting,
+} from "./voucher-orders";
 import { VoucherShop } from "./voucher-shop";
 
 type Linked = { view: VoucherMarketView; order: string; cardOrder: string };
@@ -180,47 +184,79 @@ function SignedOutMarket({
   );
 }
 
-const OPEN_ORDER = ["awaiting_payment", "paid", "disputed"];
+type Role = "buyer" | "seller";
 /**
  * Orders waiting on the caller, for the tab badges: unpaid orders they bought
  * and paid (or disputed) orders they sold. Counts the newest page only.
  * `open`: some order of theirs is still moving (either side may act next).
+ * A side whose order list is on screen (`shown`) reports through `report`
+ * from that list's own reads; only the other side is read here.
  */
-function useWaitingOrders({ revision, pulse }: Actions) {
-  const [waiting, setWaiting] = React.useState({
-    buying: 0,
-    selling: 0,
-    buyingOpen: false,
-    sellingOpen: false,
+function useWaitingOrders(
+  { revision, pulse }: Actions,
+  shown: Record<Role, boolean>,
+) {
+  const [waiting, setWaiting] = React.useState<Record<Role, VoucherWaiting>>({
+    buyer: { waiting: 0, open: false },
+    seller: { waiting: 0, open: false },
   });
+  const set = React.useCallback(
+    (role: Role, value: VoucherWaiting) =>
+      setWaiting((old) =>
+        old[role].waiting === value.waiting && old[role].open === value.open
+          ? old
+          : { ...old, [role]: value },
+      ),
+    [],
+  );
+  /** Roles whose on-screen list shows its unsearched first page, kept fresh by the pulse. */
+  const covered = React.useRef<Record<Role, boolean>>({
+    buyer: false,
+    seller: false,
+  });
+  const report = React.useCallback(
+    (role: Role) => (value: VoucherWaiting | null) => {
+      covered.current[role] = value !== null;
+      if (value) set(role, value);
+    },
+    [set],
+  );
+  // An on-screen list reports for its role, unless it is searched or paged
+  // (`null`); a hidden one rereads on writes alone.
+  const reportBuyer = React.useMemo(() => report("buyer"), [report]);
+  const reportSeller = React.useMemo(() => report("seller"), [report]);
+  const visible = React.useRef(shown);
+  visible.current = shown;
   React.useEffect(() => {
     let live = true;
-    const read = (role: "buyer" | "seller", states: string[]) =>
-      voucherRead<VoucherPage<Order>>("orders", { role }).then((page) => ({
-        waiting: page.items.filter((o) => states.includes(o.state)).length,
-        open: page.items.some((o) => OPEN_ORDER.includes(o.state)),
-      }));
-    void Promise.allSettled([
-      read("buyer", ["awaiting_payment"]),
-      read("seller", ["paid", "disputed"]),
-    ]).then(([buying, selling]) => {
+    const roles = (["buyer", "seller"] as const).filter(
+      (role) => !visible.current[role] || !covered.current[role],
+    );
+    void Promise.allSettled(
+      roles.map((role) =>
+        voucherRead<VoucherPage<Order>>("orders", { role }).then((page) => ({
+          role,
+          value: voucherWaiting(page.items, role),
+        })),
+      ),
+    ).then((results) => {
       // A failed count keeps the last answer; it only drives a badge.
       if (!live) return;
-      setWaiting((old) => ({
-        ...old,
-        ...(buying.status === "fulfilled"
-          ? { buying: buying.value.waiting, buyingOpen: buying.value.open }
-          : {}),
-        ...(selling.status === "fulfilled"
-          ? { selling: selling.value.waiting, sellingOpen: selling.value.open }
-          : {}),
-      }));
+      for (const result of results)
+        if (result.status === "fulfilled")
+          set(result.value.role, result.value.value);
     });
     return () => {
       live = false;
     };
-  }, [revision, pulse]);
-  return { ...waiting, open: waiting.buyingOpen || waiting.sellingOpen };
+  }, [revision, pulse, set]);
+  return {
+    buying: waiting.buyer.waiting,
+    selling: waiting.seller.waiting,
+    open: waiting.buyer.open || waiting.seller.open,
+    reportBuyer,
+    reportSeller,
+  };
 }
 
 /**
@@ -267,18 +303,21 @@ function SignedInMarket({
   const [visitedSelling, setVisitedSelling] = React.useState(
     linked.view === "selling",
   );
-  const waiting = useWaitingOrders(work);
+  const canAudit = useCanAudit(canManageFinance, isAdmin);
+  // A link to the audit stays put until access is known, then falls back.
+  const view: VoucherMarketView =
+    linked.view === "audit" && canAudit === false ? "shop" : linked.view;
+  const tab: Tab = view === "mine" ? "shop" : view;
+  const waiting = useWaitingOrders(work, {
+    buyer: view === "mine",
+    seller: view === "selling",
+  });
   // Faster while an order waits on a payment or a delivery, so the other
   // side's step shows up without a manual refresh.
   useVoucherPulse(
     work,
     waiting.open ? VOUCHER_ACTIVE_POLL_MS : VOUCHER_POLL_MS,
   );
-  const canAudit = useCanAudit(canManageFinance, isAdmin);
-  // A link to the audit stays put until access is known, then falls back.
-  const view: VoucherMarketView =
-    linked.view === "audit" && canAudit === false ? "shop" : linked.view;
-  const tab: Tab = view === "mine" ? "shop" : view;
 
   React.useEffect(() => {
     if (view === "selling") setVisitedSelling(true);
@@ -286,6 +325,13 @@ function SignedInMarket({
   React.useEffect(() => {
     if (view !== linked.view) choose(view);
   }, [view, linked.view, choose]);
+  // The policy (wallet pause, pricing) only matters under Selling: a pulse
+  // rereads it there; a write rereads it wherever the page is.
+  const [policyNonce, setPolicyNonce] = React.useState(0);
+  const policyPulse = view === "selling" ? work.pulse : 0;
+  React.useEffect(() => {
+    if (policyPulse) setPolicyNonce((n) => n + 1);
+  }, [policyPulse]);
   React.useEffect(() => {
     let live = true;
     voucherRead<VoucherAccess>("policy")
@@ -300,12 +346,16 @@ function SignedInMarket({
     return () => {
       live = false;
     };
-    // A pulse picks up a wallet pause or resume while the page is open.
-  }, [work.revision, work.pulse]);
+    // A pulse picks up a wallet pause or resume while Selling is open.
+  }, [work.revision, policyNonce]);
 
-  // The Selling tab stays mounted while hidden (a selection survives a tab switch);
-  // a pulse of 0 stops its polling, and the next real pulse refreshes it on return.
-  const sellingWork = view === "selling" ? work : { ...work, pulse: 0 };
+  // Tabs stay mounted while hidden (a selection, a filter or loaded pages
+  // survive a tab switch); a pulse of 0 stops a hidden view's polling, and
+  // the next real pulse refreshes it on return.
+  const hush = (on: boolean) => (on ? work : { ...work, pulse: 0 });
+  const shopWork = hush(tab === "shop");
+  const mineWork = hush(view === "mine");
+  const sellingWork = hush(view === "selling");
 
   const sellingLabel = translate("market.tab.selling");
   const items: {
@@ -354,16 +404,19 @@ function SignedInMarket({
           />
           <InfoHint>{intro}</InfoHint>
         </div>
-        <RefreshButton busy={work.busy} onRefresh={work.refresh} />
+        {/* The audit desk reads on its own; this button would not reach it. */}
+        {view === "audit" ? null : (
+          <RefreshButton busy={work.busy} onRefresh={work.refresh} />
+        )}
       </div>
 
       {/* Open dialogs show their own errors (useClaimedError); the audit has its own feedback. */}
       {view === "audit" ? null : <Feedback work={work} />}
 
-      {tab === "shop" ? (
+      <div hidden={tab !== "shop"} className="grid min-w-0">
         <VoucherShop
           authed
-          work={work}
+          work={shopWork}
           onOrdered={(id) => choose("mine", { order: id })}
           onSell={() => chooseTab("selling")}
           mine={{
@@ -372,9 +425,9 @@ function SignedInMarket({
             onChange: (mine) => choose(mine ? "mine" : "shop"),
             view: (
               <VoucherMine
-                work={work}
-                order={linked.order}
-                cardOrder={linked.cardOrder}
+                work={mineWork}
+                order={view === "mine" ? linked.order : ""}
+                cardOrder={view === "mine" ? linked.cardOrder : ""}
                 onOrder={(id) =>
                   choose("mine", { order: id, cardOrder: linked.cardOrder })
                 }
@@ -382,11 +435,12 @@ function SignedInMarket({
                   choose("mine", { order: linked.order, cardOrder: orderId })
                 }
                 onSellerOrder={(id) => choose("selling", { order: id })}
+                onWaiting={view === "mine" ? waiting.reportBuyer : undefined}
               />
             ),
           }}
         />
-      ) : null}
+      </div>
       {/* Kept mounted once opened so a card selection survives a tab switch. */}
       {visitedSelling ? (
         <div hidden={view !== "selling"} className="grid min-w-0 gap-5">
@@ -401,6 +455,7 @@ function SignedInMarket({
             onOtherRole={(role, id) => {
               if (role === "buyer") choose("mine", { order: id });
             }}
+            onWaiting={view === "selling" ? waiting.reportSeller : undefined}
           >
             {access ? (
               <VoucherInventory

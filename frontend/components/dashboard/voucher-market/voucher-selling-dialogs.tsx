@@ -20,7 +20,7 @@ import {
 } from "@/lib/market-vouchers";
 import { cn } from "@/lib/utils";
 import {
-  action,
+  actionButton,
   chip,
   errorLine,
   field,
@@ -539,7 +539,9 @@ function useQrReader(initial: string | null) {
     };
     reader.readAsDataURL(file);
   };
-  return { qr, error, reading, input, pick, clear };
+  /** Hides a refusal and keeps the current image (if any). */
+  const dismiss = () => setError("");
+  return { qr, error, reading, input, pick, clear, dismiss };
 }
 
 export function PaymentDialog({
@@ -566,8 +568,10 @@ export function PaymentDialog({
   const qr = useQrReader(profile?.qr ?? null);
   const switching =
     !!profile && currency !== profile.currency && listings.length > 0;
-  // A rejected image file is not saved; the previous one (if any) stays.
-  const valid = !!method.trim() && !!instructions.trim() && !qr.reading;
+  // A rejected image file is not saved; the previous one (if any) stays, and
+  // saving waits until the refusal is read and dismissed (or a new image picked).
+  const valid =
+    !!method.trim() && !!instructions.trim() && !qr.reading && !qr.error;
   return (
     <SellingDialog
       title={t("How buyers pay you", "收款设置")}
@@ -684,20 +688,37 @@ export function PaymentDialog({
               src={qr.qr}
               className="max-h-32 max-w-[8rem] rounded-md border border-slate-300 object-contain"
             />
-            <button
-              type="button"
-              className={action}
-              disabled={work.busy || qr.reading}
-              onClick={qr.clear}
+            <Button
+              size="sm"
+              variant="outline"
+              className={actionButton}
+              isDisabled={work.busy || qr.reading}
+              onPress={qr.clear}
             >
               {t("Remove", "移除收款码")}
-            </button>
+            </Button>
           </div>
         ) : null}
         {qr.error ? (
-          <p role="alert" className={errorLine}>
-            {qr.error}
-          </p>
+          <div
+            role="alert"
+            className={cn(
+              errorLine,
+              "flex flex-wrap items-center justify-between gap-2",
+            )}
+          >
+            <span className="min-w-0 break-words">{qr.error}</span>
+            <Button
+              size="sm"
+              variant="outline"
+              className={actionButton}
+              onPress={qr.dismiss}
+            >
+              {qr.qr
+                ? t("Keep current image", "保留当前收款码")
+                : t("Dismiss", "知道了")}
+            </Button>
+          </div>
         ) : null}
       </div>
     </SellingDialog>

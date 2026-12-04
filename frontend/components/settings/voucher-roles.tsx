@@ -5,6 +5,7 @@
  * (0 when the account has no row yet).
  */
 import * as React from "react";
+import { Button } from "@heroui/react";
 import { Search, X } from "lucide-react";
 import {
   ExpandableRecordTable,
@@ -12,10 +13,11 @@ import {
   type RecordTableColumn,
 } from "@/components/common/expandable-record-table";
 import {
-  action,
+  actionButton,
+  emptyState,
   field,
+  heading,
   panel,
-  primary,
   Feedback,
   PageEnd,
   useVoucherActions,
@@ -24,9 +26,8 @@ import {
   type Actions,
 } from "@/components/dashboard/voucher-market/voucher-controls";
 import type { VoucherHandler, VoucherSeller } from "@/lib/market-vouchers";
+import { cn } from "@/lib/utils";
 
-const HEADING = "shrink-0 whitespace-nowrap text-xs font-semibold uppercase tracking-wide text-slate-500";
-const EMPTY = "rounded-md border border-dashed border-slate-200 px-4 py-10 text-center text-sm text-slate-500";
 
 export function VoucherDisputeHandlers({ work }: { work: Actions }) {
   const t = useVText();
@@ -71,9 +72,15 @@ export function VoucherDisputeHandlers({ work }: { work: Actions }) {
             onChange={(e) => setEmail(e.target.value)}
           />
         </label>
-        <button className={primary} disabled={work.busy || !email.trim()}>
+        <Button
+          type="submit"
+          size="sm"
+          variant="primary"
+          className={actionButton}
+          isDisabled={work.busy || !email.trim()}
+        >
           {t("Authorize", "授权")}
-        </button>
+        </Button>
       </form>
       <ul className="divide-y divide-border">
         {list.items.map((h) => (
@@ -86,19 +93,20 @@ export function VoucherDisputeHandlers({ work }: { work: Actions }) {
                 <span className="text-amber-700"> · {t("No longer an administrator", "已非管理员")}</span>
               ) : null}
             </span>
-            <button
-              type="button"
-              className={action}
-              disabled={work.busy}
-              onClick={() => grant(h.email, !h.enabled)}
+            <Button
+              size="sm"
+              variant="outline"
+              className={actionButton}
+              isDisabled={work.busy}
+              onPress={() => grant(h.email, !h.enabled)}
             >
               {h.enabled ? t("Revoke", "撤销") : t("Authorize again", "重新授权")}
-            </button>
+            </Button>
           </li>
         ))}
       </ul>
       {!list.items.length && !list.loading && !list.error && (
-        <p className={EMPTY}>{t("No delegated handlers. The Router owner rules on disputes.", "暂无授权处理人，争议由 Router Owner 裁决。")}</p>
+        <p className={emptyState}>{t("No delegated handlers. The Router owner rules on disputes.", "暂无授权处理人，争议由 Router Owner 裁决。")}</p>
       )}
       <PageEnd list={list} />
     </section>
@@ -203,12 +211,18 @@ export function VoucherSellersDesk({ actor, refreshKey }: { actor: string; refre
                 />
               </label>
               <div className="flex flex-wrap gap-2">
-                <button className={primary} disabled={work.busy || !reason.trim()}>
+                <Button
+                  type="submit"
+                  size="sm"
+                  variant="primary"
+                  className={actionButton}
+                  isDisabled={work.busy || !reason.trim()}
+                >
                   {selected.suspended ? t("Confirm restore", "确认恢复出售") : t("Confirm suspension", "确认暂停出售")}
-                </button>
-                <button type="button" className={action} disabled={work.busy} onClick={() => select(null)}>
+                </Button>
+                <Button size="sm" variant="outline" className={actionButton} isDisabled={work.busy} onPress={() => select(null)}>
                   {t("Cancel", "取消")}
-                </button>
+                </Button>
               </div>
             </form>
           )}
@@ -219,11 +233,11 @@ export function VoucherSellersDesk({ actor, refreshKey }: { actor: string; refre
   return (
     <section className="grid min-w-0 gap-4" aria-labelledby="voucher-sellers-title">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <h3 id="voucher-sellers-title" className={HEADING}>
+        <h3 id="voucher-sellers-title" className={heading}>
           {t("Voucher sellers", "卡密卖家")}
         </h3>
         <div className="min-w-0 flex-1" />
-        <label className="flex h-9 w-44 shrink-0 grow items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 text-sm shadow-sm hover:border-slate-300 focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary sm:grow-0">
+        <label className="flex h-9 w-44 shrink-0 grow items-center gap-1.5 rounded-md border border-input bg-white px-2.5 text-sm shadow-sm hover:border-slate-400 focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary sm:grow-0">
           <Search className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />
           <input
             className="min-w-0 flex-1 bg-transparent text-xs outline-none"
@@ -236,7 +250,7 @@ export function VoucherSellersDesk({ actor, refreshKey }: { actor: string; refre
           {query && (
             <button
               type="button"
-              className="text-slate-400 hover:text-slate-700"
+              className="rounded text-slate-400 hover:text-slate-700 active:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
               aria-label={t("Clear search", "清除搜索")}
               onClick={() => setQuery("")}
             >
@@ -254,7 +268,7 @@ export function VoucherSellersDesk({ actor, refreshKey }: { actor: string; refre
       <Feedback work={work} />
       {!!suspended.length && (
         <section className="grid gap-2" aria-labelledby="voucher-sellers-suspended">
-          <h4 id="voucher-sellers-suspended" className={HEADING.replace("text-slate-500", "text-amber-700")}>
+          <h4 id="voucher-sellers-suspended" className={cn(heading, "text-amber-700")}>
             {t("Suspended", "已暂停")}
             <span className="ml-1.5 tabular-nums text-amber-600">{suspended.length}</span>
           </h4>
@@ -266,7 +280,7 @@ export function VoucherSellersDesk({ actor, refreshKey }: { actor: string; refre
           className={suspended.length ? "grid gap-2 border-t border-slate-200 pt-5" : "grid gap-2"}
           aria-labelledby="voucher-sellers-active"
         >
-          <h4 id="voucher-sellers-active" className={HEADING}>
+          <h4 id="voucher-sellers-active" className={heading}>
             {t("Selling", "可出售")}
             <span className="ml-1.5 tabular-nums text-slate-400">{active.length}</span>
           </h4>
@@ -274,7 +288,7 @@ export function VoucherSellersDesk({ actor, refreshKey }: { actor: string; refre
         </section>
       )}
       {!list.items.length && !list.loading && !list.error && (
-        <p className={EMPTY}>
+        <p className={emptyState}>
           {search ? t("No matching sellers.", "没有符合条件的卖家。") : t("No voucher sellers yet.", "暂无卡密卖家。")}
         </p>
       )}

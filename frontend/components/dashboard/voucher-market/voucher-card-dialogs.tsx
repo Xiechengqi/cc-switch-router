@@ -1,7 +1,7 @@
 "use client";
 import * as React from "react";
 import { Button } from "@heroui/react";
-import { Check, Copy, Download } from "lucide-react";
+import { Download } from "lucide-react";
 import {
   downloadText,
   faceLabel,
@@ -16,7 +16,14 @@ import {
   type VoucherPricing,
 } from "@/lib/market-vouchers";
 import { cn } from "@/lib/utils";
-import { chip, field, useVText, type Actions } from "./voucher-controls";
+import {
+  actionButton,
+  chip,
+  CopyButton,
+  field,
+  useVText,
+  type Actions,
+} from "./voucher-controls";
 import {
   MultiplierField,
   SellingDialog,
@@ -206,36 +213,6 @@ export function PriceCardsDialog({
   );
 }
 
-function CopyButton({ text, label }: { text: string; label: string }) {
-  const t = useVText();
-  const [copied, setCopied] = React.useState(false);
-  React.useEffect(() => {
-    if (!copied) return;
-    const timer = window.setTimeout(() => setCopied(false), 2000);
-    return () => window.clearTimeout(timer);
-  }, [copied]);
-  return (
-    <Button
-      size="sm"
-      variant="outline"
-      className="h-9"
-      onPress={() =>
-        void navigator.clipboard.writeText(text).then(
-          () => setCopied(true),
-          () => setCopied(false),
-        )
-      }
-    >
-      {copied ? (
-        <Check className="h-4 w-4 text-emerald-700" aria-hidden />
-      ) : (
-        <Copy className="h-4 w-4" aria-hidden />
-      )}
-      {copied ? t("Copied", "已复制") : label}
-    </Button>
-  );
-}
-
 const today = () => new Date().toISOString().slice(0, 10).replaceAll("-", "");
 
 /**
@@ -315,7 +292,7 @@ export function ExportCodesDialog({
                 <Button
                   size="sm"
                   variant="outline"
-                  className="h-9"
+                  className={actionButton}
                   onPress={() =>
                     downloadText(
                       `voucher-codes-${today()}.json`,
@@ -352,7 +329,7 @@ export function ExportCodesDialog({
                     <Button
                       size="sm"
                       variant="outline"
-                      className="h-9"
+                      className={actionButton}
                       onPress={() =>
                         downloadText(
                           `voucher-codes-${faceMinor / 100}usd-${today()}.txt`,

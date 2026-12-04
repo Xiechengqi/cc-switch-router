@@ -5,8 +5,8 @@
  * listed) by face value, and pasted codes, one per line. A link to the voucher
  * market's shop sits at the end, for people who have no code yet. Current codes are 8 case-sensitive letters
  * and digits; older VC- codes still work. It runs the voucher market's own
- * commands, so errors read the same and the balance above refreshes after
- * every credit.
+ * commands, so errors read the same; the card list and the balance above
+ * refresh once when a run ends, not after every card.
  */
 
 import * as React from "react";
@@ -16,19 +16,11 @@ import { ArrowRight, Ticket } from "lucide-react";
 import { useLocaleText } from "@/components/i18n/locale-provider";
 import { useVoucherActions, useVoucherList } from "@/components/dashboard/voucher-market/voucher-controls";
 import { voucherMarketHref } from "@/lib/dashboard-nav";
+import { notifyMarketBalanceChanged } from "@/lib/market-balance-events";
 import {
-  faceLabel, isVoucherCode, money, normalizeVoucherCode, voucherRead,
+  faceLabel, money, parseVoucherCodes, voucherRead, VOUCHER_CODES_PER_SUBMIT as MAX_CODES,
   type Card, type VoucherCardPage, type VoucherCardSummary, type VoucherCommand,
 } from "@/lib/market-vouchers";
-
-/** Codes per submit: each is its own command, so a paste stays bounded. */
-const MAX_CODES = 20;
-
-/** Codes in a paste: any whitespace, comma or semicolon separates them. Case is kept. */
-function parseCodes(text: string) {
-  const codes = [...new Set(text.split(/[\s,;，；]+/).map(normalizeVoucherCode).filter(Boolean))];
-  return { codes, invalid: codes.find((code) => !isVoucherCode(code)) };
-}
 
 type Result = { cards: number; minor: number; left: number };
 
@@ -57,12 +49,19 @@ export function WalletVoucherRedeem({ actor, disabled = false, onBusyChange, emb
   const [result, setResult] = React.useState<Result | null>(null);
   const busy = progress !== null || work.busy;
   const locked = busy || disabled;
-  const { codes, invalid } = parseCodes(text);
+  const { codes, invalid } = parseVoucherCodes(text);
   const tooMany = codes.length > MAX_CODES;
   const canRedeem = codes.length > 0 && !invalid && !tooMany && !locked;
 
   React.useEffect(() => { onBusyChange?.(busy); }, [busy, onBusyChange]);
   React.useEffect(() => () => onBusyChange?.(false), [onBusyChange]);
+
+  /** Each command runs quietly; this reloads the cards and the balance once. */
+  const settle = (credited: number) => {
+    if (!credited) return;
+    work.refresh();
+    if (actor) notifyMarketBalanceChanged(actor);
+  };
 
   /** Runs the commands in order and stops at the first refusal, whose error stays shown. */
   async function redeem(commands: VoucherCommand[]) {
@@ -72,13 +71,14 @@ export function WalletVoucherRedeem({ actor, disabled = false, onBusyChange, emb
     let minor = 0;
     for (const command of commands) {
       // One summary line below replaces a toast per card.
-      const receipt = await work.run(command, undefined, { success: "" });
+      const receipt = await work.run(command, undefined, { success: "", quiet: true });
       if (!receipt) break;
       done += 1;
       minor += receipt.creditedMinor ?? 0;
       setProgress({ done, count: commands.length });
     }
     setProgress(null);
+    settle(done);
     if (done) setResult({ cards: done, minor, left: commands.length - done });
     return done;
   }
@@ -96,9 +96,12 @@ export function WalletVoucherRedeem({ actor, disabled = false, onBusyChange, emb
         const page = await voucherRead<VoucherCardPage>("cards", { state: "held", face: String(row.faceMinor), before: "" });
         const ids = page.items.filter((card) => card.state === "held" && !card.frozen).map((card) => card.id);
         if (!ids.length) break;
-        const receipt = await work.run({ action: "redeemCards", cardIds: ids }, undefined, { success: "" });
+        const receipt = await work.run({ action: "redeemCards", cardIds: ids }, undefined, { success: "", quiet: true });
         if (!receipt) break;
-        cards += receipt.quantity ?? ids.length;
+        const redeemed = receipt.quantity ?? ids.length;
+        // A round that redeems nothing would only repeat itself.
+        if (!redeemed) break;
+        cards += redeemed;
         minor += receipt.creditedMinor ?? 0;
         setProgress({ done: cards, count: row.held });
       }
@@ -106,6 +109,7 @@ export function WalletVoucherRedeem({ actor, disabled = false, onBusyChange, emb
       work.setError(e instanceof Error ? e.message : String(e));
     }
     setProgress(null);
+    settle(cards);
     if (cards) setResult({ cards, minor, left: 0 });
   };
 
