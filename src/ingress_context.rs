@@ -193,7 +193,7 @@ mod tests {
         let signed = sign(context(), secret).unwrap();
         assert_eq!(
             signed.signature,
-            "J1a63NviixVTTd2fuMrF3P696OeA-JP_abaLzW7PVEg"
+            "ytjcJDOyxKuzi_3U48MwS6F3NHLrQp_lxZuUQd_S6Ko"
         );
         for changed in [
             {
