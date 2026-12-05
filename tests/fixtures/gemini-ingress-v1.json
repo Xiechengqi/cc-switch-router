@@ -1,4 +1,5 @@
 [
+  {"profileId": "gemini.antigravity_oauth","driverId": "special.antigravity_oauth","providerType": "antigravity_oauth","countTokens": true,"embedContent": false},
   {"profileId": "gemini.google_api_key","driverId": "http.gemini_native","providerType": "gemini","countTokens": true,"embedContent": true},
   {"profileId": "gemini.custom_http","driverId": "http.gemini_native","providerType": "gemini","countTokens": true,"embedContent": true},
   {"profileId": "gemini.custom_http","driverId": "http.openai_chat","providerType": "codex","countTokens": false,"embedContent": false},

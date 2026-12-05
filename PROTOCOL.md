@@ -250,10 +250,11 @@ Router 不接受长效 SSH 凭据。每次建链前 Server 申请一次性 lease
 
 | Gemini 客户端入口 | Profile | Driver | 兼容 providerType |
 | --- | --- | --- | --- |
+| Antigravity OAuth 一次性码 | `gemini.antigravity_oauth` | `special.antigravity_oauth` | `antigravity_oauth` |
 | Google Gemini API Key | `gemini.google_api_key` | `http.gemini_native` | `gemini` |
 | Custom | `gemini.custom_http` | `http.gemini_native`、`http.openai_chat`、`http.openai_responses`、`http.anthropic_messages` | 依次为 `gemini`、`codex`、`codex`、`claude` 或 `claude_auth` |
 
-两种入口支持生成和流式生成。Gemini 原生 HTTP Driver 支持 `countTokens`。原生 HTTP 还允许显式请求嵌入，具体模型能力由上游决定。聚合目录按有权调用的目标列出生成方法。
+三种入口支持生成和流式生成。Antigravity OAuth 和 Gemini 原生 HTTP Driver 支持 `countTokens`。原生 HTTP 还允许显式请求嵌入，具体模型能力由上游决定。聚合目录按有权调用的目标列出生成方法。
 
 - Router 将已绑定 Provider 聚合为 Share 级公开 `providerIdentity`，只保留 `schemaVersion/familyId?/category/displayName/icon?/iconColor?/catalogVersion`，不发布 Bundle/provider/account/credential 标识。同 Bundle 多 App 须有相同 Bundle ID 和一致身份；历史多 Bundle/无法证明同源为 `legacy_mixed`，缺失/冲突为 `unknown`，不猜品牌、不自动改绑或停用。分类筛选只读这个单值 category；旧 `providerFamily/providerFamilies` 尤其不可变租约快照语义保持不变。
 - 展示身份属于静态 descriptor ACK 内容，但不改变 configRevision、执行/健康指纹、凭据、隧道或健康历史。runtime 是观测而非身份 writer，按 app/providerId/Bundle ID 保留已确认身份，丢弃迟到的静态覆盖；旧 writer 省略扩展不抹掉已知身份。图标只按 icon ID 从本地冻结 catalog 取值，保存色优先于 metadata 默认色；未知 ID 回退首字母，禁止远程 URL/任意 SVG 注入。两产品独立构建，catalog 仅显式联合发布导出，资产哈希由各自本地审计验证。

@@ -12,6 +12,9 @@ pub struct GeminiIngress {
 impl GeminiIngress {
     pub fn matches_provider(&self, provider_type: &str) -> bool {
         match (self.profile_id.as_str(), self.driver_id.as_str()) {
+            ("gemini.antigravity_oauth", "special.antigravity_oauth") => {
+                provider_type == "antigravity_oauth"
+            }
             ("gemini.google_api_key" | "gemini.custom_http", "http.gemini_native") => {
                 provider_type == "gemini"
             }
@@ -27,6 +30,9 @@ impl GeminiIngress {
 
     pub fn generation_methods(&self) -> &'static [&'static str] {
         match (self.profile_id.as_str(), self.driver_id.as_str()) {
+            ("gemini.antigravity_oauth", "special.antigravity_oauth") => {
+                &["generateContent", "streamGenerateContent", "countTokens"]
+            }
             ("gemini.google_api_key" | "gemini.custom_http", "http.gemini_native") => {
                 &["generateContent", "streamGenerateContent", "countTokens"]
             }
